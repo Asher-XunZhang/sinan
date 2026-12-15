@@ -1,4 +1,5 @@
 import { uid } from './templates.mjs'
+import { decisionFacts, voteLabel } from './decision.mjs'
 
 // A book belongs to one role and one job description. Rewriting the remit starts a new edition.
 export function bookFor(o, r) {
@@ -84,14 +85,19 @@ function followUp(s, j, step) {
   const phase = step.phase
   if (j.kind === 'audit') {
     const decision = s.events.find((e) => e.job === j.id)
-    if (!decision) return ''
+    // Roles reflect after the CEO reports but before a plan can be applied.
+    if (!decision) {
+      const ballot = j.steps.find((x) => x.phase === 'report')?.ballot
+      return ballot ? voteLabel(ballot) + ' · 汇报时组织架构未变' : ''
+    }
+    const facts = decisionFacts(decision)
+    if (!facts) return text(decision.message, 300)
     const votes = decision.votes || []
     return (
+      voteLabel(facts) +
+      (facts.organizationChanged ? ' · 组织架构已调整 · ' : ' · 组织架构未变 · ') +
+      (decision.proposal === 'pending' ? '待采纳的建议为 ' : '') +
       text(decision.message, 300) +
-      ' · 赞成 ' +
-      votes.filter((v) => v.approve).length +
-      '/' +
-      votes.length +
       (phase === 'propose'
         ? ' · ' +
           votes

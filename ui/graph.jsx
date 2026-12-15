@@ -1,4 +1,7 @@
 import { LayerBar, Relationships, RelationEdge } from './matrix'
+import { ActivityPanel, WorkBadge, workLabel } from './activity'
+import { AuditNow } from './audit'
+import { workByRole } from './work'
 import { types as relationTypes, alive, inScope } from '../plugins/codex-council/lib/relations.mjs'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { ReactFlow, Handle, Position, BaseEdge, MarkerType, useNodesState } from '@xyflow/react'
@@ -20,6 +23,7 @@ import {
   LockKeyhole,
   MousePointer2,
   GitBranch,
+  Activity,
 } from 'lucide-react'
 import { Face, level, display, kind, modeName, IconBtn } from './common'
 import '@xyflow/react/style.css'
@@ -54,21 +58,26 @@ function layout(roles, fold, compact) {
   return { layers, poses, children }
 }
 function Role({ data }) {
-  const { r, compact, active, chosen, over, count, fold, toggle } = data
+  const { r, compact, work, chosen, over, count, fold, toggle } = data
+  const current = work?.[0]
   return (
     <article
       className={'role ' + (compact ? 'compact ' : '') + (chosen ? 'chosen ' : '') + (over ? 'over ' : '')}
       data-role={r.title}
+      data-state={current?.state}
+      title={work?.map((x) => [workLabel(x), x.projectName, x.task].join(' · ')).join('\n')}
     >
       {r.parent && <Handle type="target" position={compact ? Position.Left : Position.Top} />}
       <div className="nodeinfo">
         <Face r={r} size={43} />
         <div className="short">
           <strong title={r.title}>{r.title}</strong>
-          <div className={'nodetag ' + (!r.parent ? 'top' : r.voter ? 'vote' : '')}>
-            {active ? <span className="running">执行中</span> : kind(r)}
-            {r.pinned && r.parent && <LockKeyhole size={11} />}
-          </div>
+          {!compact && (
+            <div className={'nodetag ' + (!r.parent ? 'top' : r.voter ? 'vote' : '')}>
+              {current ? <WorkBadge item={current} /> : kind(r)}
+              {r.pinned && r.parent && <LockKeyhole size={11} />}
+            </div>
+          )}
         </div>
         {count > 0 && (
           <button
@@ -85,17 +94,25 @@ function Role({ data }) {
           </button>
         )}
       </div>
-      <div className="model">
-        <span>{display(r)}</span>
-        <span className="effort">
-          <b>
-            <i />
-            <i />
-            <i />
-          </b>
-          {level[r.effort] || r.effort}
-        </span>
-      </div>
+      {current ? (
+        <div className="work-preview">
+          {compact && <WorkBadge item={current} />}
+          <span>{current.task}</span>
+          {work.length > 1 && <b>+{work.length - 1}</b>}
+        </div>
+      ) : (
+        <div className="model">
+          <span>{display(r)}</span>
+          <span className="effort">
+            <b>
+              <i />
+              <i />
+              <i />
+            </b>
+            {level[r.effort] || r.effort}
+          </span>
+        </div>
+      )}
       <Handle type="source" position={Position.Bottom} />
     </article>
   )
@@ -114,7 +131,7 @@ function Branch({ id, sourceX: x, sourceY: y, targetX: tx, targetY: ty, style })
 }
 const edgeTypes = { branch: Branch, relation: RelationEdge }
 const fitOptions = { padding: '3.5%', maxZoom: 1.13 }
-export default function Graph({ o, jobs, events, projects, act, open, notify }) {
+export default function Graph({ o, jobs, events, projects, act, open, online, nav }) {
   const [layer, setLayer] = useState(''),
     [dept, setDept] = useState(''),
     [project, setProject] = useState('')
@@ -132,6 +149,7 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
   const w = compact ? 272 : W,
     h = compact ? 64 : H
   const [selected, pick] = useState(o.roles[0].id),
+    [panel, setPanel] = useState(null),
     [show, inspect] = useState(() => innerWidth > 820)
   const [over, setOver] = useState(null),
     [fold, setFold] = useState(new Set()),
@@ -142,9 +160,7 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
   const chosen = o.roles.find((r) => r.id === selected) || o.roles[0]
   const key = JSON.stringify(o.roles)
   const tree = useMemo(() => layout(o.roles, fold, compact), [key, fold, compact])
-  const active = jobs
-    .filter((j) => j.status === 'running')
-    .flatMap((j) => j.live?.filter((x) => x.phase !== 'waiting').map((x) => x.role) || [j.current])
+  const work = workByRole(o.roles, jobs, p?.id)
   const toggle = (id) =>
     setFold((old) => {
       const n = new Set(old)
@@ -171,6 +187,7 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
   )
   const focus = new Set()
   if (p) {
+    for (const id of work.keys()) focus.add(id)
     for (const id of [p.owner, p.manager, p.review]) focus.add(id)
     for (const l of visibleLinks)
       if (l.project || l.kind === 'manage') {
@@ -190,6 +207,10 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
   }
   if (dept && o.roles.some((r) => r.id === dept)) include(dept)
   const matches = (id) => (!deptIds.size || deptIds.has(id)) && (!p || focus.has(id))
+  const groups = deptIds.size ? new Map([...work].filter(([id]) => matches(id))) : work
+  const overview =
+    panel === 'activity' || (panel === null && jobs.some((j) => ['running', 'stopping'].includes(j.status)))
+  const inspecting = show && !overview
   const shown = visibleLinks.filter(
     (l) => tree.poses.has(l.source) && tree.poses.has(l.target) && (matches(l.source) || matches(l.target)),
   )
@@ -201,17 +222,18 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
   const painted = nodes.map((n) => ({
     className: selectedRole(n.id) ? '' : 'dimmed',
     ...n,
+    ariaLabel: [n.data.r.title, ...(groups.get(n.id) || []).map(workLabel)].join(' · '),
     data: {
       ...n.data,
-      chosen: n.id === chosen.id,
+      chosen: inspecting && n.id === chosen.id,
       over: n.id === over,
-      active: active.includes(n.data.r.title),
+      work: groups.get(n.id),
     },
   }))
   const edges = o.roles
     .filter((r) => r.parent && tree.poses.has(r.id))
     .map((r) => {
-      const highlight = r.parent === chosen.id || r.id === chosen.id
+      const highlight = inspecting && (r.parent === chosen.id || r.id === chosen.id)
       return {
         id: r.id + '-edge',
         source: r.parent,
@@ -233,7 +255,7 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
     const n = offsets.get(key) || 0
     offsets.set(key, n + 1)
     const color = relationTypes[line.kind].color
-    const highlighted = [line.source, line.target].includes(chosen.id)
+    const highlighted = inspecting && [line.source, line.target].includes(chosen.id)
     edges.push({
       id: 'relation-' + line.id,
       source: line.source,
@@ -268,6 +290,7 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
   }
   function select(id, center = false) {
     pick(id)
+    setPanel('role')
     inspect(true)
     search('')
     if (center) {
@@ -292,6 +315,7 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
     const ok = await act({ type: 'move', id: target, parent: source }, '已更改汇报关系')
     if (ok) {
       pick(target)
+      setPanel('role')
       setFold((prev) => {
         const n = new Set(prev)
         n.delete(source)
@@ -301,6 +325,11 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
     refresh((x) => x + 1)
   }
   const fit = () => flow.current?.fitView({ ...fitOptions, duration: 300 })
+  function showActivity() {
+    setPanel('activity')
+    inspect(true)
+    setTimeout(fit, 80)
+  }
   const shape = JSON.stringify(o.roles.map((r) => [r.id, r.parent]))
   useEffect(() => {
     const t = setTimeout(fit, 90)
@@ -321,7 +350,7 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
   const book = o.books?.[chosen.id]?.duty === chosen.duty ? o.books[chosen.id] : null
   const children = tree.children.get(chosen.id) || []
   return (
-    <main className="graph">
+    <main className={'graph' + (online ? '' : ' offline')}>
       <section className="board">
         <div className="tools between">
           <div className="group">
@@ -369,13 +398,16 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
               新增角色
             </button>
             {!show && (
-              <IconBtn title="角色详情" onClick={() => inspect(true)}>
+              <IconBtn title="角色详情" onClick={() => select(chosen.id)}>
                 <PanelRightOpen />
               </IconBtn>
             )}
           </div>
         </div>
-        <LayerBar {...{ o, projects, layer, setLayer, project, setProject, dept, setDept }} />
+        <div className="between graph-actions">
+          <LayerBar {...{ o, projects, layer, setLayer, project, setProject, dept, setDept }} />
+          <AuditNow {...{ o, jobs, act, nav, online }} />
+        </div>
         <div className="stage">
           <ReactFlow
             key={String(compact)}
@@ -438,18 +470,32 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
               <Maximize />
             </IconBtn>
           </div>
-          <div className="hint">
-            <MousePointer2 size={14} />
-            {relationTypes[layer]
-              ? '拖到关系发起人卡片上，或从发起人拉线'
-              : '拖卡调整上级 · 拖到项目负责人可设协作'}
-          </div>
+          {!show && (groups.size > 0 || !online) ? (
+            <button className="btn activity-toggle" onClick={showActivity}>
+              <Activity />
+              {online ? '工作动态 · ' + groups.size + ' 人' : '离线 · 查看上次状态'}
+            </button>
+          ) : (
+            <div className="hint">
+              <MousePointer2 size={14} />
+              {relationTypes[layer]
+                ? '拖到关系发起人卡片上，或从发起人拉线'
+                : '拖卡调整上级 · 拖到项目负责人可设协作'}
+            </div>
+          )}
         </div>
       </section>
       {show && (
-        <aside className="inspector">
-          <div className="between">
-            <h3>角色详情</h3>
+        <aside className="inspector" key={overview ? 'activity' : chosen.id}>
+          <div className="between inspector-head">
+            <div className="inspector-tabs">
+              <button aria-pressed={overview} onClick={showActivity}>
+                工作动态 <b>{groups.size} 人</b>
+              </button>
+              <button aria-pressed={!overview} onClick={() => setPanel('role')}>
+                角色详情
+              </button>
+            </div>
             <IconBtn
               title="收起详情"
               onClick={() => {
@@ -460,80 +506,88 @@ export default function Graph({ o, jobs, events, projects, act, open, notify }) 
               <PanelRightClose />
             </IconBtn>
           </div>
-          <div className="identity">
-            <Face r={chosen} size={54} />
-            <div>
-              <h2>{chosen.title}</h2>
-              <span>{kind(chosen)}</span>
-            </div>
-            <IconBtn title="编辑角色" onClick={() => open('edit', chosen)}>
-              <Pencil />
-            </IconBtn>
-          </div>
-          <p className="duty">{chosen.duty}</p>
-          <dl>
-            <dt>模型</dt>
-            <dd>{display(chosen)}</dd>
-            <dt>推理档位</dt>
-            <dd>{level[chosen.effort] || chosen.effort}</dd>
-            <dt>直属上级</dt>
-            <dd>{o.roles.find((r) => r.id === chosen.parent)?.title || '用户'}</dd>
-          </dl>
-          <button className="manual" onClick={() => open('book', chosen)}>
-            <BookOpen />
-            <span>
-              <b>岗位手册</b>
-              <small>
-                {book?.runs || 0} 次任务 · {book?.methods.length || 0} 条方法
-              </small>
-            </span>
-            <ChevronRight />
-          </button>
-          <Relationships {...{ o, chosen, open, projects }} />
-          <div className="divider" />
-          <div className="between">
-            <h3>
-              直属下级 <em>{children.length}</em>
-            </h3>
-            <IconBtn title="添加下属" onClick={() => open('add', { parent: chosen.id })}>
-              <Plus />
-            </IconBtn>
-          </div>
-          {children.length ? (
-            children.map((r) => (
-              <button key={r.id} className="child" onClick={() => select(r.id, true)}>
-                <Face r={r} size={30} />
-                {r.title}
+          {!online && <p className="offline-notice">连接已断开，显示上次同步的状态。</p>}
+          {overview ? (
+            <ActivityPanel roles={o.roles} groups={groups} select={select} online={online} />
+          ) : (
+            <>
+              <div className="identity">
+                <Face r={chosen} size={54} />
+                <div>
+                  <h2>{chosen.title}</h2>
+                  <span>{kind(chosen)}</span>
+                </div>
+                <IconBtn title="编辑角色" onClick={() => open('edit', chosen)}>
+                  <Pencil />
+                </IconBtn>
+              </div>
+              <ActivityPanel groups={groups} selected={chosen.id} online={online} />
+              <p className="duty">{chosen.duty}</p>
+              <dl>
+                <dt>模型</dt>
+                <dd>{display(chosen)}</dd>
+                <dt>推理档位</dt>
+                <dd>{level[chosen.effort] || chosen.effort}</dd>
+                <dt>直属上级</dt>
+                <dd>{o.roles.find((r) => r.id === chosen.parent)?.title || '用户'}</dd>
+              </dl>
+              <button className="manual" onClick={() => open('book', chosen)}>
+                <BookOpen />
+                <span>
+                  <b>岗位手册</b>
+                  <small>
+                    {book?.runs || 0} 次任务 · {book?.methods.length || 0} 条方法
+                  </small>
+                </span>
                 <ChevronRight />
               </button>
-            ))
-          ) : (
-            <p className="subtle">暂时没有下级</p>
+              <Relationships {...{ o, chosen, open, projects }} />
+              <div className="divider" />
+              <div className="between">
+                <h3>
+                  直属下级 <em>{children.length}</em>
+                </h3>
+                <IconBtn title="添加下属" onClick={() => open('add', { parent: chosen.id })}>
+                  <Plus />
+                </IconBtn>
+              </div>
+              {children.length ? (
+                children.map((r) => (
+                  <button key={r.id} className="child" onClick={() => select(r.id, true)}>
+                    <Face r={r} size={30} />
+                    {r.title}
+                    <ChevronRight />
+                  </button>
+                ))
+              ) : (
+                <p className="subtle">暂时没有下级</p>
+              )}
+              <div className="divider" />
+              <div className="between">
+                <h3>组织决策</h3>
+                <IconBtn title="决策设置" onClick={() => open('policy')}>
+                  <Settings2 />
+                </IconBtn>
+              </div>
+              <div className="councilrow">
+                <div className="faces">
+                  {voters.slice(0, 5).map((r) => (
+                    <Face key={r.id} r={r} size={29} />
+                  ))}
+                </div>
+                {voters.length} 位决策者
+              </div>
+              <p className="subtle">
+                {o.policy.mode === 'off'
+                  ? '按需召开决策会议'
+                  : `每完成 ${o.policy.every} 项任务复盘一次 · ${modeName[o.policy.mode]}`}
+              </p>
+              <button className="btn full" onClick={() => open('send', { kind: 'audit' })}>
+                <UsersRound />
+                发起组织讨论
+              </button>
+            </>
           )}
-          <div className="divider" />
-          <div className="between">
-            <h3>组织决策</h3>
-            <IconBtn title="决策设置" onClick={() => open('policy')}>
-              <Settings2 />
-            </IconBtn>
-          </div>
-          <div className="councilrow">
-            <div className="faces">
-              {voters.slice(0, 5).map((r) => (
-                <Face key={r.id} r={r} size={29} />
-              ))}
-            </div>
-            {voters.length} 位决策者
-          </div>
-          <p className="subtle">
-            {o.policy.mode === 'off'
-              ? '按需召开决策会议'
-              : `每完成 ${o.policy.every} 项任务复盘一次 · ${modeName[o.policy.mode]}`}
-          </p>
-          <button className="btn full" onClick={() => open('send', { kind: 'audit' })}>
-            <UsersRound />
-            发起组织讨论
-          </button>
         </aside>
       )}
     </main>

@@ -1,4 +1,5 @@
 import { embedded } from './embedded.mjs'
+import { activity } from './activity.mjs'
 import { chromium } from 'playwright-core'
 import { spawn, execFileSync } from 'node:child_process'
 import {
@@ -93,6 +94,7 @@ try {
     await wait(380)
   }
   if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
+  await activity(ctx, url, await state())
   await page.goto(url)
   await card('首席执行官').waitFor()
   await wait(500)

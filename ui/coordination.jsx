@@ -1,6 +1,7 @@
 import React from 'react'
 import { phases } from './common'
 import { Copy } from './briefs'
+import { changesOrganization, decisionFacts, voteLabel } from '../plugins/codex-council/lib/decision.mjs'
 const labels = {
   agreed: '已达成一致',
   arbitrated: '上级已裁决',
@@ -54,8 +55,23 @@ export function decisionState(e, o) {
       : { accepted: '已执行', pending: '待采纳', declined: '已放弃' }[e.proposal]
 }
 export function methodsOnly(e) {
-  const n = e?.plan?.methods?.length
-  return !!n && n === e.plan.changes?.length
+  return !!e?.plan?.methods?.length && !changesOrganization(e.plan)
+}
+export function VoteResult({ e }) {
+  const facts = decisionFacts(e)
+  if (!facts) return null
+  return (
+    <div className="inline vote-result">
+      <span className={'status ' + (facts.passed ? 'done' : 'blocked')}>{voteLabel(facts)}</span>
+      <strong>
+        {facts.organizationChanged
+          ? '组织架构已调整'
+          : e.undone && changesOrganization(e.plan)
+            ? '组织架构已恢复'
+            : '组织架构未变'}
+      </strong>
+    </div>
+  )
 }
 export function StudyResult({ j, e, o, projects }) {
   const count = e?.plan?.methods?.length || 0
@@ -65,17 +81,16 @@ export function StudyResult({ j, e, o, projects }) {
   const active = ['running', 'queued'].includes(j.status)
   const decision = e && decisionState(e, o)
   const applied = decision === '已执行'
-  const votes = e?.votes
   const only = methodsOnly(e)
   const message =
     only && decision === '已放弃'
-      ? '未采纳这 ' + count + ' 条候选方法，岗位手册和组织架构都没有变。'
+      ? '未采纳这 ' + count + ' 条候选方法，岗位手册未变。'
       : only && decision === '已撤销'
-        ? '已从手册移除这 ' + count + ' 条候选方法，组织架构未变。'
+        ? '已从手册移除这 ' + count + ' 条候选方法。'
         : only
-          ? (applied
-              ? '已将 ' + count + ' 条候选方法加入手册，供后续任务试用。'
-              : '提出了 ' + count + ' 条候选方法，尚未写入手册。') + '组织架构未变。'
+          ? applied
+            ? '已将 ' + count + ' 条候选方法加入手册，供后续任务试用。'
+            : '提出了 ' + count + ' 条候选方法，尚未写入手册。'
           : active
             ? '决策成员将分别审议，再由 CEO 汇报。复盘只提建议，不会自动调整组织。'
             : applied
@@ -85,19 +100,15 @@ export function StudyResult({ j, e, o, projects }) {
                 : e?.plan
                   ? '方案涉及组织调整，未生效。'
                   : e
-                    ? '本次复盘未调整组织。'
+                    ? e.message
                     : j.status === 'done'
                       ? '暂无对应决议记录。'
                       : '复盘未完成，没有应用方案。'
   return (
     <div className="study-result">
+      <VoteResult e={e} />
       <div className="inline">
         {decision && <b>方案{decision}</b>}
-        {votes?.length > 0 && (
-          <span>
-            {votes.length} 人表决，{votes.filter((x) => x.approve).length} 人赞成
-          </span>
-        )}
         <span>
           已选 {j.study.threads.length} 条对话{j.study.turns ? ' · 读取 ' + j.study.turns + ' 轮' : ''}
         </span>

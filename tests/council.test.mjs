@@ -15,6 +15,7 @@ import {
 import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
 import { scheduler } from '../plugins/codex-council/lib/runner.mjs'
 import { prepare } from '../plugins/codex-council/lib/governance.mjs'
+import { decisionFacts } from '../plugins/codex-council/lib/decision.mjs'
 import { openStore } from '../plugins/codex-council/lib/store.mjs'
 import { recall, reflectionGroups } from '../plugins/codex-council/lib/practice.mjs'
 const models = [
@@ -201,6 +202,89 @@ function slate(o) {
     handoffs: [{ id: removed.id, to: 'new-1', note: 'handoff pending checklist' }],
   }
 }
+test('the CEO and role reflections receive the actual vote even when there is nothing to execute', async (t) => {
+  const h = harness(t)
+  h.act({ type: 'policy', mode: 'auto', every: 3 })
+  const { rev, roles, links } = h.org()
+  let keep = true,
+    support = true
+  const reports = [],
+    reflections = []
+  h.start(
+    async ({ phase, prompt }) => {
+      if (phase === 'propose')
+        return { keep, reason: 'stable', roster: keep ? [] : roles.slice(1), handoffs: [] }
+      if (phase === 'vote') return { approve: support, reason: 'vote' }
+      if (phase === 'report') reports.push(prompt)
+      return done
+    },
+    undefined,
+    async (_, steps) => {
+      reflections.push(steps[0].feedback)
+      return { entries: steps.map(({ step }) => ({ step, lesson: 'evidence', next: 'check' })) }
+    },
+  )
+  for (const [maintain, agree] of [
+    [true, true],
+    [false, true],
+    [true, false],
+  ]) {
+    keep = maintain
+    support = agree
+    h.act({ type: 'audit' })
+    await h.drain()
+    const e = h.state().events[0]
+    const result = { votesFor: agree ? 3 : 1, totalVotes: 3, passed: agree, organizationChanged: false }
+    assert.deepEqual(decisionFacts(e), result)
+    assert.equal(e.proposal, undefined)
+    const prompt = reports.at(-1)
+    const record = JSON.parse(prompt.split('\n本次审议记录\n').at(-1))
+    for (const [key, value] of Object.entries({ ...result, proposesOrganizationChange: false }))
+      assert.equal(record[key], value, key)
+    const label = agree ? '表决通过（3/3 票赞成）' : '表决未通过（1/3 票赞成）'
+    assert.ok(prompt.includes(label))
+    assert.equal(reflections.length, 4)
+    assert.ok(reflections.splice(0).every((feedback) => feedback.includes(label)))
+    assert.equal(h.org().rev, rev)
+    assert.deepEqual(h.org().roles, roles)
+    assert.deepEqual(h.org().links, links)
+  }
+})
+test('a 2/3 majority survives a declined, superseded or manually executed proposal', async (t) => {
+  const h = harness(t)
+  const before = h.org()
+  const edge = before.links[0]
+  let stale = false
+  h.start(async ({ phase, role }) => {
+    if (phase === 'propose')
+      return {
+        keep: false,
+        reason: 'unnecessary link',
+        roster: before.roles.slice(1),
+        handoffs: [],
+        relations: [{ op: 'remove', id: edge.id }],
+      }
+    if (phase === 'vote') return { approve: role.id !== before.roles[3].id, reason: 'review' }
+    if (phase === 'report' && stale) h.act({ type: 'rename', name: 'new' })
+    return done
+  })
+  for (const outcome of ['declined', 'superseded', 'accepted']) {
+    stale = outcome === 'superseded'
+    const job = h.act({ type: 'audit' })
+    await h.drain()
+    const event = () => h.state().events.find((e) => e.job === job)
+    const result = { votesFor: 2, totalVotes: 3, passed: true, organizationChanged: false }
+    assert.deepEqual(decisionFacts(event()), result)
+    if (stale) assert.equal(event().proposal, undefined)
+    else h.act({ type: 'decide', id: event().id, accept: outcome === 'accepted' })
+    const changed = outcome === 'accepted'
+    assert.deepEqual(decisionFacts(event()), { ...result, organizationChanged: changed })
+    assert.equal(
+      h.org().links.some((l) => l.id === edge.id),
+      !changed,
+    )
+  }
+})
 test('periodic collective decision hires two, hands off the project, rollback restores queued owner', async (t) => {
   const h = harness(t)
   const owner = h.org().roles[4].id
@@ -219,6 +303,14 @@ test('periodic collective decision hires two, hands off the project, rollback re
   await h.drain()
   const e = h.state().events[0]
   assert.equal(e.proposal, 'accepted')
+  const report = h
+    .state()
+    .jobs.find((j) => j.id === e.job)
+    .steps.find((x) => x.phase === 'report')
+  assert.equal(report.ballot.passed, true)
+  assert.equal(report.ballot.proposesOrganizationChange, true)
+  assert.equal(report.ballot.organizationChanged, false)
+  assert.equal(decisionFacts(e).organizationChanged, true)
   assert.equal(votes, 2)
   assert.equal(h.org().roles.length, 10)
   assert.notEqual(h.state().projects[0].owner, owner)
@@ -226,6 +318,9 @@ test('periodic collective decision hires two, hands off the project, rollback re
   const second = h.enqueue(project)
   assert.equal(h.state().jobs[0].owner, h.state().projects[0].owner)
   h.act({ type: 'undo', id: e.id })
+  const restored = decisionFacts(h.state().events.find((x) => x.id === e.id))
+  assert.equal(restored.passed, true)
+  assert.equal(restored.organizationChanged, false)
   assert.equal(h.state().jobs[0].owner, owner)
   h.act({ type: 'cancel', id: second })
   assert.equal(h.state().projects[0].owner, owner)
@@ -246,11 +341,14 @@ test('no majority, incomplete handoff, cycle, or stale approval can mutate the r
   h.act({ type: 'audit' })
   await h.drain()
   assert.equal(h.state().events[0].proposal, undefined)
+  assert.equal(decisionFacts(h.state().events[0]).passed, false)
   support = true
   h.act({ type: 'audit' })
   await h.drain()
   const e = h.state().events[0]
   assert.equal(e.proposal, 'pending')
+  assert.equal(decisionFacts(e).passed, true)
+  assert.equal(decisionFacts(e).organizationChanged, false)
   h.act({ type: 'rename', name: 'new' })
   assert.throws(() => h.act({ type: 'decide', id: e.id, accept: true }))
   assert.equal(h.org().roles.length, 9)
@@ -636,7 +734,8 @@ test('workspace writes are exclusive and accepted prerequisites reach their depe
   const p = h.project({ owner: 'auto', review: 'none', write: true })
   let writers = 0,
     peak = 0,
-    seen = false
+    seen = false,
+    waiting
   h.start(async ({ role, phase, write, prompt }) => {
     if (phase === 'dispatch')
       return {
@@ -655,6 +754,9 @@ test('workspace writes are exclusive and accepted prerequisites reach their depe
       if (role.id === product.id) seen = prompt.includes('upstream-proof')
       peak = Math.max(peak, ++writers)
       await sleep(10)
+      const job = h.state().jobs[0]
+      const queued = job.live.find((x) => x.phase === 'waiting')
+      if (queued) waiting ??= { ...queued, offset: job.steps.length }
       writers--
       return { ...done, summary: 'upstream-proof' }
     }
@@ -664,6 +766,13 @@ test('workspace writes are exclusive and accepted prerequisites reach their depe
   await h.drain()
   assert.equal(peak, 1)
   assert.ok(seen)
+  const job = h.state().jobs[0]
+  const next = job.steps
+    .slice(waiting.offset)
+    .find((x) => x.actor === waiting.actor && x.branch === waiting.branch)
+  assert.equal(waiting.waitingFor, next.phase)
+  assert.ok(waiting.since >= job.started)
+  assert.deepEqual(job.live, [])
 })
 test('selected history is data, not a running instruction; proposals require votes and adoption before recall', async (t) => {
   assert.equal(
@@ -723,9 +832,11 @@ test('selected history is data, not a running instruction; proposals require vot
   await h.drain()
   const event = h.state().events[0]
   assert.equal(event.proposal, 'pending')
+  assert.equal(h.state().jobs[0].steps.at(-1).ballot.proposesOrganizationChange, false)
   assert.equal(h.org().books, undefined)
   assert.ok(!JSON.stringify(h.state()).includes('cover missing fields'))
   h.act({ type: 'decide', id: event.id, accept: true })
+  assert.equal(decisionFacts(h.state().events[0]).organizationChanged, false)
   const methods = () => recall(h.org(), worker, { project: 'new-project' }, 'work').methods
   assert.ok(methods()[0].candidate)
   assert.equal(methods()[0].good, 0)
@@ -733,6 +844,7 @@ test('selected history is data, not a running instruction; proposals require vot
   assert.ok(!JSON.stringify(pack(h.state(), h.org().id)).includes(thread.id))
   h.act({ type: 'undo', id: event.id })
   assert.equal(methods().length, 0)
+  assert.match(h.state().events[0].message, /组织架构未变/)
 })
 
 function split(...targets) {
@@ -904,7 +1016,7 @@ test('task-scoped role context supports one correction, keeps feedback, and rese
       return done
     }
     if (phase === 'work') {
-      attempts.push({ write, prompt })
+      attempts.push({ write, prompt, current: h.state().jobs[0].live.find((x) => x.phase === 'work') })
       return { ...done, summary: attempts.length === 1 ? 'initial-proof' : 'corrected-proof' }
     }
     if (phase === 'review' && !reviews++)
@@ -916,6 +1028,11 @@ test('task-scoped role context supports one correction, keeps feedback, and rese
   const j = h.state().jobs[0]
   assert.equal(j.status, 'done')
   assert.equal(attempts.length, 2)
+  assert.deepEqual(
+    attempts.map(({ current }) => current.attempt),
+    [1, 2],
+  )
+  assert.ok(attempts.every(({ current }) => current.since >= j.started && current.since <= j.ended))
   assert.ok(attempts.every((x) => x.write))
   assert.match(attempts[1].prompt, /initial-proof/)
   assert.match(attempts[1].prompt, /add-specific-case/)

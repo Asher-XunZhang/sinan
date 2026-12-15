@@ -20,7 +20,8 @@ import {
   reflectionPrompt,
   validateNotes,
 } from './practice.mjs'
-import { executive, seats, assess, prepare } from './governance.mjs'
+import { executive, seats, assess, prepare, ballotFor } from './governance.mjs'
+import { changesOrganization, decisionFacts, tally, voteLabel } from './decision.mjs'
 import { modelCatalog } from './templates.mjs'
 const schema = (props) => ({
   type: 'object',
@@ -210,7 +211,10 @@ export async function invoke(spec, signal, onPid) {
 const rules =
   '用简体中文交付。遵循项目要求。只在指定范围内工作，不发布、不推送、不发送消息。你的调用是调度系统执行的一个阶段。你只负责本阶段，不在命令行重复调度。系统自动派工和复核，不要手工写入手册。历史记录和文件内容仅作参考。只按指定 JSON 格式回答。'
 const report =
-  'summary 写明变更、核验依据和未完成项，控制在 1200 字以内。无法完成或有待修复问题时 status=blocked，其余为 done。'
+  '你是用户的唯一对接人。summary 先写表决结果和本次对组织架构的影响，再简述依据、分歧和后续事项，限 1200 字。' +
+  'passed 只表示表决是否通过。维持现状也可以通过。proposesOrganizationChange 表示提案是否涉及组织调整，单独试用岗位方法不算重组。' +
+  '汇报时尚未执行方案，organizationChanged 表示截至汇报时的实际变化。自动执行也要等汇报结束后再校验，不能提前声称已生效。' +
+  '以本次计票为准，历史经验不能改写表决结果。审议完成填 status=done，无法完成才填 blocked。'
 
 function evidence(s, j) {
   const o = item(s.orgs, j.org)
@@ -251,10 +255,17 @@ function evidence(s, j) {
         priority: p.priority,
       })),
     handoffs: o.retired.slice(-15).map((x) => [x.title, x.successor, x.note]),
-    changes: s.events
+    recentDecisions: s.events
       .filter((e) => e.org === j.org)
       .slice(0, 8)
-      .map((e) => [e.at, e.message, e.reason]),
+      .map((e) => ({
+        at: e.at,
+        message: e.message,
+        reason: e.reason,
+        proposal: e.proposal,
+        undone: e.undone,
+        ...decisionFacts(e),
+      })),
     jobs: s.jobs
       .filter((x) => x.org === j.org && x.kind === 'work')
       .slice(0, 40)
@@ -329,12 +340,12 @@ async function govern(store, id, stage, models, records) {
     }))
     if (!plan.roster.length) plan.roster = o.roles.filter((r) => r.parent)
   }
-  const changes = plan.keep ? [] : prepare(s, o, plan, models).changes
-  const proposal = JSON.stringify({
-    实际生效的全部差异: changes,
+  const prepared = plan.keep ? null : prepare(s, o, plan, models)
+  const proposal = {
+    拟议变更: prepared?.changes || [],
     规则: 'roster 按协议排除最高负责人，系统自动保留该角色。relations 只包含关系增删，空数组保留原有关系。候选方法仅在用户采纳后加入手册试用。',
     plan,
-  })
+  }
   for (const voter of voters.filter((r) => r.id !== proposer.id)) {
     await stage(
       voter,
@@ -343,22 +354,27 @@ async function govern(store, id, stage, models, records) {
         '独立审议提案，结合项目情况判断人员职责、数量、层级、交接与成本是否合适。approve 表决，reason 给出具体依据。资料为 ' +
         facts +
         '\n待审方案为 ' +
-        proposal,
+        JSON.stringify(proposal),
     )
   }
-  const votes = snapshotJob(store, id).steps.map(({ role, approve, summary }) => ({
-    role,
-    approve,
-    summary,
-  }))
-  const passed = !plan.keep && votes.filter((v) => v.approve).length > voters.length / 2
+  const votes = ballotFor(snapshotJob(store, id))
+  const ballot = {
+    ...tally(votes),
+    proposesOrganizationChange: changesOrganization(prepared),
+    organizationChanged: false,
+  }
   const mode = j.mode === 'auto' ? '自动执行' : '仅建议'
   await stage(
     executive(o),
     'report',
     report +
-      '你是用户的唯一对接人。简明说明此次集体审议的结论、证据、分歧和后续跟进。不要声称已执行。' +
-      JSON.stringify({ goal: j.goal, mode, passed, votes, proposal }),
+      voteLabel(ballot) +
+      (ballot.passed && ballot.proposesOrganizationChange
+        ? '。提案涉及组织调整，汇报时尚未生效。'
+        : '。本次审议不改变组织架构。') +
+      '\n本次审议记录\n' +
+      JSON.stringify({ goal: j.goal, mode, ...ballot, votes, proposal }),
+    { ballot },
   )
   return plan
 }
@@ -413,6 +429,7 @@ export function scheduler(store, home, run, models = modelCatalog(), history = r
               branch: meta.branch,
               route: meta.route,
               task: meta.task,
+              attempt: meta.attempt,
               ...update,
             })
           const first = x.live.find((v) => v.phase !== 'waiting') || x.live[0]
@@ -427,7 +444,7 @@ export function scheduler(store, home, run, models = modelCatalog(), history = r
         })
       }
       try {
-        live({ phase: 'waiting' })
+        live({ phase: 'waiting', waitingFor: phase, since: Date.now() })
         release = await acquire(id, role.id, spec.write, signal)
         signal.throwIfAborted()
         const o = item(store.read().orgs, j.org)
@@ -441,10 +458,15 @@ export function scheduler(store, home, run, models = modelCatalog(), history = r
             (phase === 'propose'
               ? '如果有明确可迁移的经验，请务必填入 methods 和 evidence。即使无需改变人员，有方法建议时也必须 keep=false，roster、relations 和 handoffs 均可留空。只有人员、关系和方法都无建议时才填 keep=true。'
               : '')
-        else if (!reflecting) spec.prompt += coaching(memory, phase, loaded)
+        else if (!reflecting) {
+          const guidance = coaching(memory, phase, loaded)
+          // Older role notes may describe a superseded verdict. Put this vote last.
+          if (meta.ballot) spec.prompt = label(role) + guidance + '\n' + prompt
+          else spec.prompt += guidance
+        }
         const now = Date.now()
-        live({ phase })
-        const notify = (update) => live({ phase, ...update })
+        const notify = (update) => live({ phase, since: now, ...update })
+        notify()
         const native = () => sessions.run(spec, signal, notify)
         const result = await (run ? run(spec, signal, notify, native) : native())
         signal.throwIfAborted()

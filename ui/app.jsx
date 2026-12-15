@@ -1,6 +1,8 @@
 import { Sessions } from './sessions'
+import { workLabel } from './activity'
+import { AuditNow } from './audit'
 import { Briefs, Copy } from './briefs'
-import { Coordination, StudyResult, decisionState, methodsOnly } from './coordination'
+import { Coordination, StudyResult, VoteResult, decisionState, methodsOnly } from './coordination'
 import { request, headers } from './request'
 import { ConfirmButton } from './common'
 import React, { useEffect, useState, useRef } from 'react'
@@ -54,20 +56,27 @@ function Job({ j, act, events, nav, o, projects }) {
           ? '团队分工和工作方法有哪些可以改进？'
           : j.goal}
       </h3>
-      {j.study && <StudyResult {...{ j, e: decision, o, projects }} />}
+      {j.study ? <StudyResult {...{ j, e: decision, o, projects }} /> : <VoteResult e={decision} />}
       {j.kind === 'work' && (
         <small>
           {priorityNames[j.priority ?? 1]}优先级 {j.blocking ? ' · 阻塞其他工作' : ''}
           {j.deadline ? ' · 截止 ' + fmt(j.deadline) : ''}
         </small>
       )}
-      {report && (
-        <div className="report">
-          <b>{j.study ? 'CEO 复盘结论（表决时）' : 'CEO 汇报'}</b>
-          <p>
-            <Copy>{report.summary}</Copy>
-          </p>
-        </div>
+      {report && decision?.votes && !report.ballot ? (
+        <details className="report">
+          <summary>查看当时的 CEO 汇报</summary>
+          <p className="brief-copy">{report.summary}</p>
+        </details>
+      ) : (
+        report && (
+          <div className="report">
+            <b>{j.kind === 'audit' ? 'CEO 汇报（表决时）' : 'CEO 汇报'}</b>
+            <p>
+              <Copy>{report.summary}</Copy>
+            </p>
+          </div>
+        )
       )}
       <Coordination cases={j.conflicts} />
       {decision && (
@@ -78,7 +87,7 @@ function Job({ j, act, events, nav, o, projects }) {
               ? '决议已撤销'
               : decision.proposal === 'accepted'
                 ? '组织调整已生效'
-                : decision.proposal === 'pending'
+                : decisionState(decision, o) === '待采纳'
                   ? '待采纳的组织方案'
                   : '查看决议'}{' '}
           <ArrowUpRight />
@@ -91,7 +100,7 @@ function Job({ j, act, events, nav, o, projects }) {
             {j.live?.length ? (
               j.live.map((x) => (
                 <div key={x.key} title={x.task}>
-                  <span>{phases[x.phase]}</span>
+                  <span>{workLabel(x)}</span>
                   {x.route?.length ? x.route.join(' → ') : x.role}
                   {x.route && x.route.at(-1) !== x.role ? ' · ' + x.role : ''}
                 </div>
@@ -187,7 +196,8 @@ function Decision({ e, o, act }) {
         </div>
         <time>{fmt(e.at)}</time>
       </div>
-      <h3>{only ? '建议试用 ' + e.plan.methods.length + ' 条岗位方法，组织架构不变' : e.message}</h3>
+      <h3>{only ? '建议试用 ' + e.plan.methods.length + ' 条岗位方法' : e.message}</h3>
+      <VoteResult e={e} />
       {e.reason && (
         <p>
           <Copy>{e.reason}</Copy>
@@ -219,9 +229,7 @@ function Decision({ e, o, act }) {
       ))}
       {e.votes && (
         <details>
-          <summary>
-            {e.votes.filter((v) => v.approve).length} / {e.votes.length} 赞成 · 查看表决和交接
-          </summary>
+          <summary>查看表决和交接</summary>
           {e.votes.map((v, i) => (
             <p key={i}>
               <b>
@@ -273,7 +281,7 @@ function Decision({ e, o, act }) {
     </article>
   )
 }
-function Pages({ tab, nav, o, projects, jobs, events, open, act }) {
+function Pages({ tab, nav, o, projects, jobs, events, open, act, online }) {
   const office = tab === 'office',
     decisions = tab === 'events'
   const [filter, choose] = useState('')
@@ -320,14 +328,17 @@ function Pages({ tab, nav, o, projects, jobs, events, open, act }) {
           </div>
         )}
         {decisions && (
-          <div className="between intro">
+          <div className="between intro decision-intro">
             <div>
               <h3>{o.roles.filter((r) => r.voter).length} 位决策者</h3>
               <p>方案需至少两人赞成，并获得过半数支持。对话复盘只提建议，采纳后才生效。</p>
             </div>
-            <button className="btn" onClick={() => open('send', { kind: 'audit' })}>
-              发起讨论
-            </button>
+            <div className="between decision-tools">
+              <button className="btn" onClick={() => open('send', { kind: 'audit' })}>
+                发起讨论
+              </button>
+              <AuditNow {...{ o, jobs, act, nav, online }} />
+            </div>
           </div>
         )}
         {!list.length && (
@@ -525,7 +536,7 @@ function App() {
       notify(e.message)
     }
   }
-  const props = { o, jobs, projects, events, open, act, notify, nav, tab }
+  const props = { o, jobs, projects, events, open, act, notify, nav, tab, online }
   return (
     <div className="shell" onClick={() => expand(false)}>
       <header>

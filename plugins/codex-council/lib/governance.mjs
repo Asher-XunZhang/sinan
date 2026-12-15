@@ -1,4 +1,5 @@
 import { bookFor, focus } from './practice.mjs'
+import { changesOrganization, tally } from './decision.mjs'
 import { restructure, scopes } from './matrix.mjs'
 import { uid } from './templates.mjs'
 import { check, item, chain, log, pending } from './domain.mjs'
@@ -199,12 +200,25 @@ export function rollback(s, o, event) {
   o.retired.length = u.retired
   delete o.undo
   event.undone = true
-  log(s, o, '撤销组织决议，恢复此前的分工。')
+  log(
+    s,
+    o,
+    changesOrganization(event.plan) ? '已撤销组织决议，恢复此前的分工。' : '已撤销候选方法，组织架构未变。',
+  )
+}
+export function ballotFor(j) {
+  const votes = j.steps.filter((x) => x.phase === 'vote' || x.phase === 'propose')
+  const voters = seats({ roles: j.snapshot })
+  check(
+    votes.length === voters.length &&
+      voters.every((r) => votes.some((v) => v.actor === r.id && typeof v.approve === 'boolean')),
+    '表决记录与决策席位不符。',
+  )
+  return votes.map(({ role, approve, summary }) => ({ role, approve, summary }))
 }
 export function assess(s, j, plan, models) {
   const o = item(s.orgs, j.org)
-  const votes = j.steps.filter((x) => x.phase === 'vote' || x.phase === 'propose')
-  const yes = votes.filter((x) => x.approve).length
+  const votes = ballotFor(j)
   const extra = {
     job: j.id,
     reason: plan.reason,
@@ -213,8 +227,8 @@ export function assess(s, j, plan, models) {
     votes: votes.map((v) => ({ title: v.role, approve: v.approve, summary: v.summary })),
   }
   if (o.rev !== j.revision) return log(s, o, '配置已变化，未调整。', extra)
+  if (!tally(votes).passed) return log(s, o, '未获得过半支持，维持现有分工。', extra)
   if (plan.keep) return log(s, o, '维持现有分工', extra)
-  if (yes < 2 || yes <= seats(o).length / 2) return log(s, o, '未获得过半支持，维持现有分工。', extra)
   const prepared = prepare(s, o, plan, models)
   if (!prepared.changes.length) return log(s, o, '维持现有分工', extra)
   const event = log(s, o, prepared.changes.join(' · '), {

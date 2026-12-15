@@ -15,6 +15,7 @@ import { openStore } from './lib/store.mjs'
 import { scheduler } from './lib/runner.mjs'
 import { modelCatalog } from './lib/templates.mjs'
 import { check, change } from './lib/domain.mjs'
+import { decisionFacts } from './lib/decision.mjs'
 
 process.umask(0o077)
 const self = fileURLToPath(import.meta.url)
@@ -37,7 +38,11 @@ async function serve() {
   const db = openStore(home, models),
     queue = scheduler(db, home),
     screen = presenter(db, home)
-  const snapshot = () => ({ ...db.read(), models, version })
+  const snapshot = () => {
+    const s = db.read()
+    const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
+    return { ...s, events, models, version }
+  }
   const server = createServer(async (req, res) => {
     const send = (code, value) => {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -194,6 +199,7 @@ async function main() {
   }
   if (cmd === 'brief') {
     const s = await call('state')
+    const decisions = new Map(s.events.filter((e) => e.job).map((e) => [e.job, e]))
     const jobs = s.jobs.filter((j) => !process.argv[3] || j.id === process.argv[3]).slice(0, 12)
     return console.log(
       JSON.stringify(
@@ -241,7 +247,9 @@ async function main() {
                 mode: 'suggest',
               },
               report: steps.find((x) => x.phase === 'report')?.summary,
-              decision: s.events.find((e) => e.job === id)?.proposal,
+              decision: decisions.get(id)?.proposal,
+              undone: decisions.get(id)?.undone,
+              ...decisionFacts(decisions.get(id)),
             }),
           ),
         },
