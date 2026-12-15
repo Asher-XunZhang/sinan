@@ -36,6 +36,7 @@ import { priorityNames, teamFor } from '../plugins/codex-council/lib/relations.m
 import Graph from './graph'
 import { Forms } from './forms'
 import { Face, phases, statuses, fmt, level, IconBtn, modeName } from './common'
+import { Streams, LiveSteps } from './streams'
 import './style.css'
 const tabs = [
   ['graph', '组织架构', Network],
@@ -84,6 +85,7 @@ function Job({ j, act, events, nav, o, projects, talk }) {
           </div>
         )
       )}
+      <LiveSteps j={j} />
       <Coordination cases={j.conflicts} />
       {j.kind === 'work' &&
         events
@@ -755,27 +757,37 @@ function App() {
           </button>
         </div>
       </header>
-      <Briefs org={o.id} key={o.id}>
-        {tab === 'graph' ? (
-          <Graph key={o.id} {...props} />
-        ) : tab === 'chat' ? (
-          <Dialogue key={o.id} {...props} initial={conversation?.org === o.id ? conversation : null} />
-        ) : (
-          <Pages key={o.id + tab} {...props} />
-        )}
-        {dialog && (
-          <Forms
-            key={dialog.type}
-            {...props}
-            dialog={dialog}
-            models={state.models}
-            state={state}
-            navigate={nav}
-            selectOrg={selectOrg}
-            close={() => modal(null)}
-          />
-        )}
-      </Briefs>
+      <Streams
+        org={o.id}
+        enabled={
+          online &&
+          ['chat', 'office', 'events', 'projects'].includes(tab) &&
+          (jobs.some((x) => x.status === 'running') ||
+            [o, ...jobs].some((x) => x.dialogue?.some((m) => m.status === 'thinking')))
+        }
+      >
+        <Briefs org={o.id} key={o.id}>
+          {tab === 'graph' ? (
+            <Graph key={o.id} {...props} />
+          ) : tab === 'chat' ? (
+            <Dialogue key={o.id} {...props} initial={conversation?.org === o.id ? conversation : null} />
+          ) : (
+            <Pages key={o.id + tab} {...props} />
+          )}
+          {dialog && (
+            <Forms
+              key={dialog.type}
+              {...props}
+              dialog={dialog}
+              models={state.models}
+              state={state}
+              navigate={nav}
+              selectOrg={selectOrg}
+              close={() => modal(null)}
+            />
+          )}
+        </Briefs>
+      </Streams>
       {toast && (
         <div className="toast" role="status">
           {toast}

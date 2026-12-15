@@ -14,6 +14,8 @@ import {
   pending,
 } from '../plugins/codex-council/lib/domain.mjs'
 import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
+import { applyRoleReply } from '../plugins/codex-council/lib/intent.mjs'
+import { partialField, streamsFor } from '../plugins/codex-council/lib/replies.mjs'
 import { decideTeam } from '../plugins/codex-council/lib/team.mjs'
 import { confer } from '../plugins/codex-council/lib/meeting.mjs'
 import { arbitrate } from '../plugins/codex-council/lib/arbitration.mjs'
@@ -96,6 +98,146 @@ function harness(t) {
     },
   }
 }
+test('old company default and copies migrate once without merging records or renaming custom organizations', (t) => {
+  const h = harness(t),
+    old = '\u661f\u6cb3\u79d1\u6280',
+    org = h.org()
+  const add = (name) => h.act({ type: 'createOrg', template: 'company', name })
+  add(old + ' · 副本 2')
+  add(old + '分部')
+  add('Agent公司')
+  h.update((s) => {
+    s.orgs[0].name = old
+    delete s.companyNameMigrated
+  })
+  h.reset()
+  assert.equal(h.org().id, org.id)
+  assert.deepEqual(h.org().roles, org.roles)
+  assert.equal(h.org().name, 'Agent公司 · 副本 2')
+  assert.equal(h.state().orgs[1].name, 'Agent公司 · 副本 3')
+  assert.equal(h.state().orgs[2].name, old + '分部')
+  assert.equal(h.state().orgs[3].name, 'Agent公司')
+  h.act({ type: 'rename', name: old })
+  h.reset()
+  assert.equal(h.org().name, old)
+  const bundle = pack(h.state(), org.id)
+  const id = h.act({ type: 'importOrg', bundle })
+  assert.equal(h.state().orgs.find((x) => x.id === id).name, 'Agent公司 · 副本 2')
+})
+test('only the executive model and effort can change, without rewriting active assignments', (t) => {
+  const h = harness(t),
+    root = h.org().roles[0]
+  assert.equal(h.org().name, 'Agent公司')
+  const job = h.enqueue(h.project())
+  h.update((s) => claim(s, job))
+  const config = { type: 'executiveModel', id: root.id, model: 'model-b', effort: 'medium' }
+  for (const extra of [
+    { duty: 'new' },
+    { parent: 'new' },
+    { canManageOrg: false },
+    { title: 'new' },
+    { id: h.org().roles[1].id },
+    { effort: 'high' },
+  ])
+    assert.throws(() => h.act({ ...config, ...extra }))
+  const rev = h.org().rev
+  h.act(config)
+  assert.equal(h.org().rev, rev + 1)
+  assert.deepEqual(h.org().roles[0], { ...root, model: 'model-b', effort: 'medium' })
+  assert.deepEqual(h.state().jobs[0].snapshot[0], root)
+  assert.throws(() => h.act({ ...config, rev }), /刷新/)
+})
+test('receiver checks intent, evidence, capabilities and withdrawal before creating a job', (t) => {
+  const h = harness(t),
+    [root, member] = h.org().roles
+  function send(actor, text) {
+    const a = { type: 'roleMessage', actor, org: h.org().id, text }
+    const id = h.act(a)
+    return {
+      id,
+      reply: (evidence = text) =>
+        h.update((s) => applyRoleReply(s, a, id, { route: 'structure', evidence })),
+    }
+  }
+  send(root.id, '要不要合并两岗？').reply()
+  assert.equal(h.org().dialogue[0].route, 'answer')
+  assert.throws(() => send(member.id, '新增岗位').reply(), /不可用/)
+  const explicit = send(root.id, '请新增一个岗位')
+  assert.throws(() => explicit.reply('新增'), /未确认/)
+  h.act({ type: 'withdraw', id: explicit.id })
+  explicit.reply()
+  assert.equal(h.state().jobs.length, 0)
+  const { next } = send(root.id, '现在新增一个测试岗位').reply()
+  assert.equal(h.state().jobs[0].id, next)
+  assert.equal(h.state().jobs[0].administrator, root.id)
+})
+test('a stale or stopped turn cannot act on a delayed reply', (t) => {
+  const h = harness(t),
+    job = h.enqueue(h.project()),
+    actor = h.org().roles[4].id
+  h.update((s) => {
+    claim(s, job).live = [{ actor, turnId: 'a', phase: 'work' }]
+  })
+  const a = { type: 'roleMessage', actor, job, org: h.org().id, text: '先检查文档' }
+  const send = () => {
+    const id = h.act(a)
+    return {
+      id,
+      reply: () => h.update((s) => applyRoleReply(s, a, id, { route: 'direct', evidence: a.text })),
+    }
+  }
+  const stale = send()
+  h.update((s) => {
+    s.jobs[0].live[0].turnId = 'b'
+  })
+  assert.throws(() => stale.reply(), /轮次/)
+  h.act({ type: 'withdraw', job, id: stale.id })
+  assert.equal(send().reply().direct, true)
+  const pending = send()
+  h.act({ type: 'cancel', id: job })
+  pending.reply()
+  assert.deepEqual(
+    h.state().jobs[0].dialogue.map((m) => m.status),
+    ['canceled', 'missed', 'canceled'],
+  )
+})
+test('live text handles split escapes and isolates streams from other organizations and internal fields', () => {
+  const raw = '{"route":"answer","answer":"你好\\n\\ud83d\\ude00","evidence":"private"}'
+  for (let i = 1; i <= raw.length; i++) {
+    const str = partialField(raw.slice(0, i), 'answer')
+    assert.ok('你好\n😀'.startsWith(str) && !str.endsWith('\ud83d'))
+  }
+  const streams = streamsFor({}),
+    frames = []
+  const stop = streams.listen('a', (f) => frames.push(f))
+  for (const [org, id] of [
+    ['a', 'x'],
+    ['b', 'y'],
+  ]) {
+    const stream = streams.start({ type: 'roleMessage', org }, id)
+    stream.delta(raw.slice(0, 31), '1')
+    stream.delta(raw.slice(31), '1')
+    stream.end()
+  }
+  const action = streams.start({ type: 'roleMessage', org: 'a' }, 'z')
+  action.delta('{"route":"structure","answer":"not approved"}')
+  action.end()
+  const team = streams.start({ type: 'teamRequest', org: 'a' }, 't')
+  team.delta('{"reply":"好的","order":"先复核","topic":"hidden"}')
+  team.end()
+  stop()
+  assert.deepEqual(
+    frames.filter((f) => !f.done).map((f) => [f.id, f.text]),
+    [
+      ['x', '你好'],
+      ['x', '你好\n😀'],
+      ['t', '好的\n先复核'],
+    ],
+  )
+  const snapshots = []
+  streams.listen('a', (x) => snapshots.push(x))()
+  assert.equal(snapshots.length, 0)
+})
 test('deletion is scoped, revision checked, durable and never removes project files', (t) => {
   const h = harness(t),
     old = h.org()

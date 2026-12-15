@@ -46,6 +46,7 @@ async function serve() {
     const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
     return { ...s, events, models, version }
   }
+  const streams = new Set()
   const server = createServer(async (req, res) => {
     const send = (code, value) => {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -83,6 +84,7 @@ async function serve() {
         [
           '/api/action',
           '/api/dialogue',
+          '/api/replies',
           '/api/briefs',
           '/api/threads',
           '/api/directories',
@@ -109,6 +111,35 @@ async function serve() {
         }
         const action =
           req.url === '/api/import' ? { type: 'importOrg', bundle: JSON.parse(body) } : JSON.parse(body)
+        if (req.url === '/api/replies') {
+          check(
+            db.read().orgs.some((o) => o.id === action.org),
+            '找不到组织。',
+          )
+          if (!action.stream) {
+            const frames = []
+            const release = messages.listen(action.org, (x) => frames.push(x))
+            release()
+            return send(200, { frames, seq: db.read().seq })
+          }
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
+          res.flushHeaders()
+          const release = messages.listen(action.org, (x) => {
+            if (!res.destroyed && !res.writableEnded) {
+              if (res.writableLength > 512 * 1024) res.end()
+              else res.write(JSON.stringify(x) + '\n')
+            }
+          })
+          const timeout = setTimeout(() => res.end(), 25000)
+          const close = () => res.end()
+          streams.add(close)
+          res.once('close', () => {
+            clearTimeout(timeout)
+            streams.delete(close)
+            release()
+          })
+          return
+        }
         if (req.url === '/api/briefs') return send(200, screen.lookup(action))
         if (req.url === '/api/threads') return send(200, await listThreads(action))
         if (req.url === '/api/dialogue') return send(200, await roleHistory(db.read(), action))
@@ -117,7 +148,7 @@ async function serve() {
         if (req.url === '/api/yaml') return send(200, { source: await previewYaml(db.read(), action) })
         if (req.url === '/api/directories') return send(200, await directories(action))
         const result = db.update((d) => change(d, action, models))
-        if (action.type === 'askRole' || action.type === 'teamRequest') messages.ask(action, result)
+        if (['askRole', 'roleMessage', 'teamRequest'].includes(action.type)) messages.ask(action, result)
         if (action.type === 'withdraw') messages.cancel(action.id)
         if (action.type === 'directRole') queue.deliver(action.job, action.actor)
         const stopJob = (id) => {
@@ -126,6 +157,13 @@ async function serve() {
         }
         if (action.type === 'cancel') stopJob(action.id)
         if (action.type === 'batch') {
+          if (action.op === 'roleMessage') {
+            const lanes = []
+            result.forEach(({ actor, id }, index) => {
+              const i = index % 4
+              lanes[i] = messages.ask({ ...action, type: 'roleMessage', actor }, id, lanes[i])
+            })
+          }
           if (action.op === 'cancel') for (const id of action.ids) stopJob(id)
           if (action.op === 'directRole') for (const actor of action.ids) queue.deliver(action.job, actor)
         }
@@ -146,6 +184,7 @@ async function serve() {
     if (exiting) return
     exiting = true
     clearInterval(timer)
+    for (const closeStream of streams) closeStream()
     await new Promise((resolve) => server.close(resolve))
     await Promise.all([queue.stop(), screen.stop(), messages.stop()])
     db.close()

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { mkdir, writeFile, readFile, realpath, stat } from 'node:fs/promises'
 import { join, isAbsolute } from 'node:path'
-import { uid, templates } from './templates.mjs'
+import { uid, templates, currentOrgName, uniqueOrgName } from './templates.mjs'
 import { loadTree, fillRanks, relationError } from './relations.mjs'
 import { blueprint, parseYaml } from './blueprint.mjs'
 import { stringify, parseDocument } from '../vendor/yaml.mjs'
@@ -276,10 +276,9 @@ export function restore(s, b) {
     Object.hasOwn(templates, b.template) && ['off', 'auto', 'suggest'].includes(b.policy?.mode),
     '组织模板或决策设置无效。',
   )
-  const name = string(b.name)
   const o = {
     id: uid(),
-    name,
+    name: uniqueOrgName(s.orgs, currentOrgName(b.template, string(b.name))),
     template: b.template,
     rev: 1,
     count: 0,
@@ -289,7 +288,6 @@ export function restore(s, b) {
     policy: { mode: b.policy.mode, every: count(b.policy.every, 100) },
   }
   check(o.policy.every > 0, '复盘周期无效。')
-  for (let i = 2; s.orgs.some((x) => x.name === o.name); i++) o.name = name.slice(0, 66) + ' · 副本 ' + i
   o.roles = b.roles.map((r) => {
     const id = role(r.id),
       parent = r.parent == null ? null : role(r.parent),

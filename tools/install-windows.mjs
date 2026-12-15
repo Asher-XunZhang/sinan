@@ -129,8 +129,8 @@ async function main() {
   }
   const current = (markets.marketplaces || markets).find((m) => m.name === 'sinan-local')
   const previous = await status()
-  const upgrade = previous && previous.version !== version
-  if (upgrade) {
+  // A republished package may contain new server code with the same version.
+  if (previous) {
     if (previous.version.localeCompare(version, 'en', { numeric: true }) > 0)
       throw Error('正在运行的司南版本更新，请使用最新安装包。')
     await checkIdle(previous)
@@ -143,7 +143,7 @@ async function main() {
   )
   if (!installed?.enabled || installed.version.split('+')[0] !== version)
     throw Error('未能确认插件已启用，请检查 Codex 的插件列表。')
-  if (upgrade) await stopPrevious(previous)
+  if (previous) await stopPrevious(previous)
   run(process.execPath, [join(root, plugin, 'council.mjs'), 'start'])
   if ((await status())?.version !== version) throw Error('新版司南尚未启动，请检查本地服务后重试。')
   console.log('司南已安装并启动。重新打开 Codex 后即可使用插件。\n控制台 ' + url)

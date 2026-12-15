@@ -1,3 +1,4 @@
+import { streamStep } from './replies.mjs'
 import { deliveryIssue } from './harness.mjs'
 import { taskSessions, codexEnvironment } from './sessions.mjs'
 import { instruction } from './dialogue.mjs'
@@ -709,7 +710,20 @@ export function scheduler(
         }
         notify()
         const native = () => sessions.run(spec, signal, notify)
-        const result = await (run ? run(spec, signal, notify, native) : native())
+        const executeTurn = (delta) => {
+          spec.onDelta = delta
+          return run ? run(spec, signal, notify, native) : native()
+        }
+        const result = await (reflecting
+          ? executeTurn()
+          : streamStep(
+              store,
+              j,
+              role,
+              phase,
+              executeTurn,
+              spec.outputSchema.properties.reason ? 'reason' : 'summary',
+            ))
         signal.throwIfAborted()
         if (!contracts[phase] || phase === 'review')
           check(

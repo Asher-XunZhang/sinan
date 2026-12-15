@@ -1,3 +1,5 @@
+import { roleRequest, applyRoleReply } from './intent.mjs'
+import { streamsFor } from './replies.mjs'
 import { uid } from './templates.mjs'
 import { check, item } from './domain.mjs'
 import { executiveRequest, decideTeam } from './team.mjs'
@@ -26,7 +28,11 @@ export const pendingReply = (x) => x.dialogue?.some((m) => m.status === 'thinkin
 export function endOrders(j) {
   for (const m of j.meetings || []) if (m.status === 'discussing') m.status = 'canceled'
   for (const m of j.dialogue || []) {
-    if (m.kind === 'team' && m.status === 'thinking')
+    if (
+      (m.kind === 'team' ||
+        (m.kind === 'message' && m.active && ['stopping', 'canceled'].includes(j.status))) &&
+      m.status === 'thinking'
+    )
       Object.assign(m, { status: 'canceled', error: '原任务已结束，未下发指令。' })
     if (m.status === 'waiting')
       Object.assign(m, { status: 'missed', error: '任务已结束，该角色没有新的执行轮次。' })
@@ -47,7 +53,25 @@ export function post(s, a) {
     role: role.title,
     text: a.text.trim(),
     at: Date.now(),
-    kind: team ? 'team' : order ? 'order' : 'ask',
+    kind: team ? 'team' : order ? 'order' : a.type === 'roleMessage' ? 'message' : 'ask',
+  }
+  if (m.kind === 'message') {
+    const live = j?.live?.find((x) => x.actor === role.id)
+    check(!a.turnId || a.turnId === live?.turnId, '角色轮次已变化，请核对进度。')
+    const active = !!j && ['running', 'queued'].includes(j.status) && !j.outcome
+    if (a.project)
+      check(
+        !active && !a.group && s.projects.some((x) => x.id === a.project && x.org === o.id),
+        '请核对所选项目。',
+      )
+    Object.assign(m, {
+      active,
+      rev: o.rev,
+      expectedTurn: live?.turnId,
+      project: a.project,
+      group: a.group,
+      targets: a.targets,
+    })
   }
   if (order) {
     check(j && ['queued', 'running'].includes(j.status), '只能向排队或执行中的任务下达指令。')
@@ -66,6 +90,7 @@ export function post(s, a) {
     )
     check(
       team ||
+        (m.kind === 'message' && a.group) ||
         [...s.orgs, ...s.jobs].flatMap((x) => x.dialogue || []).filter((x) => x.status === 'thinking')
           .length < 4,
       '已有 4 个角色在回答，请稍后再试。',
@@ -101,12 +126,15 @@ export function instruction(m) {
 
 export function questions(store, root, open = taskSessions, queue) {
   const active = new Map()
-  async function answer(a, id, controller) {
+  const streams = streamsFor(store)
+  async function answer(a, id, controller, stream) {
     const team = a.type === 'teamRequest'
     if (team) a = { ...a, actor: executive(item(store.read().orgs, a.org)).id }
-    const { o, j, scope, role } = recipient(store.read(), a)
+    const state = store.read()
+    const { o, j, scope, role } = recipient(state, a)
     const thread = scope.dialogue.filter((m) => m.actor === role.id && (m.kind === 'team') === team)
     const question = item(thread, id)
+    if (question.status !== 'thinking' || controller.signal.aborted) return
     const context = {
       organization: o.name,
       role: role.title,
@@ -148,7 +176,12 @@ export function questions(store, root, open = taskSessions, queue) {
             required: ['answer'],
             additionalProperties: false,
           },
-          ...(team ? executiveRequest(j, role, question, j.snapshot || o.roles, memory) : {}),
+          onDelta: stream.delta,
+          ...(team
+            ? executiveRequest(j, role, question, j.snapshot || o.roles, memory)
+            : a.type === 'roleMessage'
+              ? roleRequest(state, o, j, question, context)
+              : {}),
         },
         controller.signal,
       )
@@ -161,6 +194,13 @@ export function questions(store, root, open = taskSessions, queue) {
           if (applied.discuss) queue.convene(applied.job)
           queue.tick()
         }
+        return
+      }
+      if (a.type === 'roleMessage') {
+        controller.signal.throwIfAborted()
+        const applied = store.update((s) => applyRoleReply(s, a, id, output))
+        if (applied?.direct) queue.deliver(a.job, a.actor)
+        if (applied?.next) queue.tick()
         return
       }
       check(typeof output.answer === 'string' && output.answer.trim(), '角色没有返回答复。')
@@ -180,10 +220,33 @@ export function questions(store, root, open = taskSessions, queue) {
     })
   }
   return {
-    ask(a, id) {
+    listen: streams.listen,
+    ask(a, id, after = Promise.resolve()) {
       const controller = new AbortController()
-      const done = answer(a, id, controller).finally(() => active.delete(id))
-      active.set(id, { done, controller, teamJob: a.type === 'teamRequest' ? a.job : null })
+      const stream = streams.start(a, id)
+      const done = after
+        .then(() => {
+          if (controller.signal.aborted) return
+          return answer(a, id, controller, stream)
+        })
+        .catch((e) => {
+          store.update((s) => {
+            const target = (a.job ? s.jobs : s.orgs).find((x) => x.id === (a.job || a.org))
+            const m = target?.dialogue?.find((x) => x.id === id)
+            if (m?.status === 'thinking')
+              Object.assign(m, { status: 'failed', error: e.message.slice(0, 300) })
+          })
+        })
+        .finally(() => {
+          stream.end()
+          active.delete(id)
+        })
+      active.set(id, {
+        done,
+        controller,
+        teamJob: ['teamRequest', 'roleMessage'].includes(a.type) ? a.job : null,
+      })
+      return done
     },
     cancelTeam(job) {
       for (const x of active.values()) if (x.teamJob === job) x.controller.abort()

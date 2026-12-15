@@ -112,8 +112,7 @@
   text-overflow: ellipsis;
 }
 .chat-team[aria-pressed='true'],
-.chat-roles [aria-pressed='true'],
-.chat-mode [aria-pressed='true'] {
+.chat-roles [aria-pressed='true'] {
   background: #dff2ed;
   color: #086b5e;
   font-weight: 600;
@@ -245,8 +244,17 @@
   gap: 6px;
   flex-wrap: wrap;
 }
-.chat-mode button {
-  padding: 5px 10px;
+.live-step p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.live-step p::after {
+  content: '';
+  display: inline-block;
+  height: 1em;
+  vertical-align: -0.1em;
+  margin-left: 3px;
+  border-right: 2px solid var(--accent);
 }
 .chat-bottom textarea,
 .chat-bottom textarea:focus {

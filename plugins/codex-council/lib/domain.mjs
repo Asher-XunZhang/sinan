@@ -16,7 +16,7 @@ import {
 } from './governance.mjs'
 import { realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, sep } from 'node:path'
-import { templates, organization, uid } from './templates.mjs'
+import { templates, organization, uid, defaultCompanyName } from './templates.mjs'
 
 export function check(ok, message) {
   if (!ok) throw new Error(message)
@@ -42,7 +42,7 @@ export function seed(models) {
   return {
     version: 1,
     seq: 0,
-    orgs: [organization('星河科技', 'company', models)],
+    orgs: [organization(defaultCompanyName, 'company', models)],
     projects: [],
     jobs: [],
     events: [],
@@ -262,6 +262,7 @@ export function change(s, a, models) {
   switch (a.type) {
     case 'teamRequest':
       return post(s, { ...a, actor: executive(o).id })
+    case 'roleMessage':
     case 'askRole':
     case 'directRole':
       return post(s, a)
@@ -299,6 +300,24 @@ export function change(s, a, models) {
         Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length,
         '请选择不同的操作对象。',
       )
+      if (op === 'roleMessage') {
+        const group = uid()
+        check(a.job && ids.length <= o.roles.length, '请选择任务和岗位。')
+        return ids.map((actor) => ({
+          actor,
+          id: post(s, {
+            type: 'roleMessage',
+            org: o.id,
+            rev: o.rev,
+            job: a.job,
+            actor,
+            text: a.text,
+            turnId: a.turns?.[actor],
+            group,
+            targets: ids,
+          }),
+        }))
+      }
       if (op === 'removeRole') {
         removeRoles(s, o, ids.map(role))
         break
@@ -415,6 +434,23 @@ export function change(s, a, models) {
     case 'layout':
       for (const r of o.roles) delete r.pos
       break
+    case 'executiveModel': {
+      const r = role(a.id)
+      check(
+        !r.parent &&
+          Object.keys(a).every((k) => ['org', 'rev', 'type', 'id', 'model', 'effort'].includes(k)),
+        '最高负责人只允许更改模型和推理档位。',
+      )
+      const effort = str(a.effort, 24, true),
+        model = str(a.model, 100, true)
+      validateModel(model, effort, models)
+      if (model !== r.model || effort !== r.effort) {
+        Object.assign(r, { model, effort })
+        o.rev++
+        log(s, o, '更新「' + r.title + '」的模型和推理档位')
+      }
+      return r.id
+    }
     case 'role': {
       const existing = !!a.id
       const r = existing ? role(a.id) : { id: uid(), face: o.roles.length % 10, parent: role(a.parent).id }

@@ -42,6 +42,18 @@ const tools = [
     _meta: { ui: { visibility: ['app'] } },
   },
   {
+    name: 'council_replies',
+    description: 'Read visible reply fragments for the selected organization.',
+    inputSchema: {
+      type: 'object',
+      properties: { org: { type: 'string' } },
+      required: ['org'],
+      additionalProperties: false,
+    },
+    annotations: ro,
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
     name: 'council_dialogue',
     description: 'Read messages from a role in one organization task.',
     inputSchema: {
@@ -151,7 +163,14 @@ async function call({ name, arguments: args = {} }) {
   if (name === 'open_council') return message('司南控制台已就绪。也可以通过 ' + url + ' 打开。')
   const endpoint = name.slice('council_'.length)
   const read = endpoint === 'state'
-  const body = endpoint === 'action' ? args.action : endpoint === 'import' ? args.bundle : args
+  const body =
+    endpoint === 'replies'
+      ? { org: args.org }
+      : endpoint === 'action'
+        ? args.action
+        : endpoint === 'import'
+          ? args.bundle
+          : args
   if (endpoint === 'action' && !body?.type) throw Error('请选择操作。')
   const res = await fetch(url + '/api/' + endpoint, {
     signal: AbortSignal.timeout(['threads', 'dialogue'].includes(endpoint) ? 35000 : 10000),

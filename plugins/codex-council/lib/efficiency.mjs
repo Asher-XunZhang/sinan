@@ -102,6 +102,7 @@ export function tokenBreakdown(jobs, org) {
   }
   for (const j of group) {
     for (const x of j.steps) if (!x.advisory) add(x.phase, x.tokens)
+    for (const x of j.routing || []) add('routing', x.tokens)
     for (const x of j.reflections || []) add('reflect', x.tokens)
     for (const m of j.meetings || []) for (const x of m.lines) add('meeting', x.tokens)
   }

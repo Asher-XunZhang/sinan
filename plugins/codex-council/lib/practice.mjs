@@ -512,6 +512,7 @@ export function learn(s, j) {
     tally.local = (j.reflections || []).filter((x) => x.local).length
     const turns = [
       ...j.steps.filter((x) => !x.advisory),
+      ...(j.routing || []),
       ...(j.reflections || []).filter((x) => !x.local),
       ...meetings.flatMap((m) => m.lines),
     ]

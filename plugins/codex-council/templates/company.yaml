@@ -3,7 +3,7 @@
 # model 可省略。@primary 表示优先使用本机首选模型。
 # 最高负责人为 1 级，层级取直属和项目管理路径中的最大深度。
 version: 1
-name: 星河科技
+name: Agent公司
 roles:
   - title: 首席执行官
     parent: null

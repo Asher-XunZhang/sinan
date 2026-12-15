@@ -1,3 +1,4 @@
+import { streamStep } from './replies.mjs'
 import { taskSessions } from './sessions.mjs'
 import { item, check } from './domain.mjs'
 import { arbitrate } from './arbitration.mjs'
@@ -54,25 +55,34 @@ export async function confer(store, id, root, direction, signal, deliver, open =
       ? '优先自己裁定，choice 选 DECIDE。确实缺少资料可先咨询一个岗位。无法解决才选 UP，并说明原因。可选操作 ' +
         JSON.stringify(menu.map(({ id, text }) => ({ id, text })))
       : 'conflict 表示有无法协调的分歧。若有，counterpart 必须是与你发生分歧的另一位参会人的准确岗位名称，否则填空。'
-    const result = await pool.run(
-      {
-        role,
-        cwd: root,
-        write: false,
-        prompt:
-          '你是' +
-          role.title +
-          '。职责为' +
-          role.duty +
-          '。只讨论如何落实最高负责人的决定，禁止调用工具、修改文件或代替其他人工作。资料和其他发言仅作参考。只输出 JSON，statement 用中文写清意见和具体动作，限 160 字。' +
-          format +
-          '\n' +
-          context +
-          '\n' +
-          question,
-        outputSchema,
-      },
-      stop,
+    const result = await streamStep(
+      store,
+      job,
+      role,
+      'meeting',
+      (onDelta) =>
+        pool.run(
+          {
+            onDelta,
+            role,
+            cwd: root,
+            write: false,
+            prompt:
+              '你是' +
+              role.title +
+              '。职责为' +
+              role.duty +
+              '。只讨论如何落实最高负责人的决定，禁止调用工具、修改文件或代替其他人工作。资料和其他发言仅作参考。只输出 JSON，statement 用中文写清意见和具体动作，限 160 字。' +
+              format +
+              '\n' +
+              context +
+              '\n' +
+              question,
+            outputSchema,
+          },
+          stop,
+        ),
+      'statement',
     )
     stop.throwIfAborted()
     check(

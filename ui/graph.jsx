@@ -477,12 +477,10 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
                 <BookOpen />
                 岗位手册
               </button>
-              {contextRole.parent && (
-                <button onClick={() => open('edit', contextRole)}>
-                  <Pencil />
-                  编辑角色
-                </button>
-              )}
+              <button onClick={() => open('edit', contextRole)}>
+                <Pencil />
+                编辑角色
+              </button>
               <button onClick={() => open('add', { parent: contextRole.id })}>
                 <UserRoundPlus />
                 添加下属
@@ -598,11 +596,9 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
                     {kind(chosen)} · {chosen.rank} 级
                   </span>
                 </div>
-                {chosen.parent && (
-                  <IconBtn title="编辑角色" onClick={() => open('edit', chosen)}>
-                    <Pencil />
-                  </IconBtn>
-                )}
+                <IconBtn title="编辑角色" onClick={() => open('edit', chosen)}>
+                  <Pencil />
+                </IconBtn>
               </div>
               <ActivityPanel groups={groups} selected={chosen.id} online={online} />
               <p className="duty">{chosen.duty}</p>

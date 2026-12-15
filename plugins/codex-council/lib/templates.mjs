@@ -20,6 +20,22 @@ export function modelCatalog() {
 }
 
 // title, manager index, responsibility, avatar, optional special function
+export const defaultCompanyName = 'Agent公司'
+
+// Old company defaults and their automatically numbered copies only.
+export function currentOrgName(template, name) {
+  return template === 'company'
+    ? name.replace(/^\u661f\u6cb3\u79d1\u6280(?=(?: · 副本 \d+)*$)/u, defaultCompanyName)
+    : name
+}
+
+export function uniqueOrgName(orgs, name) {
+  let candidate = name
+  for (let i = 2; orgs.some((o) => o.name === candidate); i++)
+    candidate = (name.replace(/(?: · 副本 \d+)+$/, '') || name).slice(0, 66) + ' · 副本 ' + i
+  return candidate
+}
+
 export const templates = {
   company: [
     ['首席执行官', null, '确定各项目优先级，协调跨部门资源，验收关键成果。', 0],
@@ -74,7 +90,7 @@ export function example(template) {
   return {
     version: 1,
     name: {
-      company: '星河科技',
+      company: defaultCompanyName,
       government: '城市服务中心',
       dynasty: '长安',
       military: '联合指挥部',

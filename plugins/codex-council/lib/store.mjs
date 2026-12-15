@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { seed, trim } from './domain.mjs'
 import { endOrders } from './dialogue.mjs'
+import { currentOrgName, uniqueOrgName } from './templates.mjs'
 import { loadTree } from './relations.mjs'
 
 export function openStore(home, models) {
@@ -23,6 +24,13 @@ export function openStore(home, models) {
     return result
   }
   update((d) => {
+    if (!d.companyNameMigrated) {
+      for (const o of d.orgs) {
+        const name = currentOrgName(o.template, o.name)
+        if (name !== o.name) o.name = uniqueOrgName(d.orgs, name)
+      }
+      d.companyNameMigrated = true
+    }
     for (const o of d.orgs) {
       o.links ??= []
       loadTree(o)

@@ -4,6 +4,7 @@ import { Face, phases, statuses, fmt } from './common'
 import { rosterRows } from './roster'
 import { request, headers } from './request'
 import { teamFor } from '../plugins/codex-council/lib/relations.mjs'
+import { LiveSteps, useStreams } from './streams'
 import './dialogue.css'
 
 const labels = {
@@ -114,28 +115,27 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
   const all = role === team || !!group
   const chief = o.roles.find((r) => !r.parent)
   const [requestId, track] = useState(null)
-  const request = j?.dialogue?.find((x) => x.id === requestId)
+  const partial = useStreams()
+  const request = (j || o).dialogue?.find((x) => x.id === requestId)
   useEffect(() => {
-    if (request?.decision === 'replace' && request.next) select(request.next)
+    if ((request?.decision === 'replace' || request?.route === 'assign') && request.next)
+      select(request.next)
   }, [request?.next])
   const includes = (x) => (group ? group.includes(x.actor) : all || x.actor === role.id)
   const [text, write] = useState(''),
-    [mode, choose] = useState(all ? 'order' : 'ask'),
     [assignment, target] = useState(''),
     [busy, wait] = useState(false)
   const actor = role.id,
     job = j?.id,
     live = j?.live?.find((x) => x.actor === actor)
   const active = j && ['running', 'queued'].includes(j.status)
-  const order = mode === 'order',
-    structure = mode === 'structure'
   const manager = o.roles.find((r) => r.id === actor)?.canManageOrg
   const canDirect = all ? active : canReceive(j, actor)
   const otherJobs = jobs.filter((x) =>
     all ? ['running', 'queued'].includes(x.status) : canReceive(x, actor),
   )
   const eligible =
-    !all && !canDirect && o.roles.some((r) => r.id === actor)
+    !all && !active && o.roles.some((r) => r.id === actor)
       ? projects.filter(
           (p) =>
             p.review !== actor &&
@@ -146,25 +146,30 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
   const hint =
     group && active
       ? group.length
-        ? role.names.join('、') + ' · 分别送达，不中止其他人的工作。'
+        ? role.names.join('、') + ' · 分别判断并回复。'
         : '在左侧选择收件人。'
       : canDirect
         ? all
           ? '由' + chief.title + '判断并指挥相关岗位。明确要求整体换方案才会停止原任务。'
-          : live?.turnId
-            ? '直接送入当前执行轮次'
-            : '等待该角色下一轮执行。若未再参与，指令不会送达。'
+          : manager
+            ? '可询问、调整当前工作或明确要求调整架构。'
+            : '直接提问或说明你希望调整的工作。'
         : newProject
-          ? '将另建任务交给「' + role.title + '」，项目' + (newProject.write ? '允许写入。' : '只读。')
+          ? '明确要求执行时由「' +
+            role.title +
+            '」另建任务，项目' +
+            (newProject.write ? '允许写入。' : '只读。')
           : (j ? (active ? '执行阶段已结束。' : '此任务' + statuses[j.status] + '。') : '') +
             (otherJobs.length
               ? '请选择正在执行或排队的任务。'
               : eligible.length
                 ? '可选择项目另派新任务。'
-                : '当前没有可以干预的任务。')
+                : manager
+                  ? '可提问或明确要求调整架构。'
+                  : '可以直接提问。')
   const messages = ((j || o).dialogue || []).filter((m) =>
     group
-      ? includes(m) && m.kind === 'order'
+      ? includes(m) && (m.kind === 'order' || m.kind === 'message')
       : all
         ? m.kind === 'team'
         : m.actor === actor && m.kind !== 'team',
@@ -183,48 +188,40 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
     const box = feed.current
     box.scrollTop = box.scrollHeight
   }, [entries.length, messages.at(-1)?.status])
+  const pinned = useRef(true)
   useEffect(() => {
-    if (!text && structure && !manager) choose('ask')
-  }, [manager, structure, text])
+    if (pinned.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
+  }, [partial])
   const disabled =
     busy ||
-    (role === team && thinking) ||
+    thinking ||
     !online ||
     !text.trim() ||
-    (group && (!group.length || group.some((id) => !canReceive(j, id)))) ||
-    (structure ? !manager : order ? !canDirect && !newProject : thinking)
+    (all && !canDirect) ||
+    (group && (!group.length || group.some((id) => !canReceive(j, id))))
   async function send(e) {
     e.preventDefault()
     if (disabled) return
     wait(true)
-    const ok = group
-      ? await act({
-          type: 'batch',
-          op: 'directRole',
-          ids: group,
-          job,
-          text,
-          turns: Object.fromEntries((j.live || []).map((x) => [x.actor, x.turnId])),
-        })
-      : all
-        ? await act({ type: 'teamRequest', job, text })
-        : structure
-          ? await act({ type: 'reorganize', actor, goal: text }, '已提交架构调整，校验通过后直接执行。')
-          : order && newProject
-            ? await act(
-                { type: 'run', id: newProject.id, owner: actor, goal: text },
-                '已新建任务并指派给「' + role.title + '」。',
-              )
-            : await act({
-                type: order ? 'directRole' : 'askRole',
-                job,
-                actor,
-                text,
-                turnId: order ? live?.turnId : undefined,
-              })
-    if (ok) write('')
-    if (ok && role === team) track(ok)
-    if (ok && !all && (structure || (order && newProject))) select(ok)
+    const ok = await act(
+      group
+        ? {
+            type: 'batch',
+            op: 'roleMessage',
+            ids: group,
+            job,
+            text,
+            turns: Object.fromEntries((j.live || []).map((x) => [x.actor, x.turnId])),
+          }
+        : all
+          ? { type: 'teamRequest', job, text }
+          : { type: 'roleMessage', actor, job, text, project: newProject?.id, turnId: live?.turnId },
+    )
+    if (ok) {
+      write('')
+      pinned.current = true
+      if (!group) track(ok)
+    }
     wait(false)
   }
   return (
@@ -256,7 +253,16 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
           </button>
         )}
       </div>
-      <div className="chat-feed" ref={feed} role="log" aria-label="对话内容">
+      <div
+        className="chat-feed"
+        ref={feed}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          pinned.current = el.scrollHeight - el.clientHeight - el.scrollTop < 80
+        }}
+        role="log"
+        aria-label="对话内容"
+      >
         <div className="chat-width">
           {j ? (
             <div className="chat-goal">
@@ -304,9 +310,7 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
             ))}
           {!all && !entries.length && !live && (
             <p className="chat-welcome">
-              {j
-                ? '该角色还没有任务记录。可以直接询问进展。'
-                : '可以向' + role.title + '提问。要查看任务进展或下达指令，请先在左侧选择任务。'}
+              {j ? '该角色还没有任务记录。可以直接询问进展。' : '向' + role.title + '直接提问或说明要求。'}
             </p>
           )}
           {entries.map((m, i) =>
@@ -326,7 +330,9 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                           ? '团队消息'
                           : m.kind === 'order'
                             ? '指令'
-                            : '询问'}{' '}
+                            : m.kind === 'message'
+                              ? '消息'
+                              : '询问'}{' '}
                     · {fmt(m.at)}
                   </small>
                   <p>{m.command || m.text}</p>
@@ -363,12 +369,18 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                     </button>
                   )}
                 </article>
+                {m.status === 'thinking' && partial.find((x) => x.id === m.id)?.text && (
+                  <article className="live-step">
+                    <b>{m.role} · 生成中</b>
+                    <p>{partial.find((x) => x.id === m.id).text}</p>
+                  </article>
+                )}
                 {m.reply && (
                   <article>
                     <b>
                       {m.kind === 'team'
                         ? m.role + ' · ' + m.topic + ' · ' + results[m.decision]
-                        : role.title}
+                        : m.role || role.title}
                     </b>
                     <p>{m.reply}</p>
                     {m.order && (
@@ -392,6 +404,11 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                           </details>
                         )}
                       </div>
+                    )}
+                    {m.next && m.route && (
+                      <button className="textlink" onClick={() => select(m.next)}>
+                        {m.route === 'structure' ? '查看架构调整' : '查看新任务'}
+                      </button>
                     )}
                     {m.decision === 'append' && (
                       <button className="textlink" onClick={() => select(m.next)}>
@@ -417,6 +434,7 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
               </article>
             ),
           )}
+          <LiveSteps j={j} includes={includes} />
           {role === team && j?.meetings?.map((m) => <Meeting key={m.id} entry={m} />)}
           {live && (
             <p className="chat-running">
@@ -428,34 +446,10 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
       <div className="chat-bottom">
         <form className="chat-width" onSubmit={send}>
           <div className="chat-mode">
-            {all ? (
-              <strong>{group ? '批量指令' : '团队沟通'}</strong>
-            ) : (
-              <>
-                <button type="button" aria-pressed={mode === 'ask'} onClick={() => choose('ask')}>
-                  询问
-                </button>
-                <button type="button" aria-pressed={order} onClick={() => choose('order')}>
-                  下达指令
-                </button>
-                {manager && (
-                  <button type="button" aria-pressed={structure} onClick={() => choose('structure')}>
-                    调整架构
-                  </button>
-                )}
-              </>
-            )}
-            <small>
-              {!online
-                ? '服务离线'
-                : structure
-                  ? '对整个组织生效，校验通过后直接执行'
-                  : order
-                    ? hint
-                    : '根据现有记录回答，保留当前安排'}
-            </small>
+            {all && <strong>{group ? '多人沟通' : '团队沟通'}</strong>}
+            <small>{!online ? '服务离线' : hint}</small>
           </div>
-          {order && !canDirect && (
+          {!canDirect && (
             <div className="order-routing">
               {otherJobs.map((x) => (
                 <button key={x.id} type="button" className="textlink" onClick={() => select(x.id)}>
@@ -492,17 +486,13 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
             aria-label="消息内容"
             placeholder={
               group
-                ? '给所选成员下达指令…'
+                ? '向所选成员提问或说明要求…'
                 : all
                   ? '向' + chief.title + '说明你的要求、问题或最新决定…'
-                  : structure
-                    ? '说明要调整的岗位、汇报关系或授权…'
-                    : order
-                      ? '告诉' + role.title + '接下来怎么做…'
-                      : '向' + role.title + '提问…'
+                  : '发消息给' + role.title + '…'
             }
             value={text}
-            disabled={busy || (order && !canDirect && !newProject)}
+            disabled={busy || (all && !canDirect)}
             onChange={(e) => write(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) send(e)
@@ -518,13 +508,7 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                   ? thinking
                     ? '正在研判…'
                     : '发给' + chief.title
-                  : structure
-                    ? '提交架构调整'
-                    : order
-                      ? newProject
-                        ? '新建并指派'
-                        : '发送指令'
-                      : '发送询问'}
+                  : '发送'}
             </button>
           </div>
         </form>

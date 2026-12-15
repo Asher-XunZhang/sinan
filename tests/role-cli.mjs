@@ -32,7 +32,23 @@ for await (const line of createInterface({ input: process.stdin })) {
     const turnId = randomUUID()
     current.set(p.threadId, turnId)
     ok({ turn: { id: turnId } })
-    if (p.outputSchema.properties.decision) {
+    if (p.outputSchema.properties.route) {
+      const text = p.input[0].text.split('本次消息：').at(-1)
+      const route = text === '新建检查任务' ? 'assign' : text === '先检查文档' ? 'direct' : 'answer'
+      const result = { route, answer: '正在核对清单', evidence: route === 'answer' ? '' : text }
+      if (route === 'answer') {
+        const delta = (delta) =>
+          emit({
+            method: 'item/agentMessage/delta',
+            params: { threadId: p.threadId, turnId, itemId: turnId, delta },
+          })
+        delta('{"route":"answer","answer":"正在核')
+        setTimeout(() => {
+          delta('对清单","evidence":""}')
+          finish(p.threadId, result)
+        }, 1300)
+      } else finish(p.threadId, result)
+    } else if (p.outputSchema.properties.decision) {
       const text = p.input[0].text.split('用户本次请求：').at(-1)
       const decision = text.startsWith('终止旧方案')
         ? 'replace'

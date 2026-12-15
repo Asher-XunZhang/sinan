@@ -140,7 +140,7 @@ function connect(cwd) {
     clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.6.2' },
     capabilities: { experimentalApi: true },
   }).then(() => send({ method: 'initialized', params: {} }))
-  async function turn(params, signal, onStart, onUpdate) {
+  async function turn(params, signal, onStart, onUpdate, onDelta) {
     signal.throwIfAborted()
     const { threadId } = params
     check(!active.has(threadId), '该岗位的上一轮仍在执行。')
@@ -154,6 +154,7 @@ function connect(cwd) {
       buffer: [],
       receive({ method, params: p }) {
         if ((p.turnId || p.turn?.id) !== current.id) return
+        if (method === 'item/agentMessage/delta') onDelta?.(p.delta, p.itemId)
         if (method === 'thread/tokenUsage/updated') {
           // A turn can involve several tool calls. "last" alone misses earlier model responses.
           total = p.tokenUsage?.total?.totalTokens
@@ -278,6 +279,7 @@ export function taskSessions(job, root, record = () => {}, open = connect, stopS
         notify({ pid: server.pid, threadId: session.threadId, turnId })
       },
       spec.onUpdate,
+      spec.onDelta,
     )
     return { ...output, round: session.turns }
   }
