@@ -1,4 +1,5 @@
 import { Reply } from './reply'
+import { AttachmentScope, Picture } from './attachment'
 import React, { useState, useRef, useEffect } from 'react'
 import { MessagesSquare, Send, PanelLeft, Square, FileText, Users, ChevronRight } from 'lucide-react'
 import { Face, phases, statuses, fmt } from './common'
@@ -428,7 +429,14 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                   {m.status ? ' · ' + statuses[m.status] : ''}
                 </small>
                 {m.task && <p className="task-note">{m.task}</p>}
-                <Reply>{m.summary || m.text}</Reply>
+                {m.image ? (
+                  <Picture
+                    src={encodeURI(m.image.replaceAll('\\', '/')).replaceAll('#', '%23')}
+                    alt="生成图片"
+                  />
+                ) : (
+                  <Reply>{m.summary || m.text}</Reply>
+                )}
                 {m.assignments?.map((x, k) => (
                   <div key={k}>
                     <strong>{x.title}</strong>
@@ -701,10 +709,23 @@ export function Dialogue({ o, jobs, projects, act, online, initial, open }) {
           </div>
         </aside>
       )}
-      <Conversation
-        key={(j?.id || '') + current.id}
-        {...{ o, j, jobs, projects, open, role: current, act, online, select, toggle: () => expand(!show) }}
-      />
+      <AttachmentScope org={o.id} job={j?.id}>
+        <Conversation
+          key={(j?.id || '') + current.id}
+          {...{
+            o,
+            j,
+            jobs,
+            projects,
+            open,
+            role: current,
+            act,
+            online,
+            select,
+            toggle: () => expand(!show),
+          }}
+        />
+      </AttachmentScope>
     </main>
   )
 }

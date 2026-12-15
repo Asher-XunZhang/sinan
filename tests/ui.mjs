@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   writeFileSync,
+  readFileSync,
   linkSync,
   symlinkSync,
   readdirSync,
@@ -505,6 +506,14 @@ try {
   await page.screenshot({ path: output + '/negotiation.png' })
   await page.unroute('**/api/state')
   await page.unroute('**/api/briefs')
+  mkdirSync(join(projectPath, '资料'))
+  writeFileSync(join(projectPath, '资料', '说明.md'), '# 项目说明\n\n![附图](<进展 图.png>)')
+  writeFileSync(join(projectPath, '资料', '进展 图.png'), readFileSync('docs/media/app-icon.png'))
+  writeFileSync(join(projectPath, '资料', '检查 记录.txt'), '项目文件内容')
+  writeFileSync(
+    join(projectPath, '资料', '页面.html'),
+    '<h1>验收画布</h1><script>document.body.innerHTML="不应执行"</script>',
+  )
   await embedded(page, home, port, state)
   const original = (await state()).orgs[0]
   const action = await ctx.request.post(url + '/api/action', {
@@ -545,7 +554,10 @@ try {
   assert.equal(await reply.locator('ol > li').count(), 2)
   assert.equal(await reply.locator('pre code').innerText(), '**原样保留**')
   assert.equal(await reply.locator('table td').first().innerText(), '已核对')
-  assert.equal(await reply.locator('img,script,iframe').count(), 0)
+  assert.equal(await reply.locator('script,iframe').count(), 0)
+  await reply.getByRole('img', { name: '插图' }).waitFor()
+  await reply.getByRole('img', { name: '插图' }).evaluate((img) => img.decode())
+  assert.equal(await reply.locator('img').count(), 1)
   assert.equal(await reply.locator('a').count(), 1)
   assert.equal(await reply.locator('a').getAttribute('href'), 'https://example.org/')
   assert.ok((await state()).jobs[0].dialogue[0].reply.includes('**交付质量**'))
@@ -561,6 +573,36 @@ try {
   await btn('角色对话').click()
   await page.locator('.chat-side').getByRole('button', { name: '运营总监', exact: true }).click()
   await reply.locator('ol strong').filter({ hasText: '交付质量' }).waitFor()
+  await reply.getByRole('img', { name: '插图' }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('img')
+    .evaluate((img) => img.decode())
+  await btn('关闭').click()
+  await reply.getByRole('button', { name: '检查文件' }).click()
+  await page.getByRole('dialog').getByText('项目文件内容', { exact: true }).waitFor()
+  await btn('另存为').click()
+  await btn('选择此目录').click()
+  await page.getByText(/已保存到/).waitFor()
+  assert.equal(readFileSync(join(home, 'Projects', '检查 记录.txt'), 'utf8'), '项目文件内容')
+  await btn('关闭').click()
+  await reply.getByRole('button', { name: '说明文档' }).click()
+  await page.getByRole('dialog').getByRole('heading', { name: '项目说明' }).waitFor()
+  await page
+    .getByRole('dialog')
+    .getByRole('img', { name: '附图' })
+    .evaluate((img) => img.decode())
+  await btn('关闭').click()
+  await reply.getByRole('button', { name: '网页' }).click()
+  await page.frameLocator('.attachment-preview iframe').getByText('验收画布').waitFor()
+  await btn('关闭').click()
+  await reply.getByRole('button', { name: '缺少的文件' }).click()
+  await page
+    .getByRole('alert')
+    .filter({ hasText: '文件不存在或无法读取。' })
+    .first()
+    .waitFor({ timeout: 2000 })
+  await btn('关闭').click()
   assert.ok(await btn('发送').isDisabled())
   await page.getByLabel('另派新任务').selectOption({ index: 1 })
   await page.getByLabel('消息内容').fill('新建检查任务')

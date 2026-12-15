@@ -38,7 +38,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       const prefix = '正在核对清单\n\n1. **交付质量**：提前明确验收标准。\n2. **协作'
       const answer =
         prefix +
-        '效率**：核对 `README` 和 [说明](https://example.org/)。\n\n| 状态 |\n| --- |\n| 已核对 |\n\n```txt\n**原样保留**\n```\n\n<img src=x> ![插图](https://example.org/image.png) [不可执行](javascript:alert(1))'
+        '效率**：核对 `README` 和 [说明](https://example.org/)。\n\n| 状态 |\n| --- |\n| 已核对 |\n\n```txt\n**原样保留**\n```\n\n<img src=x> ![插图](<资料/进展 图.png>) [检查文件](<资料/检查 记录.txt>) [网页](资料/页面.html) [说明文档](资料/说明.md) [缺少的文件](不存在.txt) [不可执行](javascript:alert(1))'
       const result = { route, answer, evidence: route === 'answer' ? '' : text }
       if (route === 'answer') {
         const delta = (delta) =>

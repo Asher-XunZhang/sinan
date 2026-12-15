@@ -686,12 +686,19 @@ export function scheduler(
           !orders.some((m) => m.agreement && m.broadcast === latest.agreement.id)
         )
           spec.prompt += '\n' + latest.agreement.text
-        spec.onUpdate = (text) =>
+        spec.onUpdate = (text, image) =>
           store.update((s) => {
             const task = item(s.jobs, id)
             task.updates = [
               ...(task.updates || []),
-              { at: Date.now(), actor: role.id, role: role.title, phase, text: text.slice(0, 2000) },
+              {
+                at: Date.now(),
+                actor: role.id,
+                role: role.title,
+                phase,
+                text: text.slice(0, 2000),
+                ...(image ? { image } : {}),
+              },
             ].slice(-100)
           })
         const notify = (update) => {

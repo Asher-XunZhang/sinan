@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { attachment } from './lib/attachment.mjs'
 import { presenter } from './lib/presentation.mjs'
 import { savePackage, previewYaml } from './lib/portable.mjs'
 import { listThreads, roleHistory } from './lib/history.mjs'
@@ -56,7 +57,7 @@ async function serve() {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' data:; frame-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     )
     if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== url))
       return send(403, { error: '来源无效。' })
@@ -84,6 +85,7 @@ async function serve() {
         [
           '/api/action',
           '/api/dialogue',
+          '/api/attachment',
           '/api/replies',
           '/api/briefs',
           '/api/threads',
@@ -142,6 +144,7 @@ async function serve() {
         }
         if (req.url === '/api/briefs') return send(200, screen.lookup(action))
         if (req.url === '/api/threads') return send(200, await listThreads(action))
+        if (req.url === '/api/attachment') return send(200, await attachment(db.read(), action))
         if (req.url === '/api/dialogue') return send(200, await roleHistory(db.read(), action))
         if (req.url === '/api/export')
           return send(200, { path: await savePackage(db.read(), action, models) })

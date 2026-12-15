@@ -2,15 +2,8 @@ import React, { memo } from 'react'
 import { compiler } from 'markdown-to-jsx'
 import './reply.css'
 
-// A reply is untrusted text. Never mount model-supplied HTML or fetch its images.
-function Link({ href, children }) {
-  if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) return children
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
-  )
-}
+import { Link, Picture } from './attachment'
+
 function Table({ children }) {
   return (
     <div className="reply-table">
@@ -24,7 +17,7 @@ const options = {
   disableParsingRawHTML: true,
   enforceAtxHeadings: true,
   preserveFrontmatter: true,
-  overrides: { a: Link, img: ({ alt }) => alt || '图片', table: Table },
+  overrides: { a: Link, img: Picture, table: Table },
 }
 const streamingOptions = { ...options, optimizeForStreaming: true }
 

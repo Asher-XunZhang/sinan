@@ -10,6 +10,7 @@ import { Coordination, StudyResult, VoteResult, decisionState, methodsOnly } fro
 import { request, headers } from './request'
 import { ConfirmButton } from './common'
 import { Reply } from './reply'
+import { AttachmentScope } from './attachment'
 import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -467,18 +468,13 @@ function Pages({ tab, nav, o, projects, jobs, events, open, act, online, talk })
         )}
         {list.map((p) =>
           office ? (
-            <Job
-              key={p.id}
-              o={o}
-              projects={projects}
-              j={p}
-              act={act}
-              events={events}
-              nav={nav}
-              talk={talk}
-            />
+            <AttachmentScope key={p.id} org={o.id} job={p.id}>
+              <Job o={o} projects={projects} j={p} act={act} events={events} nav={nav} talk={talk} />
+            </AttachmentScope>
           ) : decisions ? (
-            <Decision key={p.id} e={p} act={act} o={o} />
+            <AttachmentScope key={p.id} org={o.id} job={p.job}>
+              <Decision e={p} act={act} o={o} />
+            </AttachmentScope>
           ) : (
             <article key={p.id} className="entry project">
               <div className="between">

@@ -54,6 +54,24 @@ const tools = [
     _meta: { ui: { visibility: ['app'] } },
   },
   {
+    name: 'council_attachment',
+    description: 'Preview a linked project file or save a copy to a chosen directory.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        org: { type: 'string' },
+        job: { type: 'string' },
+        href: { type: 'string' },
+        imageOnly: { type: 'boolean' },
+        directory: { type: 'string' },
+      },
+      required: ['org', 'href'],
+      additionalProperties: false,
+    },
+    annotations: { ...ro, readOnlyHint: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
     name: 'council_dialogue',
     description: 'Read messages from a role in one organization task.',
     inputSchema: {

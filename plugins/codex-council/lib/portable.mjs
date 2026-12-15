@@ -200,7 +200,7 @@ export async function previewYaml(s, { org, template, output = 'template' }) {
   return yamlText(output === 'template' ? templateFor(item(s.orgs, org)) : pack(s, org))
 }
 
-async function destination(directory) {
+export async function destination(directory) {
   if (directory === undefined || directory === '') {
     const dir = join(homedir(), 'Downloads')
     await mkdir(dir, { recursive: true })

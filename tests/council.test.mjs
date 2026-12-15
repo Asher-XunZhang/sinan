@@ -13,6 +13,9 @@ import {
   chain,
   pending,
 } from '../plugins/codex-council/lib/domain.mjs'
+import { attachment } from '../plugins/codex-council/lib/attachment.mjs'
+import { pathToFileURL } from 'node:url'
+import { symlinkSync } from 'node:fs'
 import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
 import { applyRoleReply } from '../plugins/codex-council/lib/intent.mjs'
 import { partialField, streamsFor } from '../plugins/codex-council/lib/replies.mjs'
@@ -161,6 +164,35 @@ test('the user can edit the executive title, model and effort without rewriting 
   assert.equal(h.org().rev, rev + 1)
   assert.deepEqual(h.state().jobs[0].snapshot[0], root)
   assert.throws(() => h.act({ ...config, rev }), /刷新/)
+})
+test('attachments resolve under their job, keep paths and never overwrite an existing file', async (t) => {
+  const h = harness(t),
+    other = harness(t),
+    org = h.org().id,
+    job = h.enqueue(h.project())
+  const get = (href, params = {}) => attachment(h.state(), { org, job, href, ...params })
+  const name = '交付 说明.md',
+    path = join(h.dir, name)
+  writeFileSync(path, '## 内容')
+  for (const href of [path, pathToFileURL(path).href, encodeURI(name) + '#L1', name + ':2:5']) {
+    assert.equal((await get(href)).text, '## 内容')
+  }
+  await assert.rejects(get(name, { imageOnly: true }), /图片/)
+  await assert.rejects(
+    get(name, { org: h.act({ type: 'createOrg', name: '另一个', template: 'company' }) }),
+    /当前组织/,
+  )
+  const dest = other.dir
+  const { saved } = await get(name, { directory: dest })
+  assert.equal(readFileSync(saved, 'utf8'), '## 内容')
+  await assert.rejects(get(name, { directory: dest }), /同名/)
+  symlinkSync(dest, join(h.dir, 'elsewhere'), 'junction')
+  await assert.rejects(get('elsewhere/' + name), /可见目录/)
+  await assert.rejects(get('../' + name), /可见目录/)
+  await assert.rejects(get(saved), /当前项目/)
+  await assert.rejects(get('.env'), /可见目录/)
+  writeFileSync(join(h.dir, '包.zip'), Buffer.from([0, 1, 2]))
+  assert.ok((await get('包.zip')).notice)
 })
 test('receiver checks intent, evidence, capabilities and withdrawal before creating a job', (t) => {
   const h = harness(t),

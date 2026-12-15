@@ -57,6 +57,12 @@ export async function embedded(page, home, port, state) {
     )
     const call = (name, args) => request('tools/call', { name, arguments: args })
     const result = await call(tool.name, {})
+    const project = (await state()).projects[0]
+    const attachment = await call('council_attachment', {
+      org: project.org,
+      href: join(project.directory, '资料', '检查 记录.txt'),
+    })
+    assert.equal(attachment._meta.response.data.text, '项目文件内容')
     assert.match(result.content[0].text, /司南/)
     const { contents } = await request('resources/read', { uri: tool._meta.ui.resourceUri })
     assert.equal(contents[0].mimeType, 'text/html;profile=mcp-app')
