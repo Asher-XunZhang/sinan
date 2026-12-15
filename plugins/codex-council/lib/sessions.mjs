@@ -1,13 +1,7 @@
-import { spawn } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { spawnCodex } from './cli.mjs'
+import { realpathSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { check } from './domain.mjs'
-
-export function codexCommand() {
-  const installed =
-    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
-  return process.env.COUNCIL_CODEX || (existsSync(installed) ? installed : 'codex')
-}
 
 export function codexEnvironment() {
   const env = { ...process.env }
@@ -41,8 +35,7 @@ export function turnParams(threadId, { role, cwd, write, prompt, outputSchema })
 
 // One server per job. No "last thread" lookup or automatic retry on transport failure.
 function connect(cwd) {
-  const child = spawn(
-    codexCommand(),
+  const child = spawnCodex(
     [
       'app-server',
       '--stdio',
@@ -52,7 +45,7 @@ function connect(cwd) {
       cwd,
       env: codexEnvironment(),
       stdio: ['pipe', 'pipe', 'pipe'],
-      detached: true,
+      detached: process.platform !== 'win32',
     },
   )
   const closed = new Promise((resolve) => child.once('close', resolve))
@@ -71,7 +64,8 @@ function connect(cwd) {
   function kill(signal) {
     if (child.pid && child.exitCode === null && child.signalCode === null)
       try {
-        process.kill(-child.pid, signal)
+        if (process.platform === 'win32') child.kill(signal)
+        else process.kill(-child.pid, signal)
       } catch {}
   }
   function stop(error) {

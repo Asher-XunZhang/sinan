@@ -4,7 +4,7 @@ import { score, inScope } from './relations.mjs'
 import { learn, bookFor } from './practice.mjs'
 import { applyPlan, rollback, seats, executive, validateSeats } from './governance.mjs'
 import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute, sep } from 'node:path'
+import { dirname, isAbsolute, sep } from 'node:path'
 import { templates, organization, uid } from './templates.mjs'
 
 export function check(ok, message) {
@@ -128,7 +128,7 @@ function project(s, o, a) {
   const input = str(a.directory, 2048)
   check(isAbsolute(input), '请使用本机绝对路径。')
   const directory = realpathSync(input)
-  check(directory !== sep && statSync(directory).isDirectory(), '需要一个具体项目目录。')
+  check(directory !== dirname(directory) && statSync(directory).isDirectory(), '需要一个具体项目目录。')
   const owner = !a.owner || a.owner === 'auto' ? 'auto' : item(o.roles, a.owner).id
   const interval = range(a.interval ?? 0, 0, 525600)
   check(!interval || interval >= 15, '周期最短为 15 分钟。')

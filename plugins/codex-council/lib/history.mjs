@@ -1,14 +1,11 @@
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { spawnCodex } from './cli.mjs'
 import { createInterface } from 'node:readline'
 import { homedir } from 'node:os'
 import { check } from './domain.mjs'
 
 export async function withServer(fn, signal) {
   signal?.throwIfAborted()
-  const mac = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
-  const cli = process.env.COUNCIL_CODEX || (existsSync(mac) ? mac : 'codex')
-  const child = spawn(cli, ['app-server', '--stdio'], { cwd: homedir(), stdio: ['pipe', 'pipe', 'ignore'] })
+  const child = spawnCodex(['app-server', '--stdio'], { cwd: homedir(), stdio: ['pipe', 'pipe', 'ignore'] })
   const exited = new Promise((resolve) => child.once('close', resolve))
   let id = 0
   const pending = new Map()

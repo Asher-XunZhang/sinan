@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   change,
@@ -959,7 +960,7 @@ test('two concurrent projects can negotiate order, never merge or pass their wor
   await sleep(3)
   h.enqueue(two)
   await h.drain()
-  assert.deepEqual(executions, [h.dir + '/two', h.dir + '/one'])
+  assert.deepEqual(executions, [join(h.dir, 'two'), join(h.dir, 'one')])
   const [a, b] = h.state().jobs
   assert.equal(a.conflicts[0].id, b.conflicts[0].id)
   assert.ok([a, b].every((x) => x.status === 'done' && x.conflicts[0].method === 'queue'))
@@ -1011,7 +1012,7 @@ test('task-scoped role context supports one correction, keeps feedback, and rese
   let reviews = 0,
     otherPrompt
   h.start(async ({ phase, write, prompt, cwd }) => {
-    if (cwd.endsWith('/elsewhere') && phase === 'work') {
+    if (cwd === join(h.dir, 'elsewhere') && phase === 'work') {
       otherPrompt = prompt
       return done
     }
@@ -1110,7 +1111,7 @@ test('canceling one side while its counterpart is proposing releases the other p
   assert.equal(h.state().jobs.find((j) => j.id === b).status, 'canceled')
   assert.equal(h.state().jobs.find((j) => j.id === a).status, 'done')
   assert.ok(h.state().jobs.every((j) => j.conflicts[0].status === 'canceled' && !j.live?.length))
-  assert.deepEqual(calls, [h.dir + '/first'])
+  assert.deepEqual(calls, [join(h.dir, 'first')])
 })
 
 test('reflect only after the report, once per role; invalid notes cannot modify another role or block delivery', async (t) => {

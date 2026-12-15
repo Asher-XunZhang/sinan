@@ -100,7 +100,7 @@ async function ensure() {
   await promisify(execFile)(
     process.execPath,
     [fileURLToPath(new URL('./council.mjs', import.meta.url)), 'start'],
-    { timeout: 9000 },
+    { timeout: 9000, windowsHide: true },
   )
 }
 const message = (text) => ({ content: [{ type: 'text', text }] })

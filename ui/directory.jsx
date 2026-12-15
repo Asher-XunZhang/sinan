@@ -126,7 +126,7 @@ export function DirectoryPicker({ initial, close, select }) {
                   <button
                     key={name}
                     type="button"
-                    onClick={() => open((view.parent ? view.path : '') + '/' + name)}
+                    onClick={() => open(view.path + (view.parent ? '/' : '') + name)}
                   >
                     <Folder />
                     <span>{name}</span>

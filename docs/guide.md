@@ -104,7 +104,24 @@ node plugins/codex-council/council.mjs stop
 
 ## 安装与开发
 
-预构建版本直接运行 `npm run install:codex` 即可注册本地市场并安装插件和两个技能。保留源码目录，便于后续从同一位置更新。升级时先等任务做完，在空闲时用 `stop` 停止旧服务，更新源码并重新安装，用 `start` 启动新版。开发和录制流程见[贡献指南](../CONTRIBUTING.md)。
+预构建版本直接运行 `node tools/install.mjs` 或 `npm run install:codex` 即可注册本地市场并安装插件和两个技能。保留源码目录，便于后续从同一位置更新。升级时先等任务做完，在空闲时用 `stop` 停止旧服务，更新源码并重新安装，用 `start` 启动新版。开发和录制流程见[贡献指南](../CONTRIBUTING.md)。
+
+### Windows 安装
+
+在仓库根目录打开 PowerShell，按[快速开始](../README.md#快速开始)安装。安装程序会在临时目录生成适合本机的启动配置，源码里不保存用户名和安装路径。桌面端可以直接使用安装时找到的 Node.js。移动或卸载该版本的 Node.js 后，请用新版重新安装司南。
+
+如果 PowerShell 找不到 `node`，但 Codex 已在当前用户目录安装了运行环境，可以直接调用其中的 Node.js。先运行前两行确认版本。文件不存在或版本低于 24 时，请先安装 Node.js 24 或更高版本。
+
+```powershell
+$node = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe'
+& $node --version
+& $node tools/install.mjs
+& $node plugins/codex-council/council.mjs start
+```
+
+司南会优先使用 `COUNCIL_CODEX` 指定的 CLI，再查找桌面端提供的路径、`PATH` 中的 Codex 和当前用户安装的 Codex 应用。如果使用自定义安装目录，请在运行安装和启动命令前，将 `$env:COUNCIL_CODEX` 设为 `codex.exe` 的完整路径。
+
+### 测试
 
 - `npm test` 覆盖组织变更、计划调度、中断恢复、取消、岗位积累、交接和投票。模型由测试替身提供。
 - `npm run test:ui` 使用独立无头 Chromium 测试拖拽、连接、项目设置和小屏布局，可通过 `CHROMIUM_PATH` 指定可执行文件。

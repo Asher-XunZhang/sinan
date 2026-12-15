@@ -8,25 +8,33 @@ import {
   realpathSync,
   rmSync,
   writeFileSync,
+  linkSync,
   symlinkSync,
   readdirSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 const session = 'sinan-ui-' + process.pid
 const home = realpathSync(mkdtempSync(tmpdir() + '/' + session + '-'))
-const profile = home + '/isolated-profile'
+const profile = join(home, 'isolated-profile')
 const output = process.env.SINAN_DEMO ? 'docs/media' : 'output/playwright'
 mkdirSync(output, { recursive: true })
 const port = 50000 + (process.pid % 9000)
 const url = 'http://127.0.0.1:' + port
-const projectPath = home + '/Projects/研发 01/示例项目'
+const projectPath = join(home, 'Projects', '研发 01', '示例项目')
 mkdirSync(projectPath, { recursive: true })
 mkdirSync(home + '/Projects/.隐藏目录')
 writeFileSync(home + '/Projects/private.txt', 'test')
-symlinkSync(home + '/Projects/private.txt', home + '/Projects/普通文件链接')
+const fileLinks = [join(home, 'Projects', 'private.txt'), join(home, 'Projects', '普通文件链接')]
+try {
+  symlinkSync(...fileLinks)
+} catch (error) {
+  if (process.platform !== 'win32' || error.code !== 'EPERM') throw error
+  linkSync(...fileLinks)
+}
 for (const d of [
   'Projects/设计组',
   'Projects/运营组',
@@ -40,17 +48,35 @@ const app = spawn(process.execPath, ['plugins/codex-council/council.mjs', 'serve
   env: {
     ...process.env,
     HOME: home,
+    USERPROFILE: home,
     CODEX_HOME: home + '/.codex',
     COUNCIL_HOME: home,
     COUNCIL_PORT: String(port),
   },
   stdio: ['ignore', 'pipe', 'inherit'],
+  windowsHide: true,
 })
-const processes = () =>
-  execFileSync('ps', ['-ax', '-o', 'pid=,ppid=,command='], { encoding: 'utf8' })
+function processes() {
+  const output =
+    process.platform === 'win32'
+      ? execFileSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `[Console]::OutputEncoding = [Text.Encoding]::UTF8
+       Get-CimInstance Win32_Process -Filter "Name LIKE '%chrome%.exe' OR Name = 'chromium.exe'" |
+         ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }`,
+          ],
+          { encoding: 'utf8', windowsHide: true },
+        )
+      : execFileSync('ps', ['-ax', '-o', 'pid=,ppid=,command='], { encoding: 'utf8' })
+  return output
     .split('\n')
     .filter((line) => line.includes(profile))
     .map((line) => line.trim().split(/\s+/).slice(0, 3))
+}
 let ctx, page
 try {
   await Promise.race([
@@ -244,7 +270,21 @@ try {
     started: Date.now() - 79000,
     ended: Date.now(),
     study: { threads: [1, 2, 3, 4], project: null, turns: 20 },
-    steps: [{ phase: 'report', role: '首席执行官', duration: 16000, summary: raw }],
+    steps: [
+      {
+        phase: 'report',
+        role: '首席执行官',
+        duration: 16000,
+        summary: raw,
+        ballot: {
+          votesFor: 3,
+          totalVotes: 3,
+          passed: true,
+          proposesOrganizationChange: false,
+          organizationChanged: false,
+        },
+      },
+    ],
   }
   const combined = '研发总监统一派给前端工程师，两个部门共用同一份结果。'
   const negotiated = {

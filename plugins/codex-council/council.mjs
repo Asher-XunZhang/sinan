@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
+import { codexCommand } from './lib/cli.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { openStore } from './lib/store.mjs'
 import { scheduler } from './lib/runner.mjs'
@@ -138,6 +139,7 @@ async function main() {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   if (cmd === 'login-off') return login(false, self, home, port)
   if (cmd === 'login-on') {
+    check(process.platform === 'darwin', '登录自启只支持 macOS。')
     check(
       !existsSync(join(homedir(), 'Library', 'LaunchAgents', 'local.sinan.codex-council.plist')),
       '已存在自启配置。更新前请先关闭自启。',
@@ -171,10 +173,11 @@ async function main() {
     const status = await call().catch(() => null)
     if (status?.service === 'codex-council') return console.log(url)
     const log = openSync(join(home, 'service.log'), 'a')
-    const env = { ...process.env }
+    const env = { ...process.env, COUNCIL_CODEX: codexCommand() }
     for (const k of Object.keys(env)) if (k.startsWith('CODEX_') && k !== 'CODEX_HOME') delete env[k]
     const child = spawn(process.execPath, [self, 'serve'], {
       detached: true,
+      windowsHide: true,
       stdio: ['ignore', log, log],
       cwd: home,
       env,

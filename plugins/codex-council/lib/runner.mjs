@@ -1,11 +1,11 @@
-import { taskSessions, codexCommand, codexEnvironment } from './sessions.mjs'
+import { taskSessions, codexEnvironment } from './sessions.mjs'
 import { dispatchBroker } from './dispatch.mjs'
 import { readHistory } from './history.mjs'
 import { slots } from './slots.mjs'
 import { execute } from './execution.mjs'
 import { types } from './relations.mjs'
 import { createInterface } from 'node:readline'
-import { spawn } from 'node:child_process'
+import { spawnCodex } from './cli.mjs'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -150,11 +150,11 @@ export async function invoke(spec, signal, onPid) {
     signal.throwIfAborted()
     check(realpathSync(spec.cwd) === spec.cwd, '项目路径已经变化，请核对后再运行。')
     await new Promise((resolve, reject) => {
-      const proc = spawn(codexCommand(), args, {
+      const proc = spawnCodex(args, {
         cwd: spec.cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
-        detached: true,
+        detached: process.platform !== 'win32',
       })
       let tail = '',
         expired = false
@@ -173,7 +173,8 @@ export async function invoke(spec, signal, onPid) {
       const kill = (sig) => {
         if (proc.pid)
           try {
-            process.kill(-proc.pid, sig)
+            if (process.platform === 'win32') proc.kill(sig)
+            else process.kill(-proc.pid, sig)
           } catch {}
       }
       stop = () => {

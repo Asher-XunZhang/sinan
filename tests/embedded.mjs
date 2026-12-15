@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 
 export async function embedded(page, home, port, state) {
-  const server = spawn('/bin/sh', ['./sinan-mcp'], {
-    cwd: 'plugins/codex-council',
-    env: { ...process.env, COUNCIL_HOME: home, COUNCIL_PORT: String(port) },
+  const root = resolve('plugins/codex-council')
+  const { command, args, cwd } = JSON.parse(readFileSync(join(root, '.mcp.json'))).mcpServers.sinan
+  const server = spawn(command, args, {
+    cwd: resolve(root, cwd),
+    windowsHide: true,
+    env: { ...process.env, HOME: home, USERPROFILE: home, COUNCIL_HOME: home, COUNCIL_PORT: String(port) },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const pending = new Map()
@@ -96,7 +100,7 @@ export async function embedded(page, home, port, state) {
     await btn('研发 01').click()
     await btn('选择此目录').click()
     assert.equal(await frame.getByLabel('项目名称').inputValue(), '研发 01')
-    assert.equal(await frame.getByLabel('项目目录').inputValue(), home + '/Projects/研发 01')
+    assert.equal(await frame.getByLabel('项目目录').inputValue(), join(home, 'Projects', '研发 01'))
     await btn('取消').click()
     await btn('星河科技').click()
     await btn('导出组织与手册').click()

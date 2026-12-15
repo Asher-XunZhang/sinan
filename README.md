@@ -16,16 +16,18 @@
 
 ## 快速开始
 
-准备 Node.js 24 或更高版本，以及已登录、支持插件和 App Server 的 Codex CLI。当前在 macOS 上验证过。仓库内含构建好的界面，安装时无需下载开发依赖。
+准备 Node.js 24 或更高版本，以及已登录、支持插件和 App Server 的 Codex CLI。Windows PowerShell 和 macOS 终端都可以使用以下命令。仓库内含构建好的界面，安装时无需下载开发依赖。
 
 ```sh
 git clone https://github.com/Asher-XunZhang/sinan.git
 cd sinan
-npm run install:codex
+node tools/install.mjs
 node plugins/codex-council/council.mjs start
 ```
 
 安装程序会注册本地插件市场，同时安装司南和随附的 [humanizer-zh 中文润色技能](plugins/codex-council/skills/humanizer-zh/SKILL.md)，保留已有的全局技能。请保留这个目录，后续从这里更新。
+
+Windows 上，安装程序会为当前用户定位 Node.js，无需修改 `.mcp.json`。如果 PowerShell 找不到 `node`，可以[使用 Codex 自带的 Node.js](docs/guide.md#windows-安装)。
 
 在 Codex 中选择「司南 · Sinan」，输入 **打开司南组织图**，或打开[本机控制台](http://127.0.0.1:47831)。如果插件列表尚未更新，清除筛选后刷新或重新打开 Codex。
 
