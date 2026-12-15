@@ -1,5 +1,5 @@
 import { App } from '@modelcontextprotocol/ext-apps/app-with-deps'
-const app = new App({ name: 'sinan-console', version: '0.5.0' }, {}, { autoResize: false })
+const app = new App({ name: 'sinan-console', version: '0.6.0' }, {}, { autoResize: false })
 app.ontoolresult = () => {}
 app.ontoolinput = () => {}
 const ready = app.connect()

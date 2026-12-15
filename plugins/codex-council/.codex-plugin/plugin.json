@@ -1,6 +1,6 @@
 {
   "name": "codex-council",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "司南 · 在本机编排 Codex 角色、项目维护、复核与组织调整。",
   "skills": "./skills/",
   "interface": {

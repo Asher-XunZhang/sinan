@@ -46,7 +46,7 @@ export async function withServer(fn, signal) {
     })
   try {
     await rpc('initialize', {
-      clientInfo: { name: 'sinan_history', title: '司南 · 对话复盘', version: '0.5.0' },
+      clientInfo: { name: 'sinan_history', title: '司南 · 对话复盘', version: '0.6.0' },
       capabilities: { experimentalApi: true },
     })
     child.stdin.write(JSON.stringify({ method: 'initialized', params: {} }) + '\n')
