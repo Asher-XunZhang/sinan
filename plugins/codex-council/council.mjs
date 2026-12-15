@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 import { presenter } from './lib/presentation.mjs'
 import { savePackage } from './lib/portable.mjs'
-import { listThreads } from './lib/history.mjs'
+import { listThreads, roleHistory } from './lib/history.mjs'
+import { questions } from './lib/dialogue.mjs'
 import { directories } from './lib/directories.mjs'
 import { login } from './lib/login.mjs'
 import { createServer } from 'node:http'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { existsSync, mkdirSync, openSync, closeSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { codexCommand } from './lib/cli.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -25,7 +26,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.6.0'
+const version = '0.6.1'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -38,6 +39,7 @@ async function serve() {
   const models = modelCatalog()
   const db = openStore(home, models),
     queue = scheduler(db, home),
+    messages = questions(db, realpathSync(join(home, 'review'))),
     screen = presenter(db, home)
   const snapshot = () => {
     const s = db.read()
@@ -80,6 +82,7 @@ async function serve() {
         req.method === 'POST' &&
         [
           '/api/action',
+          '/api/dialogue',
           '/api/briefs',
           '/api/threads',
           '/api/directories',
@@ -91,15 +94,30 @@ async function serve() {
         req.setEncoding('utf8')
         for await (const chunk of req) {
           body += chunk
-          check(body.length <= (req.url === '/api/import' ? 16 * 1024 * 1024 : 32768), '内容过长。')
+          check(
+            body.length <=
+              (req.url === '/api/import'
+                ? 16 * 1024 * 1024
+                : req.url === '/api/action'
+                  ? 1024 * 1024
+                  : 32768),
+            '内容过长。',
+          )
         }
         const action =
           req.url === '/api/import' ? { type: 'importOrg', bundle: JSON.parse(body) } : JSON.parse(body)
         if (req.url === '/api/briefs') return send(200, screen.lookup(action))
         if (req.url === '/api/threads') return send(200, await listThreads(action))
-        if (req.url === '/api/export') return send(200, { path: await savePackage(db.read(), action.org) })
+        if (req.url === '/api/dialogue') return send(200, await roleHistory(db.read(), action))
+        if (req.url === '/api/export')
+          return send(200, {
+            path: await savePackage(db.read(), action.org, action.template, action.output),
+          })
         if (req.url === '/api/directories') return send(200, await directories(action))
         const result = db.update((d) => change(d, action, models))
+        if (action.type === 'askRole') messages.ask(action, result)
+        if (action.type === 'withdraw') messages.cancel(action.id)
+        if (action.type === 'directRole') queue.deliver(action.job, action.actor)
         if (action.type === 'cancel') queue.cancel(action.id)
         queue.tick()
         return send(200, { result, state: snapshot() })
@@ -119,7 +137,7 @@ async function serve() {
     exiting = true
     clearInterval(timer)
     await new Promise((resolve) => server.close(resolve))
-    await Promise.all([queue.stop(), screen.stop()])
+    await Promise.all([queue.stop(), screen.stop(), messages.stop()])
     db.close()
   }
   process.on('SIGTERM', close)

@@ -1,23 +1,25 @@
 import { uid } from './templates.mjs'
 import { check, item, log } from './domain.mjs'
-import { alive, edgesKey, types, teamFor } from './relations.mjs'
+import { alive, edgesKey, types, teamFor, relationError, refreshTree } from './relations.mjs'
 
 export const scopes = (s, o) => [...s.projects.filter((p) => p.org === o.id), ...(o.bindings || [])]
 export function validateMatrix(o, projects) {
+  refreshTree(o)
   const seen = new Set()
   for (const l of o.links || []) {
     check(Object.hasOwn(types, l.kind), '关系类型无效。')
-    item(o.roles, l.source)
+    const source = item(o.roles, l.source)
     const target = item(o.roles, l.target)
     check(l.source !== l.target, '关系两端必须是不同角色。')
+    if (l.kind === 'manage') check(source.parent && target.parent, '最高负责人不能参与额外的项目管理关系。')
+    const error = relationError(l.kind, source, target)
+    check(!error || !alive(l), error)
     check(
       l.until == null || (Number.isSafeInteger(l.until) && l.until > 0 && l.until < 8640000000000000),
       '结束时间无效。',
     )
     const p = l.project ? item(projects, l.project) : null
     if (l.kind === 'manage') {
-      check(item(o.roles, l.source).parent, 'CEO 默认统筹，项目管理关系请选择其他负责人。')
-      check(target.parent, 'CEO 不能作为项目成员接受派工。')
       check(!p?.manager || p.manager === l.source, '旧项目限制了负责人，请先切换到逐级派工。')
     }
     const key = edgesKey(l)
@@ -52,6 +54,8 @@ export function linkAction(s, o, a) {
     check(old, '请选择已有关系。')
     o.links = o.links.filter((l) => l.id !== old.id)
   } else {
+    const issue = relationError(a.kind, item(o.roles, a.source), item(o.roles, a.target))
+    check(!issue, issue)
     check(!a.until || a.until > Date.now(), '请设置未来的结束时间。')
     next = {
       id: old?.id || uid(),
@@ -93,7 +97,9 @@ export function syncTeam(o, p, members, projects) {
     for (const id of new Set(members)) {
       const existing = o.links.find((l) => scoped(l) && l.target === id)
       if (existing && !alive(existing)) existing.until = null
-      if (!existing)
+      if (!existing) {
+        const issue = relationError('manage', item(o.roles, p.manager), item(o.roles, id))
+        check(!issue, issue)
         o.links.push({
           id: uid(),
           source: p.manager,
@@ -102,6 +108,7 @@ export function syncTeam(o, p, members, projects) {
           project: p.id,
           until: null,
         })
+      }
     }
   }
   validateMatrix(o, projects)

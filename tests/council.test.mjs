@@ -18,6 +18,11 @@ import { scheduler } from '../plugins/codex-council/lib/runner.mjs'
 import { prepare } from '../plugins/codex-council/lib/governance.mjs'
 import { decisionFacts } from '../plugins/codex-council/lib/decision.mjs'
 import { openStore } from '../plugins/codex-council/lib/store.mjs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { parse } from 'yaml'
+import { blueprint } from '../plugins/codex-council/lib/blueprint.mjs'
+import { example, organization } from '../plugins/codex-council/lib/templates.mjs'
+import { fillRanks, refreshTree, loadTree } from '../plugins/codex-council/lib/relations.mjs'
 import { recall, reflectionGroups } from '../plugins/codex-council/lib/practice.mjs'
 const models = [
   { name: 'model-a', levels: ['medium', 'high'] },
@@ -87,6 +92,208 @@ function harness(t) {
     },
   }
 }
+test('deletion is scoped, revision checked, durable and never removes project files', (t) => {
+  const h = harness(t),
+    old = h.org()
+  const remove = { type: 'removeOrg', confirmName: old.name }
+  assert.throws(() => h.act(remove), /另一个组织/)
+  const other = h.act({ type: 'createOrg', template: 'military', name: '留存' })
+  const project = h.project(),
+    job = h.enqueue(project)
+  const path = join(h.dir, 'user-file.md')
+  writeFileSync(path, 'keep')
+  for (const status of ['queued', 'running', 'stopping', 'interrupted']) {
+    h.update((s) => (s.jobs[0].status = status))
+    assert.throws(() => h.act(remove), /任务/)
+  }
+  h.act({ type: 'resolve', id: job })
+  assert.throws(() => h.act({ ...remove, confirmName: '留存' }), /确认/)
+  assert.throws(() => h.act({ ...remove, rev: 0 }), /更新/)
+  const retained = h.state().orgs[1]
+  assert.equal(h.act(remove), other)
+  h.reset()
+  assert.deepEqual(h.org(), retained)
+  assert.equal(h.state().orgs.length, 1)
+  for (const key of ['jobs', 'projects', 'events']) assert.ok(h.state()[key].every((x) => x.org === other))
+  assert.equal(readFileSync(path, 'utf8'), 'keep')
+})
+test('template examples reproduce the hierarchy and settings of each built-in', () => {
+  for (const id of ['company', 'government', 'dynasty', 'military']) {
+    const data = parse(readFileSync('plugins/codex-council/templates/' + id + '.yaml', 'utf8'))
+    assert.deepEqual(data, example(id))
+    const custom = organization('preview', 'blank', models, blueprint(data, models))
+    const native = organization('preview', id, models)
+    function normalized(o) {
+      const title = (id) => o.roles.find((r) => r.id === id)?.title
+      return [
+        o.roles.map(({ id, parent, ...rest }) => ({ ...rest, parent: title(parent) })),
+        o.links.map((l) => [l.kind, title(l.source), title(l.target)]),
+        o.policy,
+      ]
+    }
+    assert.deepEqual(normalized(custom), normalized(native))
+  }
+})
+test('the executive alone delegates structural authority during work and can revoke it', async (t) => {
+  const h = harness(t),
+    [root, head, , other, worker] = h.org().roles
+  assert.ok(root.canManageOrg)
+  const manage = { type: 'reorganize', actor: head.id, goal: '重新分工' }
+  assert.throws(() => h.act(manage), /管理组织架构/)
+  assert.throws(() => h.act({ type: 'role', ...root, duty: 'replace', canManageOrg: false }), /最高负责人/)
+  assert.throws(() => h.act({ type: 'method', id: root.id, method: 'x' }), /最高负责人/)
+  assert.throws(
+    () => h.act({ type: 'link', source: head.id, target: root.id, kind: 'mentor' }),
+    /最高负责人/,
+  )
+  const project = h.project()
+  let grant = true
+  h.start(async ({ phase, role, outputSchema }) => {
+    if (phase === 'report') {
+      assert.equal(role.id, root.id)
+      assert.ok(outputSchema.properties.organizationGoal)
+      return { ...done, organizationGoal: '调整研发总监权限' }
+    }
+    if (phase === 'propose') {
+      const top = role.id === root.id
+      assert.equal(!!outputSchema.properties.roster.items.properties.canManageOrg, top)
+      const roster = h
+        .org()
+        .roles.slice(1)
+        .map((r) => ({ ...r, ...(r.id === head.id ? { canManageOrg: grant } : {}) }))
+      if (!top) {
+        roster.find((r) => r.id === other.id).canManageOrg = true
+        roster.find((r) => r.id === worker.id).parent = other.id
+        roster.push({ ...worker, id: 'new-extra', title: '文档校验', parent: head.id })
+      }
+      return { keep: false, reason: '任务迭代', roster, relations: [], handoffs: [] }
+    }
+    assert.notEqual(phase, 'vote')
+    return done
+  })
+  h.enqueue(project)
+  await h.drain()
+  assert.ok(h.org().roles.find((r) => r.id === head.id).canManageOrg)
+  const event = h.state().events[0]
+  assert.equal(event.administrator, root.id)
+  assert.equal(event.votes, undefined)
+  assert.equal(event.proposal, 'accepted')
+  h.act(manage)
+  await h.drain()
+  assert.ok(h.org().roles.some((r) => r.title === '文档校验'))
+  assert.equal(h.org().roles.find((r) => r.id === worker.id).parent, other.id)
+  assert.ok(!h.org().roles.find((r) => r.id === other.id).canManageOrg)
+  assert.deepEqual(h.org().roles[0], root)
+  h.act({ type: 'undo', id: h.state().events[0].id })
+  assert.equal(h.org().roles.length, 9)
+  grant = false
+  h.act({ ...manage, actor: root.id })
+  await h.drain()
+  assert.throws(() => h.act(manage), /管理组织架构/)
+})
+test('an authorized merge hands off the project and a protected role cannot be overwritten', async (t) => {
+  const h = harness(t),
+    [root, lead, , , , successor] = h.org().roles
+  const old = h.org().roles[4]
+  h.act({ type: 'role', ...lead, canManageOrg: true })
+  const project = h.project()
+  const roster = h.org().roles.filter((r) => r.parent && r.id !== old.id)
+  const plan = {
+    keep: false,
+    reason: '合并',
+    roster,
+    handoffs: [{ id: old.id, to: successor.id, note: '交接测试' }],
+    relations: [],
+  }
+  assert.throws(() => prepare(h.state(), h.org(), { ...plan, roster: [root, ...roster] }, models, lead.id))
+  assert.throws(
+    () => prepare(h.state(), h.org(), { ...plan, methods: [{ role: root.id }] }, models, lead.id),
+    /最高负责人/,
+  )
+  h.start(async () => plan)
+  h.act({ type: 'reorganize', actor: lead.id, goal: '合并岗位' })
+  await h.drain()
+  assert.equal(h.org().roles.length, 8)
+  assert.equal(h.state().projects.find((p) => p.id === project).owner, successor.id)
+  h.act({ type: 'undo', id: h.state().events[0].id })
+  assert.equal(h.state().projects[0].owner, old.id)
+})
+test('rank and root checks apply to imported drafts, manual changes, matrix links and review proposals', (t) => {
+  const h = harness(t),
+    o = h.org()
+  const [chief, a, b, , worker] = o.roles
+  const create = (definition) =>
+    h.act({ type: 'createOrg', template: 'blank', name: 'invalid', definition })
+  const data = example('company')
+  data.roles[2].rank = 1
+  assert.throws(() => create(data), /rank/)
+  delete data.roles[2].rank
+  data.roles[2].parent = data.roles[2].title
+  assert.throws(() => create(data), /循环/)
+  assert.throws(() => create({ ...example('blank'), directory: 'bad' }), /不支持/)
+  assert.throws(() => h.act({ type: 'move', parent: a.id, id: b.id }), /同级/)
+  assert.throws(() => h.act({ type: 'role', ...a, parent: b.id }), /同级/)
+  assert.throws(() => h.act({ type: 'link', kind: 'manage', source: a.id, target: b.id }), /同级/)
+  assert.throws(() => h.act({ type: 'link', kind: 'manage', source: worker.id, target: chief.id }), /最高/)
+  assert.throws(() => h.act({ type: 'link', kind: 'peer', source: a.id, target: worker.id }), /同级/)
+  const proposal = structuredClone(slate(o))
+  proposal.roster.find((r) => r.id === b.id).parent = a.id
+  assert.throws(() => prepare(h.state(), o, proposal, models), /同级/)
+  assert.deepEqual(h.org(), o)
+  h.act({ type: 'move', parent: chief.id, id: worker.id })
+  assert.equal(h.org().roles[4].rank, 4)
+  assert.equal(h.org().roles[4].parent, chief.id)
+})
+test('the longest active management path wins across shortcuts, descendants and expiry', (t) => {
+  const h = harness(t),
+    o = h.org()
+  const [root, lead, , , engineer, , pm] = o.roles
+  assert.equal(engineer.parent, lead.id)
+  assert.equal(lead.rank, 2)
+  assert.equal(pm.rank, 3)
+  assert.equal(engineer.rank, 4)
+  const child = h.act({ type: 'role', parent: engineer.id, title: '实习生', duty: '学习' })
+  const active = structuredClone(h.org())
+  assert.equal(active.roles.find((r) => r.id === child).rank, 5)
+  active.roles.reverse()
+  const edge = active.links.find((l) => l.target === engineer.id)
+  edge.until = 200
+  active.links.push({ kind: 'mentor', source: child, target: root.id })
+  refreshTree(active, 199)
+  assert.equal(active.roles.find((r) => r.id === child).rank, 5)
+  refreshTree(active, 200)
+  assert.equal(active.roles.find((r) => r.id === child).rank, 4)
+  const cycle = { kind: 'manage', source: child, target: lead.id }
+  active.links.push(cycle)
+  assert.throws(() => fillRanks(active.roles, active.links), /循环/)
+  loadTree(active)
+  assert.ok(cycle.suspended)
+  h.act({ type: 'unlink', id: edge.id })
+  assert.equal(h.org().roles.find((r) => r.id === child).rank, 4)
+  h.act({ type: 'undo', id: h.state().events[0].id })
+  assert.equal(h.org().roles.find((r) => r.id === child).rank, 5)
+})
+test('instructions cannot cross organizations or turns, stale messages never count as delivered', (t) => {
+  const h = harness(t),
+    j = h.enqueue(h.project()),
+    actor = h.org().roles[4].id
+  const a = { type: 'directRole', actor, job: j, text: '先检查' }
+  const other = h.act({ type: 'createOrg', template: 'blank', name: '别组' })
+  assert.throws(() => h.act({ ...a, org: other, rev: 1 }), /任务不属于/)
+  assert.throws(() => h.act({ ...a, turnId: 'old' }), /已经结束/)
+  const id = h.act(a)
+  h.act({ type: 'withdraw', job: j, id })
+  h.act(a)
+  h.act({ type: 'cancel', id: j })
+  assert.deepEqual(
+    h.state().jobs[0].dialogue.map((x) => x.status),
+    ['canceled', 'missed'],
+  )
+  assert.throws(() => h.act(a), /排队/)
+  h.act({ ...a, type: 'askRole' })
+  h.reset()
+  assert.equal(h.state().jobs[0].dialogue.at(-1).status, 'failed')
+})
 test('reparenting is durable and acyclic, previous revision cannot overwrite it', (t) => {
   const h = harness(t),
     [ceo, manager, other, , worker] = h.org().roles
@@ -170,11 +377,14 @@ test('real scheduler keeps reviewer snapshot, learns from review, retires bad me
   ])
   const book = () => h.org().books[worker.id]
   method = book().methods[0].id
+  assert.equal(book().methods[0].good, 0)
+  assert.equal(book().methods[0].candidate, true)
   assert.equal(recall(h.org(), worker, { project: 'other' }, 'work').methods.length, 0)
   h.enqueue(id)
   await h.drain()
   assert.equal(events[4][1], newManager.id)
   assert.equal(book().methods[0].verified, 1)
+  assert.equal(book().methods[0].candidate, false)
   h.enqueue(id)
   await h.drain()
   assert.equal(recall(h.org(), worker, { project: 'other' }, 'work').methods.length, 1)
@@ -192,6 +402,28 @@ test('real scheduler keeps reviewer snapshot, learns from review, retires bad me
   assert.equal(book().runs, 6)
   assert.equal(book().methods[0].bad, 2)
 })
+test('deleting a manager promotes all direct children, clears incident links and can be undone', (t) => {
+  const h = harness(t),
+    o = h.org(),
+    [root, lead, , other, member] = o.roles
+  assert.throws(() => h.act({ type: 'removeRole', id: root.id }), /最高负责人/)
+  h.act({ type: 'link', source: lead.id, target: other.id, kind: 'peer' })
+  const before = h.org()
+  h.act({ type: 'removeRole', id: lead.id })
+  const next = h.org()
+  assert.equal(next.roles.length, o.roles.length - 1)
+  assert.equal(next.links.length, o.links.length)
+  assert(!next.roles.some((r) => r.parent === lead.id))
+  for (const r of o.roles.filter((r) => r.parent === lead.id))
+    assert.equal(next.roles.find((x) => x.id === r.id).parent, root.id)
+  assert.equal(next.roles.find((r) => r.id === member.id).rank, 4)
+  h.act({ type: 'undo', id: next.undo.event })
+  assert.deepEqual(h.org().roles, before.roles)
+  assert.deepEqual(h.org().links, before.links)
+  h.project()
+  assert.throws(() => h.act({ type: 'removeRole', id: member.id }), /移交/)
+  assert.deepEqual(h.org().roles, before.roles)
+})
 function slate(o) {
   const removed = o.roles[4]
   const roster = o.roles.slice(1).filter((r) => r.id !== removed.id)
@@ -203,6 +435,67 @@ function slate(o) {
     handoffs: [{ id: removed.id, to: 'new-1', note: 'handoff pending checklist' }],
   }
 }
+test('ordinary review can improve work without changing the roster and the next task actually tries the voted method', async (t) => {
+  const h = harness(t),
+    worker = h.org().roles[4],
+    p = h.project()
+  let adopted,
+    seen = false
+  h.start(async ({ role, phase, outputSchema, prompt }) => {
+    if (phase === 'propose') {
+      assert.ok(outputSchema.properties.methods)
+      const facts = JSON.parse(prompt.split('决策资料为 ').at(-1).split('\n')[0])
+      const ref = facts.samples.find((x) => x.role === worker.id && x.phase === 'work')
+      assert.equal(facts.组织复盘.最近一组.tasks, 1)
+      assert.ok(ref)
+      return {
+        keep: false,
+        reason: '补齐验收范围',
+        roster: [],
+        relations: [],
+        handoffs: [],
+        methods: [
+          {
+            role: worker.id,
+            phase: 'work',
+            source: ref.key,
+            when: '核对清单',
+            avoid: '字段定义不明',
+            how: '正反核对',
+            verify: '两种结果一致',
+          },
+        ],
+      }
+    }
+    if (phase === 'vote') return { approve: true, reason: '有核验步骤' }
+    if (phase === 'work' && adopted) {
+      assert.equal(role.id, worker.id)
+      assert.match(prompt, /正反核对/)
+      assert.match(prompt, /字段定义不明/)
+      seen = true
+      return { ...done, used: adopted }
+    }
+    return done
+  })
+  const first = h.enqueue(p)
+  await h.drain()
+  h.act({ type: 'audit' })
+  await h.drain()
+  const event = h.state().events[0]
+  assert.equal(event.proposal, 'pending')
+  assert.equal(event.plan.methods[0].reference.job, first)
+  assert.equal(h.org().books[worker.id].methods.length, 0)
+  h.act({ type: 'decide', id: event.id, accept: true })
+  assert.equal(decisionFacts(h.state().events[0]).organizationChanged, false)
+  const method = h.org().books[worker.id].methods[0]
+  assert.ok(method.candidate)
+  adopted = method.id
+  h.enqueue(p)
+  await h.drain()
+  assert.ok(seen)
+  assert.equal(h.org().books[worker.id].methods[0].good, 1)
+  assert.equal(h.state().jobs[0].learning.promoted, 1)
+})
 test('the CEO and role reflections receive the actual vote even when there is nothing to execute', async (t) => {
   const h = harness(t)
   h.act({ type: 'policy', mode: 'auto', every: 3 })
@@ -444,7 +737,53 @@ test('successor receives the handoff and no personal methods; later edits leave 
   assert.equal(event.plan.roles.find((r) => r.id === renamed.id).title, '界面开发 1')
 })
 
-import { pack } from '../plugins/codex-council/lib/portable.mjs'
+import { pack, templateFor, yamlText } from '../plugins/codex-council/lib/portable.mjs'
+test('YAML templates keep names and authority without broadening scoped or temporary links', (t) => {
+  const h = harness(t)
+  const p = h.project()
+  const o = h.org()
+  const [, lead, , , eng, be, pm] = o.roles
+  o.name = 'true'
+  lead.canManageOrg = true
+  eng.title = 'null'
+  eng.duty = '核实: #12\n- 核对 "A" 和 B\n---\n&noalias'
+  o.links.push(
+    ...[{ project: p }, { until: Date.now() + 50000 }, { suspended: 'old' }].map((v, i) => ({
+      id: 'omit' + i,
+      kind: ['mentor', 'review', 'audit'][i],
+      source: pm.id,
+      target: be.id,
+      ...v,
+    })),
+  )
+  const saved = structuredClone(o)
+  const data = parse(yamlText(templateFor(o)), { maxAliasCount: 0, stringKeys: true })
+  assert.deepEqual(o, saved)
+  assert.equal(data.links.length, 2)
+  assert.equal(data.roles[1].canManageOrg, true)
+  assert.ok(!JSON.stringify(data).includes(p))
+  const copy = organization(data.name, 'blank', models, blueprint(data, models))
+  assert.equal(copy.name, o.name)
+  assert.equal(copy.roles[4].duty, eng.duty)
+  assert.deepEqual(
+    copy.roles.map((r) => r.rank),
+    o.roles.map((r) => r.rank),
+  )
+  assert.deepEqual(templateFor(copy), data)
+  const bundle = pack(h.state(), o.id)
+  bundle.links.push({
+    id: 'old',
+    kind: 'manage',
+    source: lead.id,
+    target: be.id,
+    suspended: '旧管理线待核对',
+  })
+  const imported = parse(yamlText(bundle), { maxAliasCount: 0, stringKeys: true })
+  assert.deepEqual(imported, JSON.parse(JSON.stringify(bundle)))
+  h.act({ type: 'importOrg', bundle: imported })
+  assert.equal(h.state().orgs.at(-1).bindings.length, 1)
+  assert.equal(h.state().orgs.at(-1).links.at(-1).suspended, '旧管理线待核对')
+})
 import { teamFor } from '../plugins/codex-council/lib/relations.mjs'
 test('two managers on separate projects share one engineer; withdrawing scoped authority blocks only later claims', async (t) => {
   const h = harness(t),
@@ -490,7 +829,7 @@ test('a single delegation, review deduplication, independent audit veto and feed
   for (const [kind, source, target] of [
     ['delegate', eng, be],
     ['delegate', be, eng],
-    ['peer', design, be],
+    ['peer', eng, be],
     ['review', lead, be],
     ['review', qa, be],
     ['audit', security, be],
@@ -600,11 +939,16 @@ test('all phases recall their own improvements, portable methods and scopes surv
     await h.drain()
   }
   assert.equal(h.org().books[ceo.id].history[0].lesson, 'private-lesson')
+  assert.ok(
+    recall(h.org(), ceo, { project: 'another' }, 'report').methods.some((x) => x.how === 'report-2'),
+  )
   assert.deepEqual(
     recall(h.org(), manager, { project }, 'dispatch').methods.map((c) => c.how),
-    ['dispatch-2'],
+    ['dispatch-2', 'dispatch-1'],
   )
-  const bundle = JSON.parse(JSON.stringify(pack(h.state(), h.org().id)))
+  const source = pack(h.state(), h.org().id)
+  const bundle = parse(yamlText(source), { stringKeys: true, maxAliasCount: 0 })
+  assert.deepEqual(bundle, JSON.parse(JSON.stringify(source)))
   for (const token of [
     h.dir,
     'confidential-project-goal',
@@ -640,7 +984,7 @@ test('all phases recall their own improvements, portable methods and scopes surv
   assert.equal(pid, b.id)
   assert.deepEqual(
     recall(o, w, { project: pid }, 'work').methods.map((c) => c.how),
-    ['work-2'],
+    ['work-2', 'work-1'],
   )
   assert.equal(other.state().projects[0].write, false)
   assert.deepEqual(teamFor(o.links, other.state().projects[0]), [w.id])

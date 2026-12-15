@@ -5,6 +5,9 @@ import { check } from './domain.mjs'
 
 export function codexEnvironment() {
   const env = { ...process.env }
+  // A separate CLI app-server is not the desktop app's registered Core.
+  // Let the CLI provision its own sandbox. Turn permissions stay explicit.
+  delete env.CODEX_WINDOWS_REGISTERED_CORE
   for (const key of Object.keys(env)) {
     if (/^CODEX_(THREAD|TURN|SESSION|INTERNAL|SANDBOX|APP_SERVER|TUI)/.test(key)) delete env[key]
   }
@@ -91,7 +94,11 @@ function connect(cwd) {
     const id = ++seq,
       r = Promise.withResolvers()
     pending.set(id, r)
-    const timeout = setTimeout(() => stop(Error('等待 Codex 响应超时。' + method)), ms)
+    const timeout = setTimeout(() => {
+      const error = Error('等待 Codex 响应超时。' + method)
+      if (method === 'turn/steer') r.reject(error)
+      else stop(error)
+    }, ms)
     try {
       send({ id, method, params })
       return await r.promise
@@ -128,10 +135,10 @@ function connect(cwd) {
     else current.receive(m)
   })
   const ready = rpc('initialize', {
-    clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.6.0' },
+    clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.6.1' },
     capabilities: { experimentalApi: true },
   }).then(() => send({ method: 'initialized', params: {} }))
-  async function turn(params, signal, onStart) {
+  async function turn(params, signal, onStart, onUpdate) {
     signal.throwIfAborted()
     const { threadId } = params
     check(!active.has(threadId), '该岗位的上一轮仍在执行。')
@@ -145,6 +152,13 @@ function connect(cwd) {
       receive({ method, params: p }) {
         if ((p.turnId || p.turn?.id) !== current.id) return
         if (method === 'thread/tokenUsage/updated') tokens = p.tokenUsage?.last?.totalTokens
+        if (
+          method === 'item/completed' &&
+          p.item?.type === 'agentMessage' &&
+          p.item.phase === 'commentary' &&
+          p.item.text
+        )
+          onUpdate?.(p.item.text)
         if (method === 'item/completed' && p.item?.type === 'agentMessage' && p.item.phase !== 'commentary')
           text = p.item.text
         if (method === 'turn/completed') {
@@ -232,12 +246,26 @@ export function taskSessions(job, root, record = () => {}, open = connect) {
       threads.set(role.id, session)
       record({ ...session })
     }
-    const output = await server.turn(turnParams(session.threadId, spec), signal, (turnId) => {
-      session.turns++
-      record({ ...session })
-      notify({ pid: server.pid, threadId: session.threadId, turnId })
-    })
+    const output = await server.turn(
+      turnParams(session.threadId, spec),
+      signal,
+      (turnId) => {
+        session.turns++
+        record({ ...session })
+        notify({ pid: server.pid, threadId: session.threadId, turnId })
+      },
+      spec.onUpdate,
+    )
     return { ...output, round: session.turns }
+  }
+  async function steer({ actor, threadId, turnId }, text) {
+    check(!finished && turnId && threadId && threads.get(actor)?.threadId === threadId, '角色会话已切换。')
+    const result = await server.rpc(
+      'turn/steer',
+      { threadId, expectedTurnId: turnId, input: [{ type: 'text', text }] },
+      8000,
+    )
+    check(result.turnId === turnId, '未能确认指令送达当前轮。')
   }
   async function close() {
     if (finished) return
@@ -269,5 +297,5 @@ export function taskSessions(job, root, record = () => {}, open = connect) {
       await server.close()
     }
   }
-  return { run, close }
+  return { run, close, steer }
 }

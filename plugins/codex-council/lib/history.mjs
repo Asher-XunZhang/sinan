@@ -2,6 +2,7 @@ import { spawnCodex } from './cli.mjs'
 import { createInterface } from 'node:readline'
 import { homedir } from 'node:os'
 import { check } from './domain.mjs'
+import { recipient } from './dialogue.mjs'
 
 export async function withServer(fn, signal) {
   signal?.throwIfAborted()
@@ -46,7 +47,7 @@ export async function withServer(fn, signal) {
     })
   try {
     await rpc('initialize', {
-      clientInfo: { name: 'sinan_history', title: '司南 · 对话复盘', version: '0.6.0' },
+      clientInfo: { name: 'sinan_history', title: '司南 · 对话复盘', version: '0.6.1' },
       capabilities: { experimentalApi: true },
     })
     child.stdin.write(JSON.stringify({ method: 'initialized', params: {} }) + '\n')
@@ -81,6 +82,36 @@ function redact(value) {
     .replace(/\b(?:sk-[a-zA-Z0-9_-]{10,}|ghp_\w+|Bearer\s+[\w.-]+)\b/gi, '[已略去]')
     .replace(/((?:password|api[_-]?key|token|secret|密码)\s*[:=]\s*)\S+/gi, '$1[已略去]')
     .replaceAll(homedir(), '~')
+}
+export async function roleHistory(s, a) {
+  const { j } = recipient(s, a)
+  const session = j?.sessions?.find((x) => x.actor === a.actor)
+  check(session?.threadId && !j.study, '该角色没有可读取的持久会话。')
+  return withServer(async (rpc) => {
+    const result = await rpc('thread/turns/list', {
+      threadId: session.threadId,
+      limit: 6,
+      sortDirection: 'desc',
+      itemsView: 'full',
+      cursor: typeof a.cursor === 'string' ? a.cursor.slice(0, 4096) : null,
+    })
+    const messages = []
+    for (const turn of result.data.reverse()) {
+      for (const i of turn.items || []) {
+        if (i.type === 'userMessage') {
+          const text = i.content
+            .filter((x) => x.type === 'text')
+            .map((x) => x.text)
+            .join('\n')
+          if (text && !/^# AGENTS\.md instructions|^<environment_context>/.test(text))
+            messages.push({ from: '任务输入', text: redact(text).slice(0, 24000) })
+        }
+        if (i.type === 'agentMessage' && i.text)
+          messages.push({ from: session.role, text: redact(i.text).slice(0, 24000) })
+      }
+    }
+    return { messages, nextCursor: result.nextCursor }
+  })
 }
 export function extract(turn) {
   if (turn.status !== 'completed') return

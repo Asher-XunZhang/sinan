@@ -1,0 +1,57 @@
+# 角色名称须唯一。parent 填直属上级的名称，只有最高负责人填 null。
+# voter 表示参与表决。开启定期复盘时，至少要有两人参与表决。
+# model 可省略。@primary 表示优先使用本机首选模型。
+# 最高负责人为 1 级，层级取直属和项目管理路径中的最大深度。
+version: 1
+name: 星河科技
+roles:
+  - title: 首席执行官
+    parent: null
+    duty: 确定各项目优先级，协调跨部门资源，验收关键成果。
+    face: 0
+    canManageOrg: true
+  - title: 研发总监
+    parent: 首席执行官
+    duty: 拆解技术目标，评审工程实现与兼容性，检查回归风险。
+    face: 1
+    voter: true
+  - title: 运营总监
+    parent: 首席执行官
+    duty: 分析项目进度与人员负载，改进跨部门协作。
+    face: 3
+    voter: true
+  - title: 产品总监
+    parent: 首席执行官
+    duty: 梳理用户需求，制定验收条件，协调产品和设计。
+    face: 2
+    voter: true
+  - title: 前端工程师
+    parent: 研发总监
+    duty: 维护界面与交互，验证不同屏幕和键盘操作。
+    face: 4
+  - title: 后端工程师
+    parent: 研发总监
+    duty: 维护服务和数据，处理故障并补充针对性验证。
+    face: 5
+  - title: 项目经理
+    parent: 运营总监
+    duty: 跟踪里程碑、阻塞与人员负载，提前发现交付风险。
+    face: 8
+  - title: 产品设计师
+    parent: 产品总监
+    duty: 设计使用流程和视觉细节，检查实际使用体验。
+    face: 6
+  - title: 技术作家
+    parent: 产品总监
+    duty: 核对使用说明与实现，维护可复现的文档和示例。
+    face: 7
+policy:
+  mode: suggest
+  every: 5
+links:
+  - kind: manage
+    source: 项目经理
+    target: 前端工程师
+  - kind: manage
+    source: 项目经理
+    target: 后端工程师

@@ -205,13 +205,15 @@ export async function record(ctx, url, example) {
   await page.mouse.move(x, y)
   await frame(1500)
   await click(card('项目经理'))
-  await move(card('前端工程师'))
-  await page.mouse.down()
-  await move(card('产品总监'), 10)
-  await page.mouse.up()
+  await move(card('产品总监'))
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.up({ button: 'right' })
+  await click(page.locator('.role-menu').getByText('调整关系'))
+  await click(card('前端工程师'))
+  await click(page.getByRole('button', { name: '保存', exact: true }))
   await wait(450)
   await frame(1150)
-  // Real drag persists only into the disposable test instance. Restore the
+  // This edit persists only into the disposable test instance. Restore the
   // original org by using the console's own undo before the next scene.
   const undo = page.getByRole('button', { name: '撤销最近一次改线', exact: true })
   if (await undo.isEnabled()) await undo.click()

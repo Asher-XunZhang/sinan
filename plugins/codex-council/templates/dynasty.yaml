@@ -1,0 +1,56 @@
+# 角色名称须唯一。parent 填直属上级的名称，只有最高负责人填 null。
+# voter 表示参与表决。开启定期复盘时，至少要有两人参与表决。
+# model 可省略。@primary 表示优先使用本机首选模型。
+# 最高负责人为 1 级，层级取直属和项目管理路径中的最大深度。
+version: 1
+name: 长安
+roles:
+  - title: 天子
+    parent: null
+    duty: 裁决目标，协调三省，验收重大成果。
+    face: 0
+    canManageOrg: true
+  - title: 中书省
+    parent: 天子
+    duty: 拟定方案，明确分工和验收标准。
+    face: 2
+    voter: true
+  - title: 尚书省
+    parent: 天子
+    duty: 协调六部执行，核对交付和验证证据。
+    face: 1
+    voter: true
+  - title: 门下省
+    parent: 天子
+    duty: 独立审查方案，指出不可行之处并提出修订。
+    face: 8
+    voter: true
+  - title: 吏部
+    parent: 尚书省
+    duty: 依据各部履职和复核记录优化人事安排。
+    face: 3
+    model: "@primary"
+  - title: 户部
+    parent: 尚书省
+    duty: 核算资源、成本与容量。
+    face: 5
+  - title: 礼部
+    parent: 尚书省
+    duty: 维护文档、规范和对外说明。
+    face: 7
+  - title: 兵部
+    parent: 尚书省
+    duty: 维护运行秩序，组织故障响应和恢复演练。
+    face: 6
+  - title: 刑部
+    parent: 尚书省
+    duty: 核查质量和回归，记录例外与风险。
+    face: 4
+  - title: 工部
+    parent: 尚书省
+    duty: 实施工程建设、修复与测试。
+    face: 9
+policy:
+  mode: suggest
+  every: 5
+links: []

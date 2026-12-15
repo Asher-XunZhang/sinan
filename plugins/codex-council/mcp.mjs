@@ -4,10 +4,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 const url = 'http://127.0.0.1:' + (process.env.COUNCIL_PORT || 47831)
-const uri = 'ui://sinan/council-0.6.0.html'
+const uri = 'ui://sinan/council-0.6.1.html'
 const mimeType = 'text/html;profile=mcp-app'
 const headers = { 'x-council': '1' }
-const version = '0.6.0'
+const version = '0.6.1'
 const resource = { uri, name: '司南 · 组织控制台', mimeType }
 const ro = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const tools = [
@@ -42,6 +42,22 @@ const tools = [
     _meta: { ui: { visibility: ['app'] } },
   },
   {
+    name: 'council_dialogue',
+    description: 'Read messages from a role in one organization task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        org: { type: 'string' },
+        job: { type: 'string' },
+        actor: { type: 'string' },
+        cursor: { type: 'string' },
+      },
+      required: ['org', 'job', 'actor'],
+    },
+    annotations: ro,
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
     name: 'council_threads',
     description: 'List local Codex thread titles for the user to select.',
     inputSchema: { type: 'object', properties: { search: { type: 'string' }, cursor: { type: 'string' } } },
@@ -57,8 +73,16 @@ const tools = [
   },
   {
     name: 'council_export',
-    description: 'Save an organization package to Downloads.',
-    inputSchema: { type: 'object', properties: { org: { type: 'string' } }, required: ['org'] },
+    description: 'Save an organization package or YAML example to Downloads.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        org: { type: 'string' },
+        template: { type: 'string', enum: ['company', 'government', 'dynasty', 'military'] },
+        output: { type: 'string', enum: ['template', 'yaml', 'json'] },
+      },
+      required: ['org'],
+    },
     annotations: { ...ro, readOnlyHint: false },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -113,7 +137,7 @@ async function call({ name, arguments: args = {} }) {
   const body = endpoint === 'action' ? args.action : endpoint === 'import' ? args.bundle : args
   if (endpoint === 'action' && !body?.type) throw Error('请选择操作。')
   const res = await fetch(url + '/api/' + endpoint, {
-    signal: AbortSignal.timeout(endpoint === 'threads' ? 35000 : 10000),
+    signal: AbortSignal.timeout(['threads', 'dialogue'].includes(endpoint) ? 35000 : 10000),
     headers: {
       ...headers,
       'Content-Type': 'application/json',

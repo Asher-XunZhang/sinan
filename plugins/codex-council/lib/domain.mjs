@@ -1,8 +1,10 @@
 import { restore } from './portable.mjs'
+import { post, pendingReply, endOrders } from './dialogue.mjs'
+import { blueprint, validateModel } from './blueprint.mjs'
 import { scopes, linkAction, undoLink, syncTeam } from './matrix.mjs'
-import { score, inScope } from './relations.mjs'
+import { score, inScope, rankError, fillRanks, refreshTree } from './relations.mjs'
 import { learn, bookFor } from './practice.mjs'
-import { applyPlan, rollback, seats, executive, validateSeats } from './governance.mjs'
+import { applyPlan, rollback, seats, executive, validateSeats, removeRole } from './governance.mjs'
 import { realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, sep } from 'node:path'
 import { templates, organization, uid } from './templates.mjs'
@@ -55,19 +57,23 @@ export function chain(o, id) {
   }
   return result
 }
-function validMove(o, id, to) {
+function validMove(o, id, to, restore = false) {
   const r = item(o.roles, id)
   check(r.parent, '最高负责人没有上级。')
   check(to && !chain(o, to).includes(r), '不能向自己或下属汇报。')
+  const err = rankError(item(o.roles, to), r)
+  check(restore || !err, err)
   check(r.parent !== to, '已经是当前上级。')
 }
 function move(s, o, id, to, source = '手动', extra = {}) {
-  validMove(o, id, to)
+  validMove(o, id, to, source === '撤销')
   const r = item(o.roles, id),
     from = r.parent
   const message = `${r.title} 从「${item(o.roles, from).title}」转至「${item(o.roles, to).title}」`
+  const before = new Map(o.roles.map((x) => [x.id, x.rank]))
   r.parent = to
-  r.pos = null
+  refreshTree(o)
+  for (const role of o.roles) if (role === r || role.rank !== before.get(role.id)) role.pos = null
   o.rev++
   const event = log(s, o, message, { source, from, to, role: id, ...extra })
   r.lastMove = event.id
@@ -100,13 +106,27 @@ function dispatch(s, o, p, goal, owner, source, opts = {}) {
     blocking: !!opts.blocking,
   })
 }
+function organize(s, o, actor, goal, origin) {
+  const manager = item(o.roles, actor)
+  check(manager.canManageOrg === true, '该角色没有管理组织架构的权限。')
+  return addJob(s, o, {
+    kind: 'audit',
+    administrator: actor,
+    owner: actor,
+    write: false,
+    source: manager.title + ' · 架构调整',
+    goal: str(goal, 4000),
+    revision: o.rev,
+    origin,
+  })
+}
 function audit(s, o, manual, goal) {
   check(!s.jobs.some((j) => j.org === o.id && j.kind === 'audit' && pending(j)), '组织复盘已在队列中。')
   check(seats(o).length >= 2, '请先设置至少两位决策者。')
   o.lastCheck = o.count
   return addJob(s, o, {
     kind: 'audit',
-    goal: str(goal || '评估近期交付、人员配置和组织关系，必要时重组。', 4000),
+    goal: str(goal || '复盘近期交付、返工和方法复用情况，改进岗位方法，必要时调整分工。', 4000),
     owner: executive(o).id,
     write: false,
     source: manual ? '手动' : '周期',
@@ -164,12 +184,16 @@ export function change(s, a, models) {
   if (a.type === 'importOrg') return restore(s, a.bundle)
   if (a.type === 'createOrg') {
     check(Object.hasOwn(templates, a.template), '请选择组织模板。')
-    const o = organization(str(a.name), a.template, models)
+    check(!a.definition || a.template === 'blank', '请在空白组织中配置自定义角色。')
+    const definition = a.definition === undefined ? undefined : blueprint(a.definition, models)
+    const o = organization(str(a.name), a.template, models, definition)
+    validateSeats(o)
     s.orgs.push(o)
     log(s, o, '创建组织「' + o.name + '」')
     return o.id
   }
   const o = item(s.orgs, a.org)
+  if (o.rankExpiry <= Date.now()) refreshTree(o)
   check(a.rev === o.rev, '组织配置已更新，请刷新页面后重新操作。')
   const role = (id) => item(o.roles, id)
   const own = (list) => {
@@ -178,6 +202,29 @@ export function change(s, a, models) {
     return v
   }
   switch (a.type) {
+    case 'askRole':
+    case 'directRole':
+      return post(s, a)
+    case 'withdraw': {
+      const target = a.job ? item(s.jobs, a.job) : o
+      check(!a.job || target.org === o.id, '任务不属于当前组织。')
+      const message = item(target.dialogue || [], a.id)
+      check(message.status === 'waiting' || message.status === 'thinking', '这条消息已发送，无法撤回。')
+      message.status = 'canceled'
+      break
+    }
+    case 'removeOrg': {
+      check(a.confirmName === o.name, '请确认要删除的组织名称。')
+      check(s.orgs.length > 1, '请先新建或导入另一个组织。')
+      check(!s.jobs.some((j) => j.org === o.id && pending(j)), '请先处理未结束的任务。')
+      check(
+        !pendingReply(o) && !s.jobs.some((j) => j.org === o.id && pendingReply(j)),
+        '请先等角色回复，或停止生成。',
+      )
+      s.orgs = s.orgs.filter((x) => x.id !== o.id)
+      for (const key of ['projects', 'jobs', 'events']) s[key] = s[key].filter((x) => x.org !== o.id)
+      return s.orgs[0].id
+    }
     case 'rename':
       o.name = str(a.name)
       o.rev++
@@ -199,21 +246,13 @@ export function change(s, a, models) {
     case 'role': {
       const existing = !!a.id
       const r = existing ? role(a.id) : { id: uid(), face: o.roles.length % 10, parent: role(a.parent).id }
+      check(r.parent, '最高负责人只能在自己的任务复盘中改进工作方法。')
       const title = str(a.title, 36)
       check(!o.roles.some((x) => x.id !== r.id && x.title === title), '该角色名称已存在。')
       if (existing && r.parent !== a.parent) move(s, o, r.id, a.parent)
       const effort = str(a.effort, 24, true),
         model = str(a.model, 100, true)
-      check(!model || /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(model), '请填写有效的模型 ID。')
-      const known = models.find((m) => m.name === model)
-      check(
-        !effort ||
-          (known
-            ? known.levels
-            : ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
-          ).includes(effort),
-        '请选择模型支持的推理档位。',
-      )
+      validateModel(model, effort, models)
       Object.assign(r, {
         title,
         duty: str(a.duty, 2000),
@@ -221,36 +260,31 @@ export function change(s, a, models) {
         effort,
         pinned: !r.parent || !!a.pinned,
         voter: !!r.parent && !!a.voter,
+        canManageOrg:
+          !r.parent || (a.canManageOrg === undefined ? r.canManageOrg === true : a.canManageOrg === true),
       })
-      if (!existing) o.roles.push(r)
+      if (!existing) {
+        o.roles.push(r)
+        fillRanks(o.roles, o.links)
+      }
       validateSeats(o)
       o.rev++
       log(s, o, (existing ? '更新' : '新增') + '角色「' + title + '」')
       return r.id
     }
-    case 'removeRole': {
-      const r = role(a.id)
-      check(r.parent && !o.roles.some((x) => x.parent === r.id), '不能移除最高负责人，请先转移下属。')
-      check(
-        !o.links.some((l) => l.source === r.id || l.target === r.id) &&
-          !scopes(s, o).some((p) => p.owner === r.id || p.review === r.id || p.manager === r.id) &&
-          !s.jobs.some((j) => pending(j) && (j.owner === r.id || j.snapshot?.some((x) => x.id === r.id))),
-        '请先解除关联关系，或移交项目和在途任务。',
-      )
-      o.roles = o.roles.filter((x) => x.id !== r.id)
-      validateSeats(o)
-      o.rev++
-      log(s, o, '移除角色「' + r.title + '」')
+    case 'removeRole':
+      removeRole(s, o, role(a.id))
       break
-    }
     case 'method': {
+      check(role(a.id).parent, '只有最高负责人本人可以调整自己的方法。')
       const book = bookFor(o, role(a.id))
       check(book, '当前岗位没有手册。')
       const method = item(book.methods, a.method)
       method.disabled = !!a.disabled
       const previous = book.methods.find((m) => m.id === method.previous)
       if (previous && method.disabled && previous.replacedBy === method.id) delete previous.replacedBy
-      if (previous && !method.disabled && !previous.replacedBy) previous.replacedBy = method.id
+      if (previous && !method.disabled && !method.candidate && !previous.replacedBy)
+        previous.replacedBy = method.id
       if (!method.disabled) method.streak = 0
       break
     }
@@ -286,6 +320,7 @@ export function change(s, a, models) {
       const p = own(s.projects)
       check(!s.jobs.some((j) => j.project === p.id && pending(j)), '仍有任务，请先取消或等待完成。')
       o.links = o.links.filter((l) => l.project !== p.id)
+      refreshTree(o)
       s.projects = s.projects.filter((x) => x.id !== p.id)
       o.rev++
       log(s, o, '移除项目「' + p.name + '」')
@@ -315,12 +350,15 @@ export function change(s, a, models) {
       if (a.project) check(item(s.projects, a.project).org === o.id, '项目不属于当前组织。')
       return j.id
     }
+    case 'reorganize':
+      return organize(s, o, a.actor, a.goal).id
     case 'audit':
       return audit(s, o, true, a.goal).id
     case 'cancel': {
       const j = own(s.jobs)
       check(['queued', 'running'].includes(j.status), '当前任务无法取消。')
       j.status = j.status === 'running' ? 'stopping' : 'canceled'
+      endOrders(j)
       if (j.status === 'canceled') j.ended = Date.now()
       break
     }
@@ -398,6 +436,7 @@ export function claim(s, id) {
   check(j.status === 'queued', '重复领取。')
   Object.assign(j, { status: 'running', started: Date.now(), snapshot: structuredClone(o.roles) })
   if (j.kind === 'work') {
+    j.revision = o.rev
     const p = item(s.projects, j.project)
     j.manager = p.manager || null
     j.links = structuredClone(o.links.filter((l) => inScope(l, p, j.started)))
@@ -409,6 +448,7 @@ export function finish(s, id, status, message) {
   if (!['running', 'stopping'].includes(j.status)) return
   j.status = j.status === 'stopping' ? 'canceled' : status
   j.ended = Date.now()
+  endOrders(j)
   j.message = message?.slice(-2000)
   delete j.pid
   learn(s, j)
@@ -416,6 +456,17 @@ export function finish(s, id, status, message) {
   const o = item(s.orgs, j.org)
   if (j.kind === 'work' && ['done', 'blocked'].includes(j.status)) {
     o.count++
+    for (const [actor, goal] of Object.entries(j.organizationRequests || {})) {
+      if (
+        !o.roles.some((r) => r.id === actor && r.canManageOrg) ||
+        j.revision !== o.rev ||
+        s.jobs.filter(pending).length >= 200
+      ) {
+        log(s, o, '组织配置已变化或任务队列已满，本次架构调整未排队。', { job: j.id })
+        continue
+      }
+      organize(s, o, actor, goal, j.id)
+    }
     if (
       o.policy.mode !== 'off' &&
       o.count - o.lastCheck >= o.policy.every &&
@@ -438,7 +489,7 @@ export function trim(s) {
     s[key] = s[key].filter((x) => {
       const n = (counts.get(x.org) || 0) + 1
       counts.set(x.org, n)
-      return n <= (key === 'events' ? 300 : 120) || pending(x)
+      return n <= (key === 'events' ? 300 : 120) || pending(x) || pendingReply(x)
     })
   }
 }

@@ -1,4 +1,7 @@
+import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
 import { Sessions } from './sessions'
+import { readTemplate, readYaml } from './create'
+import { Dialogue } from './dialogue'
 import { workLabel } from './activity'
 import { AuditNow } from './audit'
 import { Briefs, Copy } from './briefs'
@@ -9,6 +12,7 @@ import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Network,
+  MessagesSquare,
   Download,
   Upload,
   FolderKanban,
@@ -18,6 +22,7 @@ import {
   Check,
   Settings2,
   Pencil,
+  Trash2,
   BriefcaseBusiness,
   Scale,
   FolderOpen,
@@ -36,10 +41,11 @@ import './style.css'
 const tabs = [
   ['graph', '组织架构', Network],
   ['office', 'CEO 办公室', BriefcaseBusiness],
+  ['chat', '角色对话', MessagesSquare],
   ['projects', '项目', FolderKanban],
   ['events', '组织决议', Scale],
 ]
-function Job({ j, act, events, nav, o, projects }) {
+function Job({ j, act, events, nav, o, projects, talk }) {
   const report = j.steps.find((x) => x.phase === 'report')
   const decision = events.find((e) => e.job === j.id)
   return (
@@ -57,6 +63,7 @@ function Job({ j, act, events, nav, o, projects }) {
           : j.goal}
       </h3>
       {j.study ? <StudyResult {...{ j, e: decision, o, projects }} /> : <VoteResult e={decision} />}
+      {j.administrator && decision && <p>{decision.undone ? '组织调整已撤销' : decision.message}</p>}
       {j.kind === 'work' && (
         <small>
           {priorityNames[j.priority ?? 1]}优先级 {j.blocking ? ' · 阻塞其他工作' : ''}
@@ -79,6 +86,34 @@ function Job({ j, act, events, nav, o, projects }) {
         )
       )}
       <Coordination cases={j.conflicts} />
+      {j.kind === 'work' &&
+        events
+          .filter((e) => e.origin === j.id && e.administrator)
+          .map((e) => (
+            <div className="learning" key={e.id}>
+              <b>
+                {e.source} · {e.undone ? '已撤销' : e.applied ? '已执行' : '未变更'}
+              </b>
+              <p>{e.message}</p>
+              <button className="textlink" onClick={() => nav('events')}>
+                查看组织决议
+                <ArrowUpRight />
+              </button>
+            </div>
+          ))}
+      {j.kind === 'work' && j.learning && (
+        <details className="job-learning">
+          <summary>
+            岗位复盘 · 新增 {j.learning.candidates} 条候选 · {j.learning.promoted} 条通过试用
+          </summary>
+          <p>
+            复用结果按每个方法每项任务计一次。通过 {j.learning.passed} 次，受阻 {j.learning.failed}{' '}
+            次，证据不足 {j.learning.unconfirmed} 次。恢复旧版 {j.learning.reverted} 条。
+            {j.learning.external > 0 &&
+              '有 ' + j.learning.external + ' 个执行步骤受环境或外部依赖影响，未判定方法失效。'}
+          </p>
+        </details>
+      )}
       {decision && (
         <button className="textlink" onClick={() => nav('events')}>
           {j.study
@@ -86,7 +121,9 @@ function Job({ j, act, events, nav, o, projects }) {
             : decision.undone
               ? '决议已撤销'
               : decision.proposal === 'accepted'
-                ? '组织调整已生效'
+                ? methodsOnly(decision)
+                  ? '候选方法已加入手册'
+                  : '组织调整已生效'
                 : decisionState(decision, o) === '待采纳'
                   ? '待采纳的组织方案'
                   : '查看决议'}{' '}
@@ -131,7 +168,10 @@ function Job({ j, act, events, nav, o, projects }) {
           解除占用
         </ConfirmButton>
       )}
-      <Sessions j={j} />
+      <Sessions j={j} talk={talk} />
+      <button className="textlink" onClick={() => talk(j.id, j.live?.[0]?.actor || j.sessions?.[0]?.actor)}>
+        查看角色对话
+      </button>
       {!!j.steps.length && (
         <details>
           <summary>内部协作 · {j.steps.length} 个步骤</summary>
@@ -216,6 +256,11 @@ function Decision({ e, o, act }) {
           <p>
             <b>适用情况</b>　<Copy>{m.when}</Copy>
           </p>
+          {m.avoid && (
+            <p>
+              <b>不适用</b>　<Copy>{m.avoid}</Copy>
+            </p>
+          )}
           <p>
             <b>做法</b>　<Copy>{m.how}</Copy>
           </p>
@@ -227,10 +272,10 @@ function Decision({ e, o, act }) {
           </small>
         </div>
       ))}
-      {e.votes && (
+      {(e.votes || (e.administrator && e.plan)) && (
         <details>
-          <summary>查看表决和交接</summary>
-          {e.votes.map((v, i) => (
+          <summary>{e.administrator ? '查看调整和交接' : '查看表决和交接'}</summary>
+          {e.votes?.map((v, i) => (
             <p key={i}>
               <b>
                 {v.title} · {v.approve ? '赞成' : '反对'}
@@ -253,6 +298,7 @@ function Decision({ e, o, act }) {
               <b>{x.title}</b> · {e.plan.roles.find((r) => r.id === x.parent)?.title || '用户'} · {x.model}{' '}
               / {level[x.effort]}
               {x.voter ? ' · 决策成员' : ''}
+              {x.canManageOrg ? ' · 可管理架构' : ''}
               <br />
               {x.duty}
             </p>
@@ -281,7 +327,49 @@ function Decision({ e, o, act }) {
     </article>
   )
 }
-function Pages({ tab, nav, o, projects, jobs, events, open, act, online }) {
+function LearningSummary({ org, jobs, project }) {
+  const { current, previous } = learningWindows(jobs, org, project)
+  if (!current) return null
+  return (
+    <details className="learning-summary">
+      <summary>
+        {project ? '项目' : '组织'}学习记录 · 最近 {current.tasks} 项任务中，{current.reuse} 项复用方法，
+        {current.rework} 项返工
+      </summary>
+      <table>
+        <thead>
+          <tr>
+            <th>每组 {current.tasks} 项</th>
+            <th>最近一组</th>
+            {previous && <th>上一组</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {[
+            ['done', '完成任务'],
+            ['rework', '发生返工'],
+            ['external', '环境或依赖受阻'],
+            ['reuse', '复用方法的任务'],
+            ['candidates', '新增候选方法'],
+            ['promoted', '通过试用的方法'],
+            ['reverted', '恢复旧版的方法'],
+          ].map(([key, title]) => (
+            <tr key={key}>
+              <th scope="row">{title}</th>
+              <td>{current[key]}</td>
+              {previous && <td>{previous[key]}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>
+        按结束时间分组，每组最多 6
+        项，只统计有复盘记录的已完成或受阻任务。任务难度不同，可筛选同一项目查看每次交付。
+      </p>
+    </details>
+  )
+}
+function Pages({ tab, nav, o, projects, jobs, events, open, act, online, talk }) {
   const office = tab === 'office',
     decisions = tab === 'events'
   const [filter, choose] = useState('')
@@ -327,6 +415,7 @@ function Pages({ tab, nav, o, projects, jobs, events, open, act, online }) {
             </div>
           </div>
         )}
+        {office && <LearningSummary jobs={jobs} org={o.id} project={filter} />}
         {decisions && (
           <div className="between intro decision-intro">
             <div>
@@ -361,7 +450,16 @@ function Pages({ tab, nav, o, projects, jobs, events, open, act, online }) {
         )}
         {list.map((p) =>
           office ? (
-            <Job key={p.id} o={o} projects={projects} j={p} act={act} events={events} nav={nav} />
+            <Job
+              key={p.id}
+              o={o}
+              projects={projects}
+              j={p}
+              act={act}
+              events={events}
+              nav={nav}
+              talk={talk}
+            />
           ) : decisions ? (
             <Decision key={p.id} e={p} act={act} o={o} />
           ) : (
@@ -412,6 +510,7 @@ function Pages({ tab, nav, o, projects, jobs, events, open, act, online }) {
   )
 }
 function App() {
+  const [conversation, focusChat] = useState(null)
   const [state, set] = useState(null),
     [tab, nav] = useState(() => {
       const requested = new URLSearchParams(window.location.search).get('tab')
@@ -440,6 +539,7 @@ function App() {
     if (s.seq >= seq.current) {
       seq.current = s.seq
       set(s)
+      modal((d) => (d && !s.orgs.some((x) => x.id === d.org) ? null : d))
     }
   }
   async function load() {
@@ -479,6 +579,7 @@ function App() {
     jobs = filter(state.jobs),
     events = filter(state.events)
   function selectOrg(id) {
+    focusChat(null)
     pick(id)
     try {
       localStorage.setItem('org', id)
@@ -488,14 +589,14 @@ function App() {
   }
   function open(type, data = {}) {
     expand(false)
-    modal({ type, data, rev: o.rev })
+    modal({ type, data, org: o.id, rev: o.rev })
   }
   async function act(action, msg) {
     try {
       const response = await request('/api/action', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ org: o.id, rev: dialog?.rev ?? o.rev, ...action }),
+        body: JSON.stringify({ org: dialog?.org ?? o.id, rev: dialog?.rev ?? o.rev, ...action }),
       })
       const result = await response.json()
       if (!response.ok) throw Error(result.error)
@@ -508,17 +609,27 @@ function App() {
       return false
     }
   }
-  async function transfer(file) {
+  async function transfer(file, output) {
     expand(false)
     try {
       if (file?.size > 16 * 1024 * 1024) throw Error('组织包过大。')
-      const body = file ? await file.text() : JSON.stringify({ org: o.id })
-      if (file)
+      let body
+      if (!file) body = JSON.stringify({ org: o.id, output })
+      else if (/\.ya?ml$/i.test(file.name)) {
+        const value = await readYaml(file)
+        if (value?.format !== 'sinan.organization') {
+          if (file.size > 2 * 1024 * 1024) throw Error('请使用不超过 2 MB 的 YAML 模板。')
+          return open('create', { initial: readTemplate(value, state.models) })
+        }
+        body = JSON.stringify(value)
+      } else {
+        body = await file.text()
         try {
           JSON.parse(body)
         } catch {
-          throw Error('请选择有效的 .sinan.json 组织包。')
+          throw Error('请选择有效的 YAML 模板或司南组织包。')
         }
+      }
       const res = await request(file ? '/api/import' : '/api/export', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
@@ -531,12 +642,19 @@ function App() {
         selectOrg(data.result)
         const org = data.state.orgs.find((x) => x.id === data.result)
         notify('已导入「' + org.name + '」' + (org.bindings?.length ? '，请在接入项目时绑定目录。' : ''))
-      } else notify('已导出到 ' + data.path)
+      } else {
+        modal(null)
+        notify('已导出到 ' + data.path)
+      }
     } catch (e) {
       notify(e.message)
     }
   }
-  const props = { o, jobs, projects, events, open, act, notify, nav, tab, online }
+  function talk(job, actor) {
+    focusChat({ org: o.id, job, actor })
+    nav('chat')
+  }
+  const props = { o, jobs, projects, events, open, act, notify, nav, tab, online, talk }
   return (
     <div className="shell" onClick={() => expand(false)}>
       <header>
@@ -554,7 +672,7 @@ function App() {
               hidden
               ref={picker}
               aria-label="导入组织文件"
-              accept=".json,application/json"
+              accept=".yaml,.yml,.json,application/json"
               onChange={(e) => {
                 const file = e.target.files[0]
                 e.target.value = ''
@@ -577,9 +695,9 @@ function App() {
                   <Plus />
                   新建组织
                 </button>
-                <button onClick={() => transfer()}>
+                <button onClick={() => open('export', { save: (output) => transfer(null, output) })}>
                   <Download />
-                  导出组织与手册
+                  导出组织
                 </button>
                 <button
                   onClick={() => {
@@ -588,7 +706,11 @@ function App() {
                   }}
                 >
                   <Upload />
-                  导入组织与手册
+                  导入 YAML 或 JSON
+                </button>
+                <button className="danger" onClick={() => open('removeOrg')}>
+                  <Trash2 />
+                  删除当前组织
                 </button>
               </div>
             )}
@@ -617,13 +739,20 @@ function App() {
         </div>
       </header>
       <Briefs org={o.id} key={o.id}>
-        {tab === 'graph' ? <Graph key={o.id} {...props} /> : <Pages key={o.id + tab} {...props} />}
+        {tab === 'graph' ? (
+          <Graph key={o.id} {...props} />
+        ) : tab === 'chat' ? (
+          <Dialogue key={o.id} {...props} initial={conversation?.org === o.id ? conversation : null} />
+        ) : (
+          <Pages key={o.id + tab} {...props} />
+        )}
         {dialog && (
           <Forms
             key={dialog.type}
             {...props}
             dialog={dialog}
             models={state.models}
+            onlyOrg={state.orgs.length === 1}
             navigate={nav}
             selectOrg={selectOrg}
             close={() => modal(null)}

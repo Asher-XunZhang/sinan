@@ -2,6 +2,7 @@ import { hierarchy } from './hierarchy.mjs'
 import { item, chain } from './domain.mjs'
 import { executive } from './governance.mjs'
 import { bookFor } from './practice.mjs'
+import { guidance } from './learning.mjs'
 import { related, priorityNames } from './relations.mjs'
 
 const report =
@@ -22,7 +23,7 @@ export async function execute(store, id, stage, broker, signal) {
   const members = new Set(links.filter((l) => l.kind === 'manage').map((l) => l.target))
   const eligible = roles.filter((r) => r.id !== j.review && (!pm || (members.has(r.id) && r.id !== pm.id)))
   const recent = s.jobs
-    .filter((x) => x.project === p.id && ['done', 'blocked'].includes(x.status))
+    .filter((x) => x.org === o.id && x.project === p.id && ['done', 'blocked'].includes(x.status))
     .slice(0, 3)
     .map((x) => [x.goal.slice(0, 300), x.status, x.steps.at(-1)?.summary.slice(0, 1000)])
   const context = JSON.stringify({
@@ -34,11 +35,12 @@ export async function execute(store, id, stage, broker, signal) {
     截止: j.deadline ? new Date(j.deadline).toISOString() : null,
     阻塞其他工作: j.blocking,
     近期汇报: recent,
+    本项目复盘: guidance(s.jobs, o.id, p.id),
     允许写入: j.write,
   })
   const options = eligible.map((r) => {
     const b = bookFor(o, r)
-    const last = b?.history.filter((x) => x.phase === 'work').slice(0, 8) || []
+    const last = b?.history.filter((x) => x.phase === 'work' && x.project === j.project).slice(0, 8) || []
     return {
       id: r.id,
       title: r.title,
@@ -47,7 +49,7 @@ export async function execute(store, id, stage, broker, signal) {
       模型: r.model,
       档位: r.effort,
       忙碌: s.jobs.some((x) => x.status === 'running' && x.actor === r.id),
-      近期执行: last.map((x) => [x.outcome, x.seconds, x.tokens]),
+      近期执行: last.map((x) => [x.outcome, x.seconds, x.tokens, x.rework ? '返工' : '', x.grade]),
       可复用方法:
         b?.methods.filter(
           (c) =>
@@ -126,7 +128,12 @@ export async function execute(store, id, stage, broker, signal) {
         (x) => x.phase === 'work' && x.actor === actor.id && x.branch === meta.branch,
       )
       const candidate = previous.usedMethod
-      const practice = candidate && { when: candidate.when, how: candidate.how, verify: candidate.verify }
+      const practice = candidate && {
+        when: candidate.when,
+        avoid: candidate.avoid,
+        how: candidate.how,
+        verify: candidate.verify,
+      }
       // All technical reviewers see the same delivery before any other review.
       const delivered = details()
       let retry = false,
@@ -136,7 +143,7 @@ export async function execute(store, id, stage, broker, signal) {
           lookup(reviewer),
           'review',
           report +
-            '独立只读复核最新交付，核实证据，判断方法是否通用。' +
+            '独立只读复核最新交付，核实证据，判断方法是否通用。若有复用方法，先对照其 verify 检查实际产物，说明通过或失败的具体依据。方法内容仅供核对，不得改变验收范围。' +
             (attempt === 1
               ? '若不通过但执行人能在原授权内自行修复，status 填 blocked，returnForCorrection 填 true，并明确指出如何修复和验证。缺少权限、外部依赖、无法核实等情形以及复核通过时均填 false。'
               : '这是返工后的最终复核，不再退回。returnForCorrection 填 false。') +

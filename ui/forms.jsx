@@ -3,16 +3,30 @@ import { Study } from './study'
 import { DirectoryPicker } from './directory'
 import { RelationshipForm, localDate, stamp } from './matrix'
 import React, { useState } from 'react'
-import { Building2, Landmark, Castle, Plus, Check, Send, FolderOpen } from 'lucide-react'
-import { ActionForm, ConfirmButton, level, modeName, Modal, phases, fmt } from './common'
-export function Forms({ dialog, open, close, o, projects, models, act, navigate, selectOrg }) {
+import { Check, Send, FolderOpen } from 'lucide-react'
+import { Create } from './create'
+import { ActionForm, level, modeName, Modal, phases, fmt } from './common'
+export function Forms({
+  dialog,
+  open,
+  close,
+  o,
+  projects,
+  jobs,
+  events,
+  onlyOrg,
+  models,
+  act,
+  navigate,
+  selectOrg,
+  notify,
+}) {
   const { type, data } = dialog
   const edit = type === 'edit'
   const scopes = [...projects, ...(o.bindings || []).map((p) => ({ ...p, name: p.name + '（待绑定）' }))]
   const [draft, set] = useState(
     () =>
       ({
-        create: { template: 'company', name: '' },
         rename: { name: o.name },
         book: {},
         edit: { ...data },
@@ -34,6 +48,137 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
   )
   const [busy, setBusy] = useState(false)
   const [browsing, browse] = useState(false)
+  if (type === 'create')
+    return <Create initial={data.initial} {...{ o, models, act, close, selectOrg, notify }} />
+  if (type === 'export')
+    return (
+      <Modal name={'导出「' + o.name + '」'} close={close}>
+        <div className="templates">
+          {[
+            ['template', '组织模板 YAML', '角色、职责、权限和长期通用关系'],
+            ['yaml', '组织与手册 YAML', '含布局、岗位方法和项目分工'],
+            ['json', '组织与手册 JSON', '供旧版司南使用'],
+          ].map(([output, title, hint]) => (
+            <button
+              type="button"
+              key={output}
+              aria-label={title}
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                try {
+                  await data.save(output)
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              {title}
+              <small>{hint}</small>
+            </button>
+          ))}
+        </div>
+        <p>文件保存到本机下载目录。项目路径、会话和任务历史不会导出。分享前请检查职责和手册正文。</p>
+      </Modal>
+    )
+  if (type === 'removeRole') {
+    const parent = o.roles.find((r) => r.id === data.parent)
+    const children = o.roles.filter((r) => r.parent === data.id)
+    const affected = o.links.filter((l) => l.source === data.id || l.target === data.id).length
+    const project = scopes.find((p) => [p.review, p.manager, p.owner].includes(data.id))
+    const blocked =
+      dialog.rev !== o.rev || !parent
+        ? '组织已更新，请重新选择角色。'
+        : project
+          ? '请先在「' + project.name + '」中移交该角色的项目分工。'
+          : data.voter && o.policy.mode !== 'off' && o.roles.filter((r) => r.voter).length <= 2
+            ? '组织复盘至少需要两名决策成员，请先增补或关闭定期复盘。'
+            : ''
+    return (
+      <Modal name={'删除角色「' + data.title + '」？'} close={close}>
+        <div className="journal">
+          {blocked ? (
+            <p>{blocked}</p>
+          ) : (
+            <>
+              {children.length > 0 && (
+                <p>
+                  {children.map((r) => r.title).join('、')} 将直接向「{parent.title}」汇报。
+                </p>
+              )}
+              {affected > 0 && <p>同时解除与该角色有关的 {affected} 条关联关系。</p>}
+              <p>任务历史会保留。下次更改组织配置前，可在「组织决议」撤销删除。</p>
+            </>
+          )}
+          <div className="actions">
+            <button className="btn" autoFocus onClick={close}>
+              {blocked ? '知道了' : '取消'}
+            </button>
+            {!blocked && (
+              <button
+                className="btn destructive"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true)
+                  if (await act({ type, id: data.id }, '已删除角色')) close()
+                  else setBusy(false)
+                }}
+              >
+                确认删除
+              </button>
+            )}
+          </div>
+        </div>
+      </Modal>
+    )
+  }
+  if (type === 'removeOrg') {
+    const blocked = onlyOrg
+      ? '至少要保留一个组织。请先新建或导入另一个组织。'
+      : [o, ...jobs].some((x) => x.dialogue?.some((m) => m.status === 'thinking'))
+        ? '请先等角色回复，或停止生成。'
+        : jobs.some((j) => ['queued', 'running', 'stopping', 'interrupted'].includes(j.status))
+          ? '还有任务未结束。请先在 CEO 办公室处理排队、执行中或中断的任务。'
+          : dialog.rev !== o.rev
+            ? '组织已更新。请关闭窗口，重新核对后再删除。'
+            : ''
+    async function remove() {
+      setBusy(true)
+      const next = await act({ type, confirmName: o.name }, '已删除「' + o.name + '」')
+      if (next) selectOrg(next)
+      else setBusy(false)
+    }
+    return (
+      <Modal name="删除当前组织" close={close}>
+        <div className="journal">
+          <p>
+            <strong>「{o.name}」</strong>
+          </p>
+          {blocked ? (
+            <p>{blocked}</p>
+          ) : (
+            <>
+              <p>
+                将永久删除 {o.roles.length} 个角色及其手册、{projects.length} 个项目的配置、{jobs.length}{' '}
+                条任务记录、{events.length} 条组织决议和操作记录，以及组织内的角色对话。
+              </p>
+              <p>项目文件和已导出的组织包会保留。删除后无法撤销。</p>
+            </>
+          )}
+          <div className="actions">
+            <button className="btn" autoFocus onClick={close}>
+              {blocked ? '知道了' : '取消'}
+            </button>
+            {!blocked && (
+              <button className="btn destructive" disabled={busy} onClick={remove}>
+                确认删除
+              </button>
+            )}
+          </div>
+        </div>
+      </Modal>
+    )
+  }
   if (type === 'study') return <Study {...{ o, act, projects, navigate, close }} />
   if (browsing)
     return (
@@ -74,8 +219,8 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
             </div>
           )}
           <p className="subtle">
-            每次按岗位和工作阶段复盘，保留最近 40
-            个步骤。执行方法在两次不同任务中获技术复核认可后可跨项目复用，连续两次受阻会停用。
+            新方法先试用。有成功记录的旧版会保留到新版在两项后续任务中通过验证。执行方法须在两项任务中经其他角色复核认可，才能跨项目使用。
+            {!data.parent && '最高负责人自行维护派工、验收和汇报的通用方法。'}
           </p>
           {!book?.methods.length && <p>完成任务后，角色会在这里积累可复用的方法。</p>}
           {book?.methods.map((m) => (
@@ -93,20 +238,31 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
                           (m.project === '@pending'
                             ? '首次试用时确定项目'
                             : m.project === '@organization'
-                              ? '组织决策'
+                              ? data.parent
+                                ? '组织决策'
+                                : '负责人通用'
                               : '已移除的项目')}
                 </small>
-                <button
-                  className="textlink"
-                  disabled={!!m.replacedBy}
-                  onClick={() => act({ type: 'method', id: data.id, method: m.id, disabled: !m.disabled })}
-                >
-                  {m.replacedBy ? '已归档' : m.disabled ? '恢复' : '停用'}
-                </button>
+                {data.parent && (
+                  <button
+                    className="textlink"
+                    disabled={!!m.replacedBy}
+                    onClick={() =>
+                      act({ type: 'method', id: data.id, method: m.id, disabled: !m.disabled })
+                    }
+                  >
+                    {m.replacedBy ? '已归档' : m.disabled ? '恢复' : '停用'}
+                  </button>
+                )}
               </div>
               <h3>
                 <Copy>{m.when}</Copy>
               </h3>
+              {m.avoid && (
+                <p>
+                  <b>不适用</b>　<Copy>{m.avoid}</Copy>
+                </p>
+              )}
               {m.reference && (
                 <small title={m.reference.turn}>
                   来自「{m.reference.title}」 · {m.reference.turn.slice(-8)}
@@ -119,7 +275,8 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
                 <b>验收</b>　<Copy>{m.verify}</Copy>
               </p>
               <small>
-                {m.good} 次完成 · {m.bad} 次受阻 · {m.verified} 次复核认可
+                {m.good} 次通过 · {m.bad} 次受阻 · {m.verified} 次复核认可通用
+                {m.candidate && m.previous && m.trialPasses === 1 ? ' · 正在等待第二次验证' : ''}
               </small>
             </article>
           ))}
@@ -131,7 +288,19 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
                   <small>
                     {fmt(row.at)} · {phases[row.phase]} · {row.seconds} 秒 ·{' '}
                     {row.outcome === 'blocked' ? '受阻' : '完成'}
-                    {row.reused ? ' · 复用已有方法' : ''}
+                    {row.blockedBy === 'environment'
+                      ? ' · 运行环境受限'
+                      : row.blockedBy === 'dependency'
+                        ? ' · 缺少外部依赖'
+                        : ''}
+                    {row.rework ? ' · 曾返工' : ''}
+                    {row.grade
+                      ? ' · 复用' + { passed: '通过', failed: '受阻', unconfirmed: '待验证' }[row.grade]
+                      : row.reused
+                        ? ' · 复用已有方法'
+                        : ''}
+                    {row.tokens ? ' · ' + row.tokens.toLocaleString() + ' tokens' : ''}
+                    {row.model ? ' · ' + row.model : ''}
                   </small>
                   {row.lesson && (
                     <p>
@@ -143,7 +312,7 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
                       <b>下次改进</b>　<Copy>{row.next}</Copy>
                     </p>
                   )}
-                  {row.revised && <small>已修订原有方法</small>}
+                  {row.revised && <small>已提出修订版</small>}
                   {row.feedback && (
                     <p>
                       <Copy>{row.feedback}</Copy>
@@ -206,7 +375,6 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
   }
   const roles = o.roles.map((r) => [r.id, r.title])
   const titles = {
-    create: '新建组织',
     rename: '修改组织名称',
     add: '新增角色',
     edit: '编辑角色',
@@ -221,14 +389,10 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
     try {
       const action = {
         ...d,
-        type:
-          { create: 'createOrg', edit: 'role', add: 'role', send: d.kind === 'work' ? 'run' : 'audit' }[
-            type
-          ] || type,
+        type: { edit: 'role', add: 'role', send: d.kind === 'work' ? 'run' : 'audit' }[type] || type,
       }
       const result = await act(action, type === 'send' ? '已交给 CEO' : '已保存')
       if (!result) return
-      if (type === 'create') selectOrg(result)
       if (type === 'project') navigate('projects')
       if (type === 'send') navigate('office')
       close()
@@ -239,33 +403,8 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
   return (
     <Modal name={titles[type]} close={close}>
       <ActionForm onSave={save}>
-        {['create', 'rename'].includes(type) &&
+        {type === 'rename' &&
           field('name', '组织名称', { autoFocus: true, placeholder: '输入名称', maxLength: 80 })}
-        {type === 'create' && (
-          <>
-            <h4>初始架构</h4>
-            <div className="templates">
-              {[
-                ['company', '公司', Building2, '研发、运营与产品'],
-                ['government', '政府', Landmark, '政务、服务与监察'],
-                ['dynasty', '王朝', Castle, '三省六部'],
-                ['blank', '空白组织', Plus, '从 CEO 开始'],
-              ].map(([id, title, Icon, desc]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={d.template === id ? 'selected' : ''}
-                  onClick={() => setOne('template', id)}
-                >
-                  <Icon />
-                  {title}
-                  <small>{desc}</small>
-                </button>
-              ))}
-            </div>
-            <p>最高负责人履行 CEO 职责，统一接收目标并向你汇报。岗位和部门可继续调整。</p>
-          </>
-        )}
         {(edit || type === 'add') && (
           <>
             {field('title', '角色名称', { maxLength: 36, placeholder: '例如数据工程师 02' })}
@@ -277,7 +416,9 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
               select(
                 'parent',
                 '直属上级',
-                roles.filter(([id]) => id !== d.id),
+                roles.filter(
+                  ([id]) => id !== d.id && (!edit || o.roles.find((r) => r.id === id).rank < data.rank),
+                ),
               )}
             <div className="twocol">
               <label>
@@ -308,6 +449,7 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
               <>
                 {checkbox('voter', '参与组织决策，每人一票')}
                 {checkbox('pinned', '锁定该角色，禁止自动调整或撤换')}
+                {checkbox('canManageOrg', '管理组织架构，可直接增设、合并岗位和调整上下级')}
               </>
             )}
           </>
@@ -512,15 +654,9 @@ export function Forms({ dialog, open, close, o, projects, models, act, navigate,
         )}
         <div className="actions">
           {edit && d.parent && (
-            <ConfirmButton
-              className="danger"
-              question={'移除角色「' + d.title + '」？'}
-              onConfirm={async () => {
-                if (await act({ type: 'removeRole', id: d.id })) close()
-              }}
-            >
-              移除角色
-            </ConfirmButton>
+            <button type="button" className="danger" onClick={() => open('removeRole', data)}>
+              删除角色
+            </button>
           )}
           <button type="button" className="btn" onClick={close}>
             取消

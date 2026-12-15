@@ -1,7 +1,10 @@
 import { homedir } from 'node:os'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { uid, templates } from './templates.mjs'
+import { loadTree, fillRanks, relationError } from './relations.mjs'
+import { blueprint } from './blueprint.mjs'
+import { stringify } from '../vendor/yaml.mjs'
 import { chain, check, item, log } from './domain.mjs'
 import { validateSeats } from './governance.mjs'
 import { validateMatrix, scopes } from './matrix.mjs'
@@ -45,32 +48,36 @@ export function pack(s, id) {
     shared,
     priority,
   }))
-  const roles = o.roles.map(({ id, title, parent, duty, face, pinned, voter, model, effort, pos }) => {
-    const book = bookFor(o, { id, duty })
-    const methods = (book?.methods || []).map((m) => ({
-      id: m.id,
-      phase: m.phase,
-      when: m.when,
-      how: m.how,
-      verify: m.verify,
-      good: m.good,
-      bad: m.bad,
-      verified: m.verified,
-      streak: m.streak,
-      disabled: !!m.disabled,
-      candidate: !!m.candidate,
-      crossProject: !!m.crossProject,
-      last: m.last,
-      version: m.version || 1,
-      previous: book.methods.some((n) => n.id === m.previous) ? m.previous : undefined,
-      replacedBy: m.replacedBy,
-      project:
-        ['@organization', '@pending'].includes(m.project) || projects.some((p) => p.id === m.project)
-          ? m.project
-          : '@archived',
-    }))
-    return { id, title, parent, duty, face, pinned, voter, model, effort, pos, methods }
-  })
+  const roles = o.roles.map(
+    ({ id, title, parent, duty, face, pinned, voter, canManageOrg, model, effort, pos }) => {
+      const book = bookFor(o, { id, duty })
+      const methods = (book?.methods || []).map((m) => ({
+        id: m.id,
+        phase: m.phase,
+        when: m.when,
+        avoid: m.avoid,
+        trialPasses: m.trialPasses,
+        how: m.how,
+        verify: m.verify,
+        good: m.good,
+        bad: m.bad,
+        verified: m.verified,
+        streak: m.streak,
+        disabled: !!m.disabled,
+        candidate: !!m.candidate,
+        crossProject: !!m.crossProject,
+        last: m.last,
+        version: m.version || 1,
+        previous: book.methods.some((n) => n.id === m.previous) ? m.previous : undefined,
+        replacedBy: m.replacedBy,
+        project:
+          ['@organization', '@pending'].includes(m.project) || projects.some((p) => p.id === m.project)
+            ? m.project
+            : '@archived',
+      }))
+      return { id, title, parent, duty, face, pinned, voter, canManageOrg, model, effort, pos, methods }
+    },
+  )
   return {
     format,
     version: 1,
@@ -84,22 +91,86 @@ export function pack(s, id) {
   }
 }
 
-export async function savePackage(s, id) {
-  const bundle = pack(s, id)
+// A reusable template only includes permanent, organization-wide relationships.
+// Removing a project manager may also change which pairs are peers.
+export function templateFor(o) {
+  const roles = o.roles.map(
+    ({ id, title, parent, duty, face, pinned, voter, canManageOrg, model, effort }) => ({
+      id,
+      title,
+      parent,
+      duty,
+      face,
+      pinned,
+      voter,
+      canManageOrg: !parent || !!canManageOrg,
+      model,
+      effort,
+    }),
+  )
+  const byId = new Map(roles.map((r) => [r.id, r]))
+  const general = o.links.filter((l) => !l.project && !l.until && !l.suspended)
+  fillRanks(roles, general)
+  const valid = general.filter((l) => !relationError(l.kind, byId.get(l.source), byId.get(l.target)))
+  const data = {
+    version: 1,
+    name: o.name,
+    roles: roles.map(({ id, rank, parent, ...r }) => ({
+      title: r.title,
+      parent: byId.get(parent)?.title ?? null,
+      ...r,
+    })),
+    policy: { mode: o.policy.mode, every: o.policy.every },
+    links: valid.map((l) => ({
+      kind: l.kind,
+      source: byId.get(l.source).title,
+      target: byId.get(l.target).title,
+    })),
+  }
+  blueprint(data, [])
+  return data
+}
+
+export function yamlText(data) {
+  const full = data.format === format
+  const hint = full
+    ? '# 司南组织包。请在组织菜单中导入，项目目录需重新绑定。\n'
+    : '# parent 填直属上级的角色名称。只有最高负责人填 null。\n# 层级由直属和项目管理关系自动计算。\n'
+  const contents = hint + stringify(data, { lineWidth: 0, aliasDuplicateObjects: false })
+  check(
+    Buffer.byteLength(contents) <= (full ? 16 : 2) * 1024 * 1024,
+    full ? '组织包过大。' : '模板超过 2 MB，请改用组织包。',
+  )
+  return contents
+}
+
+export async function savePackage(s, id, template, output = 'json') {
+  if (template !== undefined) {
+    check(['company', 'government', 'dynasty', 'military'].includes(template), '请选择内置的组织示例。')
+    const contents = await readFile(new URL('../templates/' + template + '.yaml', import.meta.url))
+    const dir = join(homedir(), 'Downloads')
+    await mkdir(dir, { recursive: true })
+    const path = join(dir, 'sinan-' + template + '-' + uid() + '.yaml')
+    await writeFile(path, contents, { flag: 'wx', mode: 0o600 })
+    return path
+  }
+  check(['template', 'yaml', 'json'].includes(output), '请选择组织模板或组织包。')
+  const bundle = output === 'template' ? templateFor(item(s.orgs, id)) : pack(s, id)
   const dir = join(homedir(), 'Downloads')
   await mkdir(dir, { recursive: true })
   const name = Array.from(bundle.name.replace(/[\\/:*?"<>|\p{C}]/gu, '_'))
     .slice(0, 40)
     .join('')
-  const file = join(dir, '司南-' + name + '-' + uid() + '.sinan.json')
+  const extension = { template: '.yaml', yaml: '.sinan.yaml', json: '.sinan.json' }[output]
+  const file = join(dir, '司南-' + name + '-' + uid() + extension)
   const json = JSON.stringify(bundle)
-  check(json.length <= 16 * 1024 * 1024, '组织包过大。')
-  await writeFile(file, json, { flag: 'wx', mode: 0o600 })
+  check(Buffer.byteLength(json) <= 16 * 1024 * 1024, '组织包过大。')
+  await writeFile(file, output === 'json' ? json : yamlText(bundle), { flag: 'wx', mode: 0o600 })
   return file
 }
 
 export function restore(s, b) {
-  check(b?.format === format && b.version === 1, '请选择司南导出的 .sinan.json 文件，当前支持格式 1。')
+  check(b?.format === format && b.version === 1, '请选择司南导出的 YAML 或 JSON 组织包，当前支持格式 1。')
   const role = idsFor(b.roles, 200),
     project = idsFor(b.projects, 10000),
     link = idsFor(b.links, 50000)
@@ -145,6 +216,8 @@ export function restore(s, b) {
         project: scope,
         phase: m.phase,
         when: string(m.when, 280),
+        avoid: m.avoid ? string(m.avoid, 280) : undefined,
+        trialPasses: m.trialPasses == null ? undefined : count(m.trialPasses, 2),
         how: string(m.how, 280),
         verify: string(m.verify, 280),
         good: count(m.good),
@@ -154,7 +227,7 @@ export function restore(s, b) {
         last: count(m.last),
         disabled: !!m.disabled,
         candidate: !!m.candidate,
-        crossProject: m.crossProject === true && verified >= 2 && m.phase === 'work',
+        crossProject: !m.candidate && m.crossProject === true && verified >= 2 && m.phase === 'work',
         version: count(m.version),
         previous: m.previous ? method(m.previous) : undefined,
         replacedBy: m.replacedBy ? method(m.replacedBy) : undefined,
@@ -172,6 +245,7 @@ export function restore(s, b) {
       effort,
       pinned: !parent || !!r.pinned,
       voter: !!parent && !!r.voter,
+      canManageOrg: r.canManageOrg === true,
     }
   })
   check(
@@ -203,7 +277,9 @@ export function restore(s, b) {
     target: role(l.target),
     project: l.project ? project(l.project) : null,
     until: l.until ?? null,
+    ...(l.kind === 'manage' && l.suspended ? { suspended: string(l.suspended, 280) } : {}),
   }))
+  loadTree(o)
   validateMatrix(o, o.bindings)
   s.orgs.push(o)
   log(s, o, '导入组织「' + o.name + '」 · ' + o.roles.length + ' 个角色')

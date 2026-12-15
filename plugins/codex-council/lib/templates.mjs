@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { fillRanks } from './relations.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -54,48 +55,90 @@ export const templates = {
     ['刑部', 2, '核查质量和回归，记录例外与风险。', 4],
     ['工部', 2, '实施工程建设、修复与测试。', 9],
   ],
+  military: [
+    ['指挥官', null, '确定工作目标和优先级，统筹各部门，验收成果。', 0],
+    ['参谋长', 0, '制定工作计划，协调部门分工，跟踪任务进展。', 1],
+    ['训练处长', 0, '安排日常培训，检查课程质量和学习成效。', 2],
+    ['后勤处长', 0, '统筹物资、场地和人员保障，核对资源使用情况。', 3],
+    ['计划参谋', 1, '细化日程，记录任务依赖和交付风险。', 4],
+    ['文书', 1, '整理会议纪要、工作记录和归档材料。', 7],
+    ['教官', 2, '编写培训材料，组织学习并收集反馈。', 5],
+    ['考评员', 2, '核对考评标准，分析培训结果并提出改进建议。', 8],
+    ['保障员', 3, '登记日常物资需求，协调配送和设施维护。', 6],
+  ],
   blank: [['首席执行官', null, '负责项目分工与验收。', 0]],
 }
 
-export function organization(name, template, models) {
-  const rows = templates[template],
-    ids = rows.map(uid)
-  const roles = rows.map(([title, parent, duty, face, chief], i) => {
-    const manager = rows.some((r) => r[1] === i) || parent === 0
-    const model = (manager || chief ? models[0] : models[1]) || models[0]
-    const effort = manager ? 'high' : 'medium'
-    return {
-      id: ids[i],
+export function example(template) {
+  const rows = templates[template]
+  return {
+    version: 1,
+    name: {
+      company: '星河科技',
+      government: '城市服务中心',
+      dynasty: '长安',
+      military: '联合指挥部',
+      blank: '新组织',
+    }[template],
+    roles: rows.map(([title, parent, duty, face, chief]) => ({
       title,
-      parent: ids[parent] ?? null,
+      parent: rows[parent]?.[0] ?? null,
       duty,
       face,
-      pinned: parent === null,
-      voter: parent === 0,
-      model: model?.name || '',
-      effort: !model || model.levels.includes(effort) ? effort : model.levels[0] || '',
+      ...(parent === 0 ? { voter: true } : {}),
+      ...(parent === null ? { canManageOrg: true } : {}),
+      ...(chief ? { model: '@primary' } : {}),
+    })),
+    policy: { mode: template === 'blank' ? 'off' : 'suggest', every: 5 },
+    links:
+      template === 'company'
+        ? [4, 5].map((i) => ({ kind: 'manage', source: rows[6][0], target: rows[i][0] }))
+        : [],
+  }
+}
+
+export function organization(name, template, models, definition = example(template)) {
+  const { roles: rows, links, policy } = definition
+  const ids = new Map(rows.map((r) => [r.title, uid()]))
+  const roles = rows.map((r, i) => {
+    const manager = rows.some((x) => x.parent === r.title || (x.title === r.parent && !x.parent))
+    const defaultModel = (manager || r.model === '@primary' ? models[0] : models[1]) || models[0]
+    const model = r.model === undefined || r.model === '@primary' ? defaultModel?.name || '' : r.model
+    const known = models.find((m) => m.name === model)
+    const preference = manager ? 'high' : 'medium'
+    return {
+      id: ids.get(r.title),
+      title: r.title,
+      parent: ids.get(r.parent) ?? null,
+      duty: r.duty,
+      face: r.face ?? i % 10,
+      pinned: !r.parent || !!r.pinned,
+      voter: !!r.parent && !!r.voter,
+      canManageOrg: !r.parent || r.canManageOrg === true,
+      model,
+      effort:
+        r.effort ?? (!known || known.levels.includes(preference) ? preference : known.levels[0] || ''),
     }
   })
+  const mapped = links.map((l) => ({
+    id: uid(),
+    kind: l.kind,
+    source: ids.get(l.source),
+    target: ids.get(l.target),
+    project: null,
+    until: null,
+  }))
+  fillRanks(roles, mapped)
   return {
     id: uid(),
     name,
     template,
     roles,
-    links:
-      template === 'company'
-        ? [4, 5].map((i) => ({
-            id: uid(),
-            source: ids[6],
-            target: ids[i],
-            kind: 'manage',
-            project: null,
-            until: null,
-          }))
-        : [],
+    links: mapped,
     rev: 1,
     count: 0,
     lastCheck: 0,
-    policy: { mode: template === 'blank' ? 'off' : 'suggest', every: 5 },
+    policy,
     retired: [],
   }
 }

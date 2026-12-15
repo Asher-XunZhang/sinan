@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { templateFor } from '../plugins/codex-council/lib/portable.mjs'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
@@ -103,14 +104,82 @@ export async function embedded(page, home, port, state) {
     assert.equal(await frame.getByLabel('项目目录').inputValue(), join(home, 'Projects', '研发 01'))
     await btn('取消').click()
     await btn('星河科技').click()
-    await btn('导出组织与手册').click()
+    await btn('导出组织').click()
+    await btn('组织与手册 JSON').click()
     await frame.getByText('已导出到', { exact: false }).waitFor()
     assert.equal(readdirSync(home + '/Downloads').length, 2)
     await frame
       .getByLabel('导入组织文件')
-      .setInputFiles(home + '/Downloads/' + readdirSync(home + '/Downloads')[0])
+      .setInputFiles(
+        home + '/Downloads/' + readdirSync(home + '/Downloads').find((f) => f.endsWith('.sinan.json')),
+      )
     await btn('星河科技 · 副本 3').waitFor()
+    await btn('星河科技 · 副本 3').click()
+    await btn('删除当前组织').click()
+    await btn('取消').click()
+    assert.ok((await state()).orgs.some((o) => o.name === '星河科技 · 副本 3'))
+    await btn('星河科技 · 副本 3').click()
+    await btn('删除当前组织').click()
+    await btn('确认删除').click()
+    await btn('星河科技').waitFor()
+    assert.ok(!(await state()).orgs.some((o) => o.name === '星河科技 · 副本 3'))
+    await btn('星河科技').click()
+    await btn('新建组织').click()
+    await btn('下载军队 YAML').click()
+    await frame.getByText(/示例已保存到/).waitFor()
+    const yaml = join(
+      home,
+      'Downloads',
+      readdirSync(join(home, 'Downloads')).find((f) => f.startsWith('sinan-military-')),
+    )
+    const input = frame.getByLabel('选择 YAML 模板')
+    await input.setInputFiles({ name: 'bad.yml', mimeType: 'text/yaml', buffer: Buffer.from('roles: []') })
+    await frame.getByRole('alert').waitFor()
+    await input.setInputFiles(yaml)
+    await frame.getByText(/角色配置 · 9 人/).waitFor()
+    await frame.getByLabel('组织名称', { exact: true }).fill('临时指挥部')
+    await btn('保存').click()
+    await frame.locator('[data-role="指挥官"]').waitFor()
+    assert.equal((await state()).orgs.at(-1).roles.length, 9)
+    const original = (await state()).orgs[0]
+    await btn('临时指挥部').click()
+    await btn('星河科技').click()
+    await btn('星河科技').click()
+    await btn('导出组织').click()
+    await btn('组织模板 YAML').click()
+    await frame.getByText(/已导出到.*\.yaml/).waitFor()
+    const template = readdirSync(join(home, 'Downloads')).find(
+      (f) => f.startsWith('司南-') && f.endsWith('.yaml') && !f.endsWith('.sinan.yaml'),
+    )
+    await btn('星河科技').click()
+    const chooser = page.waitForEvent('filechooser')
+    await btn('导入 YAML 或 JSON').click()
+    await (await chooser).setFiles(join(home, 'Downloads', template))
+    await frame.getByText('角色配置 · ' + original.roles.length + ' 人').waitFor()
+    assert.equal(await frame.getByLabel('组织名称', { exact: true }).inputValue(), original.name)
+    await frame.getByLabel('组织名称', { exact: true }).fill('模板复建')
+    await btn('保存').click()
+    await btn('模板复建').waitFor()
+    const rebuilt = (await state()).orgs.at(-1)
+    assert.deepEqual(templateFor(rebuilt), { ...templateFor(original), name: '模板复建' })
+    assert.notEqual(original.roles[0].id, rebuilt.roles[0].id)
+    await btn('模板复建').click()
+    await btn('新建组织').click()
+    await frame.getByText('自定义角色和分工').click()
+    await frame.getByLabel('组织名称', { exact: true }).fill('独立工作室')
+    await frame.getByLabel('角色名称').fill('主理人')
+    await btn('添加角色').click()
+    await frame.getByLabel('角色名称').fill('策展人')
+    await frame.getByLabel('职责').fill('策划展览')
+    await btn('保存').click()
+    await frame.locator('[data-role="策展人"]').waitFor()
+    const custom = (await state()).orgs.at(-1)
+    assert.equal(custom.roles[1].parent, custom.roles[0].id)
+    assert.equal(custom.roles[1].rank, 2)
     console.log('MCP global entrypoint, sandboxed UI and persisted writes passed')
+  } catch (error) {
+    if (!process.env.SINAN_DEMO) await page.screenshot({ path: 'output/playwright/embedded-failure.png' })
+    throw error
   } finally {
     await page.goto('about:blank').catch(() => {})
     if (server.exitCode === null && server.signalCode === null) {

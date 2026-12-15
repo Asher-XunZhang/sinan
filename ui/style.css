@@ -260,6 +260,23 @@ header {
 .results p {
   padding: 10px;
 }
+.menu .results {
+  max-height: 73dvh;
+}
+.menu .results .danger {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 7px 7px;
+}
+.menu .results .danger:hover {
+  color: #9f2c24;
+  background: #fff1ee;
+}
+.btn.destructive,
+.btn.destructive:hover:not(:disabled) {
+  background: #ac362f;
+  border-color: #982d27;
+  color: white;
+}
 nav {
   height: 100%;
   gap: 12px;
@@ -347,8 +364,70 @@ nav b,
   width: 121px;
 }
 .stage {
+  position: relative;
   flex: 1;
   min-height: 0;
+}
+.pick-role {
+  display: flex;
+  position: absolute;
+  align-items: center;
+  gap: 8px;
+  left: 50%;
+  top: 6px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 96%;
+  z-index: 8;
+  background: #edfaf6;
+  color: var(--accent);
+  border: 1px solid #99d6c5;
+  padding: 6px 8px 6px 14px;
+  border-radius: 12px;
+  box-shadow: 0 3px 8px #14392e0d;
+  pointer-events: none;
+}
+.pick-role span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick-role button {
+  pointer-events: auto;
+  flex-shrink: 0;
+  color: var(--accent);
+  padding: 6px 10px;
+}
+.stage.picking-role .react-flow__node-role {
+  cursor: crosshair;
+}
+.picking-role .role:hover {
+  border-color: var(--accent);
+  background: #edfaf6;
+}
+.results.role-menu {
+  position: fixed;
+  z-index: 50;
+  width: min(200px, calc(100vw - 12px));
+  min-width: 0;
+  max-height: calc(100dvh - 12px);
+}
+.role-menu strong {
+  display: block;
+  padding: 6px 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sub);
+  font-size: 12px;
+}
+.role-menu .danger {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.role-menu .danger:hover {
+  background: #fff1ee;
+  color: #9f2c24;
 }
 .react-flow {
   --xy-background-color: transparent;
@@ -366,6 +445,7 @@ nav b,
   opacity: 0.69;
 }
 .react-flow__handle {
+  pointer-events: none;
   width: 11px;
   height: 11px;
   min-width: 11px;
@@ -387,6 +467,10 @@ nav b,
 }
 .react-flow__edge {
   pointer-events: visibleStroke;
+}
+.react-flow__edge-smoothstep,
+.react-flow__edge-branch {
+  pointer-events: none;
 }
 .react-flow__attribution {
   font-size: 10px;
@@ -924,6 +1008,52 @@ textarea {
   font-size: 13px;
   margin-right: auto;
 }
+.yaml-options,
+.roster .inline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.yaml-options button {
+  color: var(--accent);
+  padding: 6px;
+}
+.yaml-options span {
+  margin-left: auto;
+  color: var(--muted);
+}
+.roster {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: #f7fafa;
+  border-radius: 12px;
+}
+.roster .danger {
+  margin: 0 0 0 auto;
+}
+.roster summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.roster details .twocol {
+  margin-top: 10px;
+}
+.modal:has(.roster) .templates button {
+  padding: 10px;
+  flex-direction: row;
+}
+.modal:has(.roster) .templates small {
+  display: none;
+}
+.templates button:last-child {
+  grid-column: 1/-1;
+  flex-direction: row;
+  padding: 10px;
+}
 .templates button {
   border: 1px solid var(--line);
   padding: 16px 5px;
@@ -1021,6 +1151,47 @@ textarea {
 .intro h3,
 .project > small {
   margin-bottom: 6px;
+}
+.learning-summary {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 22px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--fg);
+}
+.learning-summary summary {
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.7;
+}
+.learning-summary table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.learning-summary :is(th, td) {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+.learning-summary th:first-child {
+  text-align: left;
+}
+.learning-summary tbody th {
+  font-weight: 400;
+}
+.learning-summary tbody td:first-of-type {
+  color: var(--accent);
+  font-weight: 600;
+}
+.learning-summary p,
+.job-learning p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--fg);
 }
 .project p {
   margin: 14px 0;
@@ -1122,7 +1293,7 @@ summary {
     padding: 14px;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 1020px) {
   header {
     height: 106px;
     align-items: flex-start;
@@ -1157,6 +1328,15 @@ summary {
   }
 }
 @media (max-width: 560px) {
+  nav {
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+  nav button {
+    padding-inline: 5px;
+    flex: 1;
+    font-size: 12px;
+  }
   .tools {
     align-items: flex-start;
     flex-wrap: wrap;

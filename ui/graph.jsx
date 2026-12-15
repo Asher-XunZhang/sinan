@@ -2,11 +2,17 @@ import { LayerBar, Relationships, RelationEdge } from './matrix'
 import { ActivityPanel, WorkBadge, workLabel } from './activity'
 import { AuditNow } from './audit'
 import { workByRole } from './work'
-import { types as relationTypes, alive, inScope } from '../plugins/codex-council/lib/relations.mjs'
+import {
+  types as relationTypes,
+  alive,
+  inScope,
+  orderedPair,
+} from '../plugins/codex-council/lib/relations.mjs'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { ReactFlow, Handle, Position, BaseEdge, MarkerType, useNodesState } from '@xyflow/react'
 import {
   Plus,
+  MessagesSquare,
   Minus,
   Maximize,
   Network,
@@ -22,6 +28,7 @@ import {
   Undo2,
   LockKeyhole,
   MousePointer2,
+  Trash2,
   GitBranch,
   Activity,
 } from 'lucide-react'
@@ -64,6 +71,7 @@ function Role({ data }) {
     <article
       className={'role ' + (compact ? 'compact ' : '') + (chosen ? 'chosen ' : '') + (over ? 'over ' : '')}
       data-role={r.title}
+      data-role-id={r.id}
       data-state={current?.state}
       title={work?.map((x) => [workLabel(x), x.projectName, x.task].join(' · ')).join('\n')}
     >
@@ -74,7 +82,7 @@ function Role({ data }) {
           <strong title={r.title}>{r.title}</strong>
           {!compact && (
             <div className={'nodetag ' + (!r.parent ? 'top' : r.voter ? 'vote' : '')}>
-              {current ? <WorkBadge item={current} /> : kind(r)}
+              {current ? <WorkBadge item={current} /> : kind(r) + ' · ' + r.rank + ' 级'}
               {r.pinned && r.parent && <LockKeyhole size={11} />}
             </div>
           )}
@@ -131,7 +139,7 @@ function Branch({ id, sourceX: x, sourceY: y, targetX: tx, targetY: ty, style })
 }
 const edgeTypes = { branch: Branch, relation: RelationEdge }
 const fitOptions = { padding: '3.5%', maxZoom: 1.13 }
-export default function Graph({ o, jobs, events, projects, act, open, online, nav }) {
+export default function Graph({ o, jobs, events, projects, act, open, online, nav, talk }) {
   const [layer, setLayer] = useState(''),
     [dept, setDept] = useState(''),
     [project, setProject] = useState('')
@@ -151,12 +159,47 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
   const [selected, pick] = useState(o.roles[0].id),
     [panel, setPanel] = useState(null),
     [show, inspect] = useState(() => innerWidth > 820)
-  const [over, setOver] = useState(null),
+  const [menu, setMenu] = useState(null),
     [fold, setFold] = useState(new Set()),
     [query, search] = useState('')
   const [zoom, setZoom] = useState(1),
     [reset, refresh] = useState(0)
   const flow = useRef(null)
+  const contextRole = menu?.rev === o.rev && o.roles.find((r) => r.id === menu.id)
+  const [connecting, connect] = useState(null)
+  const first =
+    connecting?.org === o.id && connecting.rev === o.rev && o.roles.find((r) => r.id === connecting.id)
+  useEffect(() => {
+    if (!connecting) return
+    if (!first) {
+      connect(null)
+      return
+    }
+    function cancel(e) {
+      if (e.key === 'Escape') connect(null)
+    }
+    window.addEventListener('keydown', cancel)
+    return () => window.removeEventListener('keydown', cancel)
+  }, [connecting, !!first])
+  useEffect(() => {
+    if (!menu) return
+    const hide = (e) => {
+      if (e.type === 'keydown' && e.key !== 'Escape') return
+      if (e.type === 'blur' && e.target !== window) return
+      if (e.type === 'pointerdown' && e.target.closest('.role-menu')) return
+      setMenu(null)
+    }
+    const events = ['blur', 'keydown', 'resize', 'pointerdown', 'wheel']
+    for (const name of events) window.addEventListener(name, hide, true)
+    return () => {
+      for (const name of events) window.removeEventListener(name, hide, true)
+    }
+  }, [menu])
+  function contextMenu(e, n) {
+    e.preventDefault()
+    connect(null)
+    setMenu({ id: n.id, rev: o.rev, x: e.clientX, y: e.clientY })
+  }
   const chosen = o.roles.find((r) => r.id === selected) || o.roles[0]
   const key = JSON.stringify(o.roles)
   const tree = useMemo(() => layout(o.roles, fold, compact), [key, fold, compact])
@@ -222,11 +265,12 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
   const painted = nodes.map((n) => ({
     className: selectedRole(n.id) ? '' : 'dimmed',
     ...n,
+    zIndex: 5,
     ariaLabel: [n.data.r.title, ...(groups.get(n.id) || []).map(workLabel)].join(' · '),
     data: {
       ...n.data,
       chosen: inspecting && n.id === chosen.id,
-      over: n.id === over,
+      over: n.id === contextRole?.id || n.id === first?.id,
       work: groups.get(n.id),
     },
   }))
@@ -239,14 +283,14 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
         source: r.parent,
         target: r.id,
         type: compact ? 'branch' : 'smoothstep',
-        reconnectable: 'source',
+        reconnectable: false,
         style: {
           stroke: highlight ? '#38a590' : '#a8b8c4',
           strokeWidth: highlight ? 2.2 : 1.55,
           opacity: (!layer || layer === 'parent') && matches(r.id) ? 1 : 0.22,
         },
         pathOptions: { borderRadius: 13 },
-        zIndex: highlight ? 1 : 0,
+        zIndex: 0,
       }
     })
   const offsets = new Map()
@@ -274,19 +318,24 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
       zIndex: highlighted ? 3 : 2,
     })
   }
-  function relation(source, target = '') {
+  function relation(from, to = '') {
+    const role = (id) => o.roles.find((r) => r.id === id)
+    const { source, target } = orderedPair(o.roles, from, to)
     const kind = relationTypes[layer]
       ? layer
-      : source === o.roles.find((r) => !r.parent)?.id
-        ? 'mentor'
-        : 'manage'
-    const current =
+      : target && role(source).rank === role(target).rank
+        ? 'peer'
+        : 'parent'
+    const existing =
       target &&
       o.links.find(
         (l) =>
-          l.source === source && l.target === target && l.kind === kind && (l.project || '') === project,
+          l.kind === kind &&
+          (l.project || '') === project &&
+          ((l.source === source && l.target === target) ||
+            (kind === 'peer' && l.target === source && l.source === target)),
       )
-    open('link', current || { source, target, kind, project: project || null })
+    open('link', existing || { source, target, kind, project: project || null })
   }
   function select(id, center = false) {
     pick(id)
@@ -300,29 +349,6 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
         layout(o.roles, new Set(), compact).poses.get(id)
       flow.current?.setCenter(point.x + w / 2, point.y + h / 2, { zoom: 1, duration: 350 })
     }
-  }
-  function target(node) {
-    const center = { x: node.position.x + w / 2, y: node.position.y + h / 2 }
-    return nodes.find(
-      (n) =>
-        n.id !== node.id &&
-        Math.abs(n.position.x + w / 2 - center.x) < w * 0.48 &&
-        Math.abs(n.position.y + h / 2 - center.y) < h * 0.53,
-    )?.id
-  }
-  async function link({ source, target }) {
-    if (!source || !target) return
-    const ok = await act({ type: 'move', id: target, parent: source }, '已更改汇报关系')
-    if (ok) {
-      pick(target)
-      setPanel('role')
-      setFold((prev) => {
-        const n = new Set(prev)
-        n.delete(source)
-        return n
-      })
-    }
-    refresh((x) => x + 1)
   }
   const fit = () => flow.current?.fitView({ ...fitOptions, duration: 300 })
   function showActivity() {
@@ -408,7 +434,65 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
           <LayerBar {...{ o, projects, layer, setLayer, project, setProject, dept, setDept }} />
           <AuditNow {...{ o, jobs, act, nav, online }} />
         </div>
-        <div className="stage">
+        <div className={'stage' + (first ? ' picking-role' : '')}>
+          {first && (
+            <div className="pick-role" role="status">
+              <GitBranch size={16} />
+              <span>已选「{first.title}」，请点击另一张角色卡</span>
+              <button onClick={() => connect(null)}>取消</button>
+            </div>
+          )}
+          {contextRole && (
+            <div
+              className="results role-menu"
+              role="group"
+              aria-label={contextRole.title + '的操作'}
+              style={{
+                left: Math.max(6, Math.min(menu.x, innerWidth - 206)),
+                top: Math.max(6, Math.min(menu.y, innerHeight - 295)),
+              }}
+              onClick={() => setMenu(null)}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <strong>{contextRole.title}</strong>
+              <button
+                autoFocus
+                onClick={() =>
+                  talk(
+                    jobs.find((j) => j.live?.some((x) => x.actor === contextRole.id))?.id || '',
+                    contextRole.id,
+                  )
+                }
+              >
+                <MessagesSquare />
+                与角色对话
+              </button>
+              <button onClick={() => open('book', contextRole)}>
+                <BookOpen />
+                岗位手册
+              </button>
+              {contextRole.parent && (
+                <button onClick={() => open('edit', contextRole)}>
+                  <Pencil />
+                  编辑角色
+                </button>
+              )}
+              <button onClick={() => open('add', { parent: contextRole.id })}>
+                <UserRoundPlus />
+                添加下属
+              </button>
+              <button onClick={() => connect({ id: contextRole.id, rev: o.rev, org: o.id })}>
+                <GitBranch />
+                调整关系
+              </button>
+              {contextRole.parent && (
+                <button className="danger" onClick={() => open('removeRole', contextRole)}>
+                  <Trash2 />
+                  删除角色
+                </button>
+              )}
+            </div>
+          )}
           <ReactFlow
             key={String(compact)}
             edgeTypes={edgeTypes}
@@ -417,28 +501,18 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
             nodeTypes={types}
             onNodesChange={onChange}
             onInit={(x) => (flow.current = x)}
-            onNodeClick={(_, n) => select(n.id)}
-            onConnect={({ source, target }) => {
-              if (layer === 'parent') link({ source, target })
-              else relation(source, target)
+            onNodeContextMenu={contextMenu}
+            onNodeClick={(_, n) => {
+              if (!first) return select(n.id)
+              connect(null)
+              if (n.id !== first.id) relation(first.id, n.id)
             }}
             onEdgeClick={(_, edge) => {
+              connect(null)
               if (edge.data?.line) open('link', edge.data.line)
             }}
-            onReconnect={(_, connection) => link(connection)}
-            onNodeDrag={(_, node) => setOver(target(node))}
             onNodeDragStop={async (_, node) => {
-              setOver(null)
-              const parent = target(node)
-              if (
-                parent &&
-                (relationTypes[layer] ||
-                  (!layer && o.links.some((l) => l.kind === 'manage' && l.source === parent && alive(l))))
-              ) {
-                relation(parent, node.id)
-                refresh((x) => x + 1)
-              } else if (parent) await link({ source: parent, target: node.id })
-              else if (compact || !(await act({ type: 'position', id: node.id, ...node.position })))
+              if (compact || !(await act({ type: 'position', id: node.id, ...node.position })))
                 refresh((x) => x + 1)
             }}
             onMove={(_, v) => setZoom(v.zoom)}
@@ -447,10 +521,11 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
             fitView
             fitViewOptions={fitOptions}
             deleteKeyCode={null}
-            nodesConnectable
+            nodesConnectable={false}
             elementsSelectable={false}
             zoomOnDoubleClick={false}
             onPaneClick={() => {
+              connect(null)
               search('')
               if (innerWidth <= 820) inspect(false)
             }}
@@ -478,9 +553,7 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
           ) : (
             <div className="hint">
               <MousePointer2 size={14} />
-              {relationTypes[layer]
-                ? '拖到关系发起人卡片上，或从发起人拉线'
-                : '拖卡调整上级 · 拖到项目负责人可设协作'}
+              左键移动卡片 · 右键打开角色菜单
             </div>
           )}
         </div>
@@ -515,21 +588,40 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
                 <Face r={chosen} size={54} />
                 <div>
                   <h2>{chosen.title}</h2>
-                  <span>{kind(chosen)}</span>
+                  <span>
+                    {kind(chosen)} · {chosen.rank} 级
+                  </span>
                 </div>
-                <IconBtn title="编辑角色" onClick={() => open('edit', chosen)}>
-                  <Pencil />
-                </IconBtn>
+                {chosen.parent && (
+                  <IconBtn title="编辑角色" onClick={() => open('edit', chosen)}>
+                    <Pencil />
+                  </IconBtn>
+                )}
               </div>
               <ActivityPanel groups={groups} selected={chosen.id} online={online} />
               <p className="duty">{chosen.duty}</p>
+              <button
+                className="textlink"
+                onClick={() =>
+                  talk(jobs.find((j) => j.live?.some((x) => x.actor === chosen.id))?.id || '', chosen.id)
+                }
+              >
+                <MessagesSquare />
+                与角色对话
+              </button>
               <dl>
                 <dt>模型</dt>
                 <dd>{display(chosen)}</dd>
                 <dt>推理档位</dt>
                 <dd>{level[chosen.effort] || chosen.effort}</dd>
                 <dt>直属上级</dt>
-                <dd>{o.roles.find((r) => r.id === chosen.parent)?.title || '用户'}</dd>
+                <dd>{o.roles.find((r) => r.id === chosen.parent)?.title || '无'}</dd>
+                {chosen.canManageOrg && (
+                  <>
+                    <dt>架构权限</dt>
+                    <dd>{chosen.parent ? '可调整组织' : '可调整组织和授权'}</dd>
+                  </>
+                )}
               </dl>
               <button className="manual" onClick={() => open('book', chosen)}>
                 <BookOpen />

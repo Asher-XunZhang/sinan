@@ -8,7 +8,7 @@ const states = {
   interrupted: '会话中断',
 }
 
-export function Sessions({ j }) {
+export function Sessions({ j, talk }) {
   if (!j.sessions?.length) return null
   const notes = j.reflections || []
   const finished = notes.filter((x) => x.status === 'done').length
@@ -36,6 +36,9 @@ export function Sessions({ j }) {
           <div key={s.threadId} className="session-row">
             <div className="between">
               <b>{s.role}</b>
+              <button className="textlink" onClick={() => talk(j.id, s.actor)}>
+                进入对话
+              </button>
               <small>
                 {s.turns} 轮 · {states[s.status]}
               </small>

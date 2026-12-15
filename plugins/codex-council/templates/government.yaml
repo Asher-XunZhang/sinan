@@ -1,0 +1,52 @@
+# 角色名称须唯一。parent 填直属上级的名称，只有最高负责人填 null。
+# voter 表示参与表决。开启定期复盘时，至少要有两人参与表决。
+# model 可省略。@primary 表示优先使用本机首选模型。
+# 最高负责人为 1 级，层级取直属和项目管理路径中的最大深度。
+version: 1
+name: 城市服务中心
+roles:
+  - title: 行政长官
+    parent: null
+    duty: 统筹各局目标、资源和公共服务质量。
+    face: 0
+    canManageOrg: true
+  - title: 政务办公室
+    parent: 行政长官
+    duty: 梳理需求，制定计划和验收标准。
+    face: 2
+    voter: true
+  - title: 公共服务局
+    parent: 行政长官
+    duty: 组织实施，跟踪各项服务的运行状态。
+    face: 1
+    voter: true
+  - title: 监察局
+    parent: 行政长官
+    duty: 独立复核执行依据，审查变更和风险。
+    face: 5
+    voter: true
+  - title: 组织人事处
+    parent: 政务办公室
+    duty: 分析跨局协作和负载，调整职责归属。
+    face: 3
+    model: "@primary"
+  - title: 政策研究室
+    parent: 政务办公室
+    duty: 研究需求和可行性，维护规范及决策记录。
+    face: 7
+  - title: 数据中心
+    parent: 公共服务局
+    duty: 维护数据与服务，检查数据质量。
+    face: 6
+  - title: 运行保障处
+    parent: 公共服务局
+    duty: 定位故障，维护可用性和应急预案。
+    face: 4
+  - title: 审计处
+    parent: 监察局
+    duty: 核查执行结果、异常和遗留事项。
+    face: 8
+policy:
+  mode: suggest
+  every: 5
+links: []

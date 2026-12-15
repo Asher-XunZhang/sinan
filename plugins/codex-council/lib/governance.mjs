@@ -1,6 +1,7 @@
-import { bookFor, focus } from './practice.mjs'
+import { bookFor, focus, samePractice } from './practice.mjs'
 import { changesOrganization, tally } from './decision.mjs'
-import { restructure, scopes } from './matrix.mjs'
+import { restructure, scopes, validateMatrix } from './matrix.mjs'
+import { fillRanks, rankError } from './relations.mjs'
 import { uid } from './templates.mjs'
 import { check, item, chain, log, pending } from './domain.mjs'
 
@@ -27,7 +28,8 @@ function mapping(s, o) {
     detached,
   }))
 }
-export function prepare(s, o, plan, models) {
+export function prepare(s, o, plan, models, administrator) {
+  if (administrator) check(item(o.roles, administrator).canManageOrg === true, '架构管理权限已撤销。')
   const ceo = executive(o)
   const changes = [],
     departures = []
@@ -49,9 +51,20 @@ export function prepare(s, o, plan, models) {
       id = ids.get(r.id),
       parent = ids.get(r.parent)
     check(parent && parent !== id, '提案中上级无效。')
+    if (!administrator && old && old.parent !== parent && before.has(parent)) {
+      const issue = rankError(before.get(parent), old)
+      check(!issue, issue)
+    }
     const title = text(r.title, 36),
       duty = text(r.duty, 2000)
     const next = { id, parent, title, duty, model: r.model, effort: r.effort, voter: !!r.voter }
+    if (administrator === ceo.id && r.canManageOrg !== undefined) {
+      check(typeof r.canManageOrg === 'boolean', '架构管理权限值无效。')
+      if (r.canManageOrg !== !!old?.canManageOrg) {
+        next.canManageOrg = r.canManageOrg
+        changes.push((r.canManageOrg ? '授权管理架构 · ' : '撤销架构权限 · ') + title)
+      }
+    }
     if (!old || old.model !== r.model || old.effort !== r.effort) {
       const model = models.find((x) => x.name === r.model)
       check(
@@ -59,10 +72,30 @@ export function prepare(s, o, plan, models) {
         '提案指定了不可用的模型或档位。',
       )
     }
-    const modified = !old || Object.keys(next).some((k) => next[k] !== old[k])
+    const modified = !old || Object.keys(next).some((k) => k !== 'canManageOrg' && next[k] !== old[k])
     if (modified) {
       check(!old?.pinned, '不能更改锁定的角色。')
-      changes.push((old ? '调整 ' + old.title + ' → ' : '新增 ') + title)
+      if (old && old.parent !== parent)
+        changes.push(
+          title +
+            ' 改向「' +
+            (parent === ceo.id ? ceo.title : roster.find((r) => ids.get(r.id) === parent).title.trim()) +
+            '」汇报',
+        )
+      else if (!old) changes.push('新增 ' + title)
+      else if (old.title !== title) changes.push('调整 ' + old.title + ' → ' + title)
+      else {
+        const fields = { duty: '职责', model: '模型', effort: '推理档位', voter: '表决资格' }
+        changes.push(
+          '调整「' +
+            title +
+            '」的' +
+            Object.keys(fields)
+              .filter((k) => old[k] !== next[k])
+              .map((k) => fields[k])
+              .join('、'),
+        )
+      }
     }
     proposed.push({
       ...old,
@@ -73,8 +106,10 @@ export function prepare(s, o, plan, models) {
   }
   check(new Set(proposed.map((x) => x.title)).size === proposed.length, '同岗位请用编号区分角色。')
   const temp = { ...o, roles: proposed }
-  check(seats(temp).length >= 2, '需要保留至少两位独立决策者。')
+  if (administrator) validateSeats(temp)
+  else check(seats(temp).length >= 2, '需要保留至少两位独立决策者。')
   for (const r of proposed) chain(temp, r.id)
+  fillRanks(proposed)
   for (const r of o.roles)
     if (!ids.has(r.id)) {
       check(!r.pinned, '不能撤掉锁定的角色。')
@@ -116,6 +151,7 @@ export function prepare(s, o, plan, models) {
   const methods = []
   for (const m of plan.methods || []) {
     const r = item(proposed, ids.get(m.role))
+    check(r.parent, '最高负责人的方法只能由本人复盘修订。')
     check(Object.hasOwn(focus, m.phase) && m.reference?.turn, '方法缺少适用阶段或出处。')
     const draft = {
       id: uid(),
@@ -123,26 +159,75 @@ export function prepare(s, o, plan, models) {
       phase: m.phase,
       project: m.scope,
       when: text(m.when, 280),
+      avoid: m.avoid?.trim() ? text(m.avoid, 280) : undefined,
       how: text(m.how, 280),
       verify: text(m.verify, 280),
       reference: m.reference,
     }
     const existing = [...(bookFor(o, r)?.methods || []), ...methods.filter((x) => x.actor === r.id)]
-    if (existing.some((c) => c.phase === m.phase && c.how === draft.how && c.when === draft.when)) continue
+    if (existing.some((c) => c.project === draft.project && samePractice(c, draft))) continue
     check(existing.length < 32, '岗位手册已满，请先整理已有方法。')
     methods.push(draft)
     changes.push(r.title + ' · 候选方法「' + draft.when + '」')
   }
   return { changes, roles: proposed, departures, projects, links, methods }
 }
+export function removeRole(s, o, r) {
+  check(r.parent, '不能删除最高负责人。')
+  const parent = item(o.roles, r.parent)
+  const projects = mapping(s, o)
+  const assigned = projects.find((p) => [p.owner, p.manager, p.review].includes(r.id))
+  check(!assigned, '请先在「' + assigned?.name + '」中移交该角色的项目分工。')
+  check(
+    !s.jobs.some(
+      (j) =>
+        j.org === o.id &&
+        pending(j) &&
+        (j.owner === r.id || j.administrator === r.id || j.snapshot?.some((x) => x.id === r.id)),
+    ),
+    '该角色仍参与未结束的任务，请先完成或停止任务。',
+  )
+  check(
+    ![o, ...s.jobs.filter((j) => j.org === o.id)].some((j) =>
+      j.dialogue?.some((m) => m.actor === r.id && m.status === 'thinking'),
+    ),
+    '请等待角色回复，或停止生成。',
+  )
+  const roles = structuredClone(o.roles.filter((x) => x.id !== r.id))
+  const children = roles.filter((x) => x.parent === r.id)
+  for (const child of children) {
+    child.parent = parent.id
+    delete child.lastMove
+    delete child.pos
+  }
+  const links = o.links.filter((l) => l.source !== r.id && l.target !== r.id)
+  validateSeats({ ...o, roles })
+  const message =
+    '删除角色「' +
+    r.title +
+    '」' +
+    (children.length ? '，将 ' + children.length + ' 名直属下属转交给「' + parent.title + '」' : '') +
+    (o.links.length > links.length ? '，解除 ' + (o.links.length - links.length) + ' 条关联关系' : '')
+  const event = log(s, o, message, {
+    revision: o.rev,
+    source: '手动',
+    plan: { roles, projects, links, changes: [message], methods: [], departures: [] },
+  })
+  applyPlan(s, o, event)
+}
 function enact(s, o, plan) {
   check(available(o, s), '请在运行中的项目任务结束后再重组。')
   // A historical vote must not alias the live roster when the next UI edit is committed.
+  const root = executive(o)
+  check(plan.roles.find((r) => !r.parent)?.id === root.id, '不能替换最高负责人。')
   o.roles = structuredClone(plan.roles)
+  o.roles[o.roles.findIndex((r) => r.id === root.id)] = root
+  fillRanks(o.roles)
   o.links = structuredClone(plan.links || [])
   o.retired.push(...structuredClone(plan.departures))
   const projects = scopes(s, o)
   for (const p of projects) Object.assign(p, item(plan.projects, p.id))
+  validateMatrix(o, projects)
   for (const j of s.jobs.filter((j) => j.org === o.id && j.status === 'queued' && j.kind === 'work')) {
     const p = item(projects, j.project)
     j.owner = plan.departures.find((x) => x.id === j.owner)?.to || j.owner
@@ -165,6 +250,7 @@ export function applyPlan(s, o, event) {
   undo.methods = []
   for (const m of event.plan.methods || []) {
     const r = item(o.roles, m.actor)
+    check(r.parent, '最高负责人的方法只能由本人复盘修订。')
     o.books ??= {}
     const b = (o.books[r.id] = bookFor(o, r) || {
       duty: r.duty,
@@ -218,6 +304,25 @@ export function ballotFor(j) {
 }
 export function assess(s, j, plan, models) {
   const o = item(s.orgs, j.org)
+  if (j.administrator) {
+    const manager = item(o.roles, j.administrator)
+    check(
+      !j.study && j.owner === manager.id && manager.canManageOrg === true && o.rev === j.revision,
+      '组织或权限已变化，未执行调整。',
+    )
+    const meta = {
+      job: j.id,
+      reason: plan.reason,
+      source: manager.title + ' · 授权调整',
+      origin: j.origin,
+      administrator: manager.id,
+    }
+    const prepared = plan.keep ? null : prepare(s, o, plan, models, manager.id)
+    if (!prepared?.changes.length) return log(s, o, '维持现有分工', meta)
+    const event = log(s, o, prepared.changes.join(' · '), { ...meta, revision: o.rev, plan: prepared })
+    applyPlan(s, o, event)
+    return event
+  }
   const votes = ballotFor(j)
   const extra = {
     job: j.id,

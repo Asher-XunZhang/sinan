@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { seed, trim } from './domain.mjs'
+import { endOrders } from './dialogue.mjs'
+import { loadTree } from './relations.mjs'
 
 export function openStore(home, models) {
   const db = new DatabaseSync(join(home, 'council.sqlite'))
@@ -21,7 +23,14 @@ export function openStore(home, models) {
     return result
   }
   update((d) => {
-    for (const o of d.orgs) o.links ??= []
+    for (const o of d.orgs) {
+      o.links ??= []
+      loadTree(o)
+    }
+    for (const scope of [...d.orgs, ...d.jobs])
+      for (const m of scope.dialogue || [])
+        if (m.status === 'thinking')
+          Object.assign(m, { status: 'failed', error: '服务已重启，请重新提问。' })
     for (const p of d.projects) {
       p.manager ??= null
       p.priority ??= 1
@@ -29,6 +38,7 @@ export function openStore(home, models) {
     for (const j of d.jobs)
       if (['running', 'stopping'].includes(j.status)) {
         j.status = 'interrupted'
+        endOrders(j)
         for (const session of j.sessions || [])
           if (session.status === 'open') session.status = 'interrupted'
         j.live = []

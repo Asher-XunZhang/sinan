@@ -1,15 +1,22 @@
 import React, { useState } from 'react'
 import { BaseEdge, EdgeLabelRenderer } from '@xyflow/react'
 import { GitBranch, Plus, ArrowRight, ChevronRight, SlidersHorizontal } from 'lucide-react'
-import { alive, types, inScope } from '../plugins/codex-council/lib/relations.mjs'
+import {
+  alive,
+  types,
+  inScope,
+  relationError,
+  orderedPair,
+} from '../plugins/codex-council/lib/relations.mjs'
 import { ActionForm, IconBtn, Modal, fmt } from './common'
 
 export const localDate = (n) =>
   n ? new Date(n - new Date(n).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
 export const stamp = (s) => (s ? new Date(s).getTime() : null)
 export function RelationshipForm({ o, projects, act, close, data }) {
-  const [v, set] = useState({
-    kind: 'manage',
+  const role = (id) => o.roles.find((r) => r.id === id)
+  const [draft, set] = useState({
+    kind: 'parent',
     project: '',
     source: o.roles[0].id,
     target: '',
@@ -17,11 +24,31 @@ export function RelationshipForm({ o, projects, act, close, data }) {
     ...data,
   })
   const [busy, wait] = useState(false)
-  const field = (k, x) => set((old) => ({ ...old, [k]: x }))
-  const admin = v.kind === 'parent'
-  const chief = v.kind === 'manage' && !o.roles.find((r) => r.id === v.source)?.parent
+  const field = (k, x) =>
+    set((old) => {
+      const next = { ...old, [k]: x }
+      if (k === 'target' || k === 'source') {
+        if (next.source === next.target) next.target = ''
+        Object.assign(next, orderedPair(o.roles, next.source, next.target))
+      }
+      return next
+    })
+  const source = role(draft.source),
+    target = role(draft.target)
+  const choices = Object.entries({
+    ...(!draft.id ? { parent: { name: '直属管理', color: '#087967' } } : {}),
+    ...types,
+  }).filter(([k]) => !relationError(k, source, target))
+  const kind = choices.some(([k]) => k === draft.kind)
+    ? draft.kind
+    : source?.rank === target?.rank
+      ? 'peer'
+      : choices[0]?.[0] || ''
+  const v = { ...draft, kind }
+  const admin = kind === 'parent'
   const restricted = projects.find((p) => p.id === v.project)?.manager
-  const mismatch = v.kind === 'manage' && restricted && restricted !== v.source
+  const mismatch = kind === 'manage' && restricted && restricted !== v.source
+  const previous = role(target?.parent)
   const select = (key, label, options) => (
     <label>
       {label}
@@ -38,8 +65,9 @@ export function RelationshipForm({ o, projects, act, close, data }) {
       </select>
     </label>
   )
-  const roles = o.roles.map((r) => [r.id, r.title])
+  const roles = o.roles.map((r) => [r.id, r.title + ' · ' + r.rank + ' 级'])
   async function save(remove) {
+    if (!remove && !kind) return
     wait(true)
     const res = await act(
       remove
@@ -60,10 +88,7 @@ export function RelationshipForm({ o, projects, act, close, data }) {
           {select('target', '关联角色', [['', '选择角色'], ...roles.filter(([id]) => id !== v.source)])}
         </div>
         <div className="relation-options">
-          {[
-            ...Object.entries(types),
-            ...(!v.id ? [['parent', { name: '直属管理', color: '#087967' }]] : []),
-          ].map(([k, t]) => (
+          {choices.map(([k, t]) => (
             <button
               key={k}
               type="button"
@@ -76,16 +101,35 @@ export function RelationshipForm({ o, projects, act, close, data }) {
             </button>
           ))}
         </div>
+        {data.suspended && (
+          <p className="danger">原关系已暂停。{data.suspended}保存后将改为当前选择的关系。</p>
+        )}
         <p className="relationhint">
-          {admin ? '将替换关联角色原有的直属上级。' : types[v.kind].hint + ' 保留现有直属上级。'}
+          {!kind
+            ? '当前两位角色不能建立此方向的关系，可更换角色或解除原关系。'
+            : admin
+              ? target
+                ? '「' +
+                  target.title +
+                  '」的直属上级将由「' +
+                  previous?.title +
+                  '」改为「' +
+                  source.title +
+                  '」。'
+                : '每个角色只能有一位直属上级，系统根据职级确定方向。'
+              : (target
+                  ? (kind === 'peer'
+                      ? source.title + ' ↔ ' + target.title
+                      : source.title + ' → ' + target.title) + '。'
+                  : '') +
+                types[kind].hint +
+                ' 保留现有直属上级。'}
         </p>
+        {target && source.rank === target.rank && <p>两位角色同级，只能协作，不能互相管理。</p>}
         {!admin && (
           <>
             {select('project', '生效范围', [['', '通用关系'], ...projects.map((p) => [p.id, p.name])])}
-            {chief && <p className="issue">CEO 默认统筹。请选择其他项目负责人。</p>}
-            {!chief && mismatch && (
-              <p className="issue">这个旧项目限定了负责人。请先在项目设置中切换为逐级派工。</p>
-            )}
+            {mismatch && <p className="issue">这个旧项目限定了负责人。请先在项目设置中切换为逐级派工。</p>}
             <label>
               有效期至（留空表示长期）
               <input
@@ -105,7 +149,10 @@ export function RelationshipForm({ o, projects, act, close, data }) {
           <button type="button" className="btn" onClick={close}>
             取消
           </button>
-          <button className="btn primary" disabled={busy || chief || !!mismatch || v.source === v.target}>
+          <button
+            className="btn primary"
+            disabled={busy || !kind || !!mismatch || !target || v.source === v.target}
+          >
             保存
           </button>
         </div>
@@ -175,6 +222,7 @@ export function Relationships({ o, chosen, open, projects }) {
               {other?.title}
               <small>
                 {projects.find((p) => p.id === l.project)?.name || '通用'}
+                {l.suspended && ' · 已暂停，' + l.suspended}
                 {l.until ? ' · ' + (alive(l) ? fmt(l.until) + ' 到期' : '已过期') : ''}
               </small>
             </span>

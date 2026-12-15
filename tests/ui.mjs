@@ -13,7 +13,7 @@ import {
   readdirSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
@@ -52,6 +52,7 @@ const app = spawn(process.execPath, ['plugins/codex-council/council.mjs', 'serve
     CODEX_HOME: home + '/.codex',
     COUNCIL_HOME: home,
     COUNCIL_PORT: String(port),
+    COUNCIL_CODEX: resolve('tests/role-cli.mjs'),
   },
   stdio: ['ignore', 'pipe', 'inherit'],
   windowsHide: true,
@@ -109,14 +110,21 @@ try {
     const roles = (await state()).orgs[0].roles
     return roles.find((r) => r.id === roles.find((r) => r.title === title).parent)?.title
   }
-  const drag = async (from, to) => {
+  const connect = async (from, to) => {
+    await from.click({ button: 'right' })
+    await page.locator('.role-menu').getByText('调整关系').click()
+    await page.locator('.pick-role').waitFor()
+    await to.click()
+  }
+  const moveCard = async (from, to) => {
+    const button = 'left'
     const a = await from.boundingBox(),
       b = await to.boundingBox()
     assert.ok(a?.width && b?.width)
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
-    await page.mouse.down()
+    await page.mouse.down({ button })
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 24 })
-    await page.mouse.up()
+    await page.mouse.up({ button })
     await wait(380)
   }
   if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
@@ -129,15 +137,79 @@ try {
   await page.getByText('岗位手册', { exact: true }).click()
   await page.getByRole('dialog').getByText('完成任务后', { exact: false }).waitFor()
   await btn('关闭').click()
-  await drag(card('后端工程师'), card('产品总监'))
+  await card('首席执行官').click({ button: 'right' })
+  await page.locator('.role-menu').waitFor()
+  assert.equal(await page.locator('.role-menu .danger').count(), 0)
+  await page.keyboard.press('Escape')
+  await card('研发总监').click({ button: 'right' })
+  await page.locator('.role-menu .danger').click()
+  await page.getByText(/将直接向「首席执行官」汇报/).waitFor()
+  await btn('确认删除').click()
+  await card('研发总监').waitFor({ state: 'detached' })
+  assert.equal(await parent('后端工程师'), '首席执行官')
+  await btn('组织决议').click()
+  await btn('撤销调整').click()
+  await btn('组织架构').click()
+  await card('研发总监').waitFor()
+  await wait(500)
+  await card('后端工程师').click({ button: 'right' })
+  await page.locator('.role-menu').getByText('调整关系').click()
+  await page.keyboard.press('Escape')
+  await page.locator('.pick-role').waitFor({ state: 'detached' })
+  await moveCard(card('后端工程师'), card('产品总监'))
+  assert.equal(await parent('后端工程师'), '研发总监')
+  assert.ok((await state()).orgs[0].roles.find((r) => r.title === '后端工程师').pos)
+  await btn('整理布局').click()
+  await wait(550)
+  async function reassign(from, to) {
+    await connect(from, to)
+    await page
+      .getByRole('dialog')
+      .getByText(/直属上级将由/)
+      .waitFor()
+    await btn('保存').click()
+    await wait(480)
+  }
+  async function relationCard(from, to) {
+    await connect(card(from), card(to))
+    const dialog = page.getByRole('dialog')
+    await dialog.waitFor()
+    const info = await dialog.evaluate((node) => ({
+      text: node.innerText,
+      fields: Array.from(node.querySelectorAll('select,input'), (el) => el.value),
+      selected: node.querySelector('.relation-options .selected').innerText,
+    }))
+    await btn('取消').click()
+    return info
+  }
+  for (const [a, b] of [
+    ['产品总监', '后端工程师'],
+    ['研发总监', '前端工程师'],
+    ['运营总监', '产品总监'],
+    ['项目经理', '后端工程师'],
+  ])
+    assert.deepEqual(await relationCard(a, b), await relationCard(b, a))
+  await connect(card('产品总监'), card('运营总监'))
+  await page.getByRole('dialog').getByText('平级协作', { exact: true }).waitFor()
+  assert.equal(
+    await page
+      .getByRole('dialog')
+      .getByText(/直属管理|项目管理/)
+      .count(),
+    0,
+  )
+  await btn('取消').click()
+  await reassign(card('后端工程师'), card('产品总监'))
   assert.equal(await parent('后端工程师'), '产品总监')
   await btn('撤销最近一次改线').click()
   await wait(300)
   assert.equal(await parent('后端工程师'), '研发总监')
-  await drag(
-    card('运营总监').locator('.react-flow__handle-bottom'),
-    card('前端工程师').locator('.react-flow__handle-top'),
-  )
+  await reassign(card('运营总监').locator('strong'), card('前端工程师').locator('.model'))
+  assert.equal(await parent('前端工程师'), '运营总监')
+  await reassign(card('研发总监'), card('前端工程师'))
+  assert.equal(await parent('前端工程师'), '研发总监')
+  await page.getByLabel('关系筛选').selectOption('mentor')
+  await connect(card('运营总监'), card('前端工程师'))
   await page.getByRole('dialog').getByText('技术指导', { exact: true }).click()
   await btn('保存').click()
   await wait(300)
@@ -151,10 +223,7 @@ try {
   await wait(500)
   await page.screenshot({ path: output + '/matrix.png' })
   await page.getByLabel('关系筛选').selectOption('parent')
-  await drag(
-    card('运营总监').locator('.react-flow__handle-bottom'),
-    card('前端工程师').locator('.react-flow__handle-top'),
-  )
+  await reassign(card('运营总监'), card('前端工程师'))
   assert.equal(await parent('前端工程师'), '运营总监')
   await page.reload()
   await card('前端工程师').click()
@@ -225,10 +294,11 @@ try {
   await page.getByText('本轮目标').waitFor()
   await btn('取消').click()
   await btn('星河科技').click()
-  await btn('导出组织与手册').click()
+  await btn('导出组织').click()
+  await btn('组织与手册 YAML').click()
   await page.getByText('已导出到', { exact: false }).waitFor()
   const [file] = readdirSync(home + '/Downloads')
-  assert.ok(file.endsWith('.sinan.json'))
+  assert.ok(file.endsWith('.sinan.yaml'))
   await page.getByLabel('导入组织文件').setInputFiles(home + '/Downloads/' + file)
   await btn('星河科技 · 副本 2').waitFor()
   assert.equal((await state()).projects.length, 1)
@@ -290,6 +360,7 @@ try {
   const negotiated = {
     org,
     id: 'work',
+    learning: { candidates: 1, promoted: 1, passed: 1, unconfirmed: 0, failed: 0, reverted: 0, rework: 0 },
     status: 'done',
     kind: 'work',
     source: '手动',
@@ -373,6 +444,10 @@ try {
   await btn('展开说明').click()
   await page.getByText(/对照结果表明/).waitFor()
   await btn('收起说明').click()
+  await page.locator('.learning-summary summary').click()
+  await page.getByText('通过试用的方法', { exact: true }).waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.locator('.learning-summary summary').click()
   await page.getByText('查看各方的安排和理由').click()
   await page.getByText(/产品总监 · 回应方案/).waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -385,6 +460,37 @@ try {
   await page.unroute('**/api/state')
   await page.unroute('**/api/briefs')
   await embedded(page, home, port, state)
+  const original = (await state()).orgs[0]
+  const action = await ctx.request.post(url + '/api/action', {
+    headers: { 'x-council': '1' },
+    data: {
+      type: 'run',
+      org: original.id,
+      rev: original.rev,
+      id: (await state()).projects[0].id,
+      owner: original.roles[4].id,
+      goal: '验证任务会话',
+    },
+  })
+  assert.ok(action.ok())
+  await page.goto(url)
+  await btn('角色对话').click()
+  await page.locator('.chat-side').getByRole('button', { name: '运营总监' }).click()
+  await page.getByText('正在准备交付', { exact: true }).waitFor({ timeout: 8000 })
+  await btn('查看 Codex 原始对话').click()
+  await page.getByText('核对交付标准', { exact: true }).waitFor()
+  await page.getByLabel('消息内容').fill('进展如何？')
+  await btn('发送询问').click()
+  await page.getByText('正在核对清单', { exact: true }).waitFor({ timeout: 9000 })
+  await btn('下达指令').click()
+  await page.getByLabel('消息内容').fill('先检查文档')
+  await btn('发送指令').click()
+  await page.getByText('已按要求先检查文档', { exact: true }).waitFor({ timeout: 9000 })
+  assert.equal((await state()).jobs[0].dialogue.at(-1).status, 'sent')
+  await page.screenshot({ path: output + '/dialogue.png' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await btn('收起角色列表').click()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])
   console.log('UI passed')
 } catch (err) {
