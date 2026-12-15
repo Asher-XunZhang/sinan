@@ -1,0 +1,371 @@
+import { embedded } from './embedded.mjs'
+import { chromium } from 'playwright-core'
+import { spawn, execFileSync } from 'node:child_process'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+  readdirSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { once } from 'node:events'
+import { setTimeout as wait } from 'node:timers/promises'
+import assert from 'node:assert/strict'
+const session = 'sinan-ui-' + process.pid
+const home = realpathSync(mkdtempSync(tmpdir() + '/' + session + '-'))
+const profile = home + '/isolated-profile'
+const output = process.env.SINAN_DEMO ? 'docs/media' : 'output/playwright'
+mkdirSync(output, { recursive: true })
+const port = 50000 + (process.pid % 9000)
+const url = 'http://127.0.0.1:' + port
+const projectPath = home + '/Projects/研发 01/示例项目'
+mkdirSync(projectPath, { recursive: true })
+mkdirSync(home + '/Projects/.隐藏目录')
+writeFileSync(home + '/Projects/private.txt', 'test')
+symlinkSync(home + '/Projects/private.txt', home + '/Projects/普通文件链接')
+for (const d of [
+  'Projects/设计组',
+  'Projects/运营组',
+  'Projects/研发 02',
+  'Projects/文档',
+  'Desktop',
+  'Documents',
+])
+  mkdirSync(home + '/' + d)
+const app = spawn(process.execPath, ['plugins/codex-council/council.mjs', 'serve'], {
+  env: {
+    ...process.env,
+    HOME: home,
+    CODEX_HOME: home + '/.codex',
+    COUNCIL_HOME: home,
+    COUNCIL_PORT: String(port),
+  },
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
+const processes = () =>
+  execFileSync('ps', ['-ax', '-o', 'pid=,ppid=,command='], { encoding: 'utf8' })
+    .split('\n')
+    .filter((line) => line.includes(profile))
+    .map((line) => line.trim().split(/\s+/).slice(0, 3))
+let ctx, page
+try {
+  await Promise.race([
+    once(app.stdout, 'data'),
+    once(app, 'exit').then(() => {
+      throw Error('service failed')
+    }),
+  ])
+  ctx = await chromium.launchPersistentContext(profile, {
+    headless: true,
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+    viewport: { width: 1440, height: 900 },
+  })
+  console.log({ session, controller: process.pid, profile, browserAndChildren: processes() })
+  page = ctx.pages()[0]
+  const errors = []
+  page.on('pageerror', (e) => {
+    console.log(e)
+    errors.push(e.message)
+  })
+  page.on('console', (m) => {
+    if (['error', 'warning'].includes(m.type())) console.log(m.text().slice(0, 240))
+  })
+  page.setDefaultTimeout(4500)
+  const btn = (name) => page.getByRole('button', { name, exact: true }).first()
+  const card = (name) => page.locator('[data-role="' + name + '"]')
+  const state = async () =>
+    await (await ctx.request.get(url + '/api/state', { headers: { 'x-council': '1' } })).json()
+  const parent = async (title) => {
+    const roles = (await state()).orgs[0].roles
+    return roles.find((r) => r.id === roles.find((r) => r.title === title).parent)?.title
+  }
+  const drag = async (from, to) => {
+    const a = await from.boundingBox(),
+      b = await to.boundingBox()
+    assert.ok(a?.width && b?.width)
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 24 })
+    await page.mouse.up()
+    await wait(380)
+  }
+  if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
+  await page.goto(url)
+  await card('首席执行官').waitFor()
+  await wait(500)
+  console.log('nodes', await card('首席执行官').boundingBox())
+  await page.screenshot({ path: output + '/organization.png' })
+  await page.getByText('岗位手册', { exact: true }).click()
+  await page.getByRole('dialog').getByText('完成任务后', { exact: false }).waitFor()
+  await btn('关闭').click()
+  await drag(card('后端工程师'), card('产品总监'))
+  assert.equal(await parent('后端工程师'), '产品总监')
+  await btn('撤销最近一次改线').click()
+  await wait(300)
+  assert.equal(await parent('后端工程师'), '研发总监')
+  await drag(
+    card('运营总监').locator('.react-flow__handle-bottom'),
+    card('前端工程师').locator('.react-flow__handle-top'),
+  )
+  await page.getByRole('dialog').getByText('技术指导', { exact: true }).click()
+  await btn('保存').click()
+  await wait(300)
+  assert.equal(await parent('前端工程师'), '研发总监')
+  assert.equal(
+    (await state()).orgs[0].links.find((l) => l.kind === 'mentor').target,
+    (await state()).orgs[0].roles[4].id,
+  )
+  await page.getByLabel('关系筛选').selectOption('manage')
+  await card('项目经理').click()
+  await wait(500)
+  await page.screenshot({ path: output + '/matrix.png' })
+  await page.getByLabel('关系筛选').selectOption('parent')
+  await drag(
+    card('运营总监').locator('.react-flow__handle-bottom'),
+    card('前端工程师').locator('.react-flow__handle-top'),
+  )
+  assert.equal(await parent('前端工程师'), '运营总监')
+  await page.reload()
+  await card('前端工程师').click()
+  await btn('编辑角色').click()
+  await page.getByLabel('角色名称').fill('前端工程师 02')
+  await page.getByLabel('推理档位').selectOption('low')
+  await btn('保存').click()
+  await card('前端工程师 02').waitFor()
+  await btn('项目').click()
+  await btn('接入项目').click()
+  await page.getByLabel('项目名称').fill('验证目录')
+  await btn('选择目录').click()
+  await btn('研发 01').waitFor()
+  assert.equal(await page.getByText('private.txt').count(), 0)
+  assert.equal(await page.getByText('普通文件链接').count(), 0)
+  assert.equal(await page.getByText('.隐藏目录').count(), 0)
+  await page.getByLabel('显示隐藏目录').check()
+  await btn('.隐藏目录').waitFor()
+  await page.getByLabel('显示隐藏目录').uncheck()
+  await btn('.隐藏目录').waitFor({ state: 'hidden' })
+  await btn('研发 01').click()
+  await btn('示例项目').waitFor()
+  await btn('返回上级目录').click()
+  await btn('运营组').waitFor()
+  await page.getByLabel('搜索当前目录').fill('研发')
+  assert.equal(await btn('运营组').count(), 0)
+  await btn('研发 01').click()
+  await btn('示例项目').click()
+  await page.getByText('没有可见的子目录').waitFor()
+  await btn('选择此目录').click()
+  assert.equal(await page.getByLabel('项目目录').inputValue(), projectPath)
+  assert.equal(await page.getByLabel('项目名称').inputValue(), '验证目录')
+  await btn('选择目录').click()
+  await page.getByText('没有可见的子目录').waitFor()
+  await btn('返回上级目录').click()
+  await btn('示例项目').waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await page.getByLabel('项目目录').inputValue(), projectPath)
+  await page.getByLabel('长期维护目标').fill('周期可暂停')
+  await page.getByText('CEO 逐级派工', { exact: true }).waitFor()
+  await page.getByLabel('项目优先级').selectOption('2')
+  await page.getByLabel('定期维护').selectOption('60')
+  await btn('保存').click()
+  assert.equal((await state()).projects[0].priority, 2)
+  assert.equal((await state()).projects[0].directory, projectPath)
+  await page.route('**/api/threads', (route) =>
+    route.fulfill({
+      json: {
+        threads: [
+          {
+            id: '00000000-0000-0000-0000-000000000001',
+            title: '排查遗漏的空字段测试',
+            updated: Date.now(),
+          },
+        ],
+      },
+    }),
+  )
+  await btn('组织决议').click()
+  await btn('从对话复盘').click()
+  await page.getByRole('checkbox', { name: /排查遗漏/ }).check()
+  assert.ok(await btn('开始复盘').isEnabled())
+  await btn('取消').click()
+  await btn('项目').click()
+  await btn('暂停周期').click()
+  await btn('恢复周期').waitFor()
+  await btn('交给 CEO').click()
+  await page.getByText('本轮目标').waitFor()
+  await btn('取消').click()
+  await btn('星河科技').click()
+  await btn('导出组织与手册').click()
+  await page.getByText('已导出到', { exact: false }).waitFor()
+  const [file] = readdirSync(home + '/Downloads')
+  assert.ok(file.endsWith('.sinan.json'))
+  await page.getByLabel('导入组织文件').setInputFiles(home + '/Downloads/' + file)
+  await btn('星河科技 · 副本 2').waitFor()
+  assert.equal((await state()).projects.length, 1)
+  await btn('项目').click()
+  await btn('接入项目').click()
+  await page.getByLabel('沿用导入的项目分工').selectOption({ label: '验证目录' })
+  assert.equal(await page.getByLabel('项目目录').inputValue(), '')
+  assert.equal(await page.getByLabel('项目负责人').count(), 0)
+  assert.equal(await page.getByLabel('定期维护').inputValue(), '0')
+  await btn('取消').click()
+  await btn('星河科技 · 副本 2').click()
+  await btn('新建组织').click()
+  await page.getByLabel('组织名称', { exact: true }).fill('长安')
+  await page.getByText('三省六部').click()
+  await btn('保存').click()
+  await card('工部').waitFor()
+  await btn('决策设置').click()
+  await page.getByLabel('定期复盘后的处理方式').selectOption('auto')
+  await btn('保存').click()
+  await wait(250)
+  assert.equal((await state()).orgs[2].policy.mode, 'auto')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  await card('工部').waitFor()
+  await wait(450)
+  await page.screenshot({ path: output + '/mobile.png' })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  const sample = await state(),
+    org = sample.orgs[0].id
+  const raw = '原始核验记录，未经过界面润色。'
+  const office = {
+    org,
+    status: 'done',
+    source: '对话复盘',
+    kind: 'audit',
+    id: 'office',
+    goal: '复盘最近的交付',
+    created: Date.now(),
+    started: Date.now() - 79000,
+    ended: Date.now(),
+    study: { threads: [1, 2, 3, 4], project: null, turns: 20 },
+    steps: [{ phase: 'report', role: '首席执行官', duration: 16000, summary: raw }],
+  }
+  const combined = '研发总监统一派给前端工程师，两个部门共用同一份结果。'
+  const negotiated = {
+    org,
+    id: 'work',
+    status: 'done',
+    kind: 'work',
+    source: '手动',
+    projectName: '示例项目',
+    goal: '核对服务状态，向两个部门报告核验结果',
+    created: Date.now(),
+    steps: [
+      {
+        phase: 'report',
+        role: '首席执行官',
+        duration: 18000,
+        summary: '服务已就绪。前端工程师核对了一次，两个部门都通过了验收。',
+      },
+    ],
+    conflicts: [
+      {
+        id: 'case',
+        target: '前端工程师',
+        status: 'agreed',
+        resolution: combined,
+        requests: [
+          { manager: '研发总监', via: '直属', project: '示例项目', task: '核实服务状态', ref: 'D1' },
+          { manager: '产品总监', via: '项目管理', project: '示例项目', task: '核实服务状态', ref: 'D2' },
+        ],
+        opinions: [
+          { phase: 'negotiate', role: '研发总监', plan: combined, reason: '两项工作检查的内容相同。' },
+          {
+            phase: 'respond',
+            role: '产品总监',
+            plan: combined,
+            reason: '同一份核验结果足以满足产品验收要求。',
+          },
+        ],
+      },
+    ],
+  }
+  negotiated.sessions = [
+    { actor: 'lead', role: '首席执行官', threadId: 'example-session-01', turns: 2, status: 'archived' },
+  ]
+  Object.assign(negotiated.steps[0], { threadId: 'example-session-01', round: 1 })
+  negotiated.reflectionCount = 1
+  negotiated.reflections = [{ actor: 'lead', status: 'done' }]
+  sample.jobs = [office, negotiated]
+  sample.events = [
+    {
+      id: 'study',
+      job: 'office',
+      org,
+      proposal: 'declined',
+      votes: [{ approve: true }, { approve: true }, { approve: true }],
+      plan: { changes: ['候选方法'], methods: [{}] },
+    },
+  ]
+  sample.seq += 100
+  await page.route('**/api/state', (route) => route.fulfill({ json: sample }))
+  await page.route('**/api/briefs', (route) =>
+    route.fulfill({
+      json: {
+        copies: route
+          .request()
+          .postDataJSON()
+          .texts.map((text) =>
+            text === raw
+              ? {
+                  lead: '团队暂不增员，建议在评审时逐项核对新旧实现的差异。',
+                  text: '对照结果表明，评审时可能会漏掉差异。',
+                }
+              : text,
+          ),
+      },
+    }),
+  )
+  await page.evaluate(() => localStorage.removeItem('org'))
+  await page.goto(url + '/?tab=office')
+  await page.getByText('未绑定项目').waitFor()
+  await page.getByText('方案已放弃', { exact: true }).waitFor()
+  await page.getByText(/团队暂不增员/).waitFor()
+  await btn('看原文').click()
+  await page.locator('.report').getByText(raw, { exact: false }).waitFor()
+  await btn('看简报').click()
+  await btn('展开说明').click()
+  await page.getByText(/对照结果表明/).waitFor()
+  await btn('收起说明').click()
+  await page.getByText('查看各方的安排和理由').click()
+  await page.getByText(/产品总监 · 回应方案/).waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.locator('.session-list summary').click()
+  await page.getByText('example-session-01', { exact: true }).waitFor()
+  await page.getByText('2 轮 · 已归档').waitFor()
+  await page.setViewportSize({ width: 1250, height: 1510 })
+  await page.evaluate(() => (document.querySelector('.page').scrollTop = 0))
+  await page.screenshot({ path: output + '/negotiation.png' })
+  await page.unroute('**/api/state')
+  await page.unroute('**/api/briefs')
+  await embedded(page, home, port, state)
+  assert.deepEqual(errors, [])
+  console.log('UI passed')
+} catch (err) {
+  if (page && !process.env.SINAN_DEMO)
+    await page.screenshot({ path: output + '/failure.png' }).catch(() => {})
+  throw err
+} finally {
+  if (ctx) await ctx.close().catch(() => {})
+  if (app.exitCode === null && app.signalCode === null) {
+    app.kill('SIGTERM')
+    await once(app, 'exit')
+  }
+  for (const sig of ['SIGTERM', 'SIGKILL']) {
+    await wait(400)
+    for (const [pid, , name] of processes())
+      if (/chrome|chromium/i.test(name))
+        try {
+          process.kill(Number(pid), sig)
+        } catch {}
+  }
+  await wait(250)
+  const left = processes()
+  console.log({ session, left })
+  if (!left.length) rmSync(home, { recursive: true, force: true })
+  assert.deepEqual(left, [])
+}

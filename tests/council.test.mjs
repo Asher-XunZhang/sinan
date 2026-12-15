@@ -1,0 +1,1121 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, realpathSync, rmSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { setTimeout as sleep } from 'node:timers/promises'
+import {
+  change,
+  claim,
+  nextJob,
+  finish,
+  schedule,
+  chain,
+  pending,
+} from '../plugins/codex-council/lib/domain.mjs'
+import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
+import { scheduler } from '../plugins/codex-council/lib/runner.mjs'
+import { prepare } from '../plugins/codex-council/lib/governance.mjs'
+import { openStore } from '../plugins/codex-council/lib/store.mjs'
+import { recall, reflectionGroups } from '../plugins/codex-council/lib/practice.mjs'
+const models = [
+  { name: 'model-a', levels: ['medium', 'high'] },
+  { name: 'model-b', levels: ['medium'] },
+]
+const done = { status: 'done', summary: 'checked' }
+function harness(t) {
+  const dir = realpathSync(mkdtempSync(tmpdir() + '/sinan-test-'))
+  let db = openStore(dir, models),
+    q
+  t.after(async () => {
+    if (q) await q.stop()
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const state = () => db.read(),
+    org = () => state().orgs[0],
+    update = (fn) => db.update(fn)
+  const act = (a) => update((s) => change(s, { org: org().id, rev: org().rev, ...a }, models))
+  const project = (opts = {}) =>
+    act({
+      type: 'project',
+      name: 'sample',
+      owner: org().roles[4].id,
+      directory: dir,
+      interval: 0,
+      goal: 'check',
+      ...opts,
+    })
+  const enqueue = (id) => act({ type: 'run', id })
+  const start = (run, history, reflect) =>
+    (q = scheduler(
+      db,
+      dir,
+      async (spec, signal) => {
+        if (spec.phase !== 'reflect') return run(spec, signal)
+        const j = state().jobs.find((j) => j.id === spec.jobId)
+        const steps = reflectionGroups(state(), j, j.outcome).get(spec.role.id)
+        if (reflect) return reflect(spec, steps, signal)
+        return { entries: steps.map((x) => ({ step: x.step, lesson: 'evidence', next: 'check' })) }
+      },
+      models,
+      history,
+    ))
+  const drain = async () => {
+    q.tick()
+    for (let i = 0; i < 200 && state().jobs.some(pending); i++) await sleep(5)
+    assert.ok(state().jobs.every((x) => !pending(x)))
+    assert.ok(
+      !state().jobs.some((x) => x.status === 'failed'),
+      state().jobs.find((x) => x.status === 'failed')?.message,
+    )
+  }
+  return {
+    dir,
+    state,
+    org,
+    act,
+    project,
+    enqueue,
+    start,
+    update,
+    drain,
+    reset: () => {
+      db.close()
+      db = openStore(dir, models)
+    },
+  }
+}
+test('reparenting is durable and acyclic, previous revision cannot overwrite it', (t) => {
+  const h = harness(t),
+    [ceo, manager, other, , worker] = h.org().roles
+  assert.throws(() => h.act({ type: 'move', id: manager.id, parent: worker.id }))
+  assert.throws(() => h.act({ type: 'move', id: ceo.id, parent: worker.id }))
+  h.act({ type: 'move', id: worker.id, parent: other.id })
+  assert.throws(() => h.act({ type: 'move', rev: 1, id: worker.id, parent: manager.id }))
+  h.reset()
+  assert.equal(chain(h.org(), worker.id)[1].id, other.id)
+  h.act({ type: 'undo', id: h.state().events[0].id })
+  assert.equal(chain(h.org(), worker.id)[1].id, manager.id)
+})
+test('scheduled work coalesces, overlapping paths wait, crash blocks replay until resolved', (t) => {
+  const h = harness(t)
+  mkdirSync(h.dir + '/nested')
+  const p = h.project({ interval: 60 }),
+    nested = h.project({ directory: h.dir + '/nested' })
+  h.update((s) => {
+    schedule(s, Date.now() + 7200000)
+    schedule(s, Date.now() + 15000000)
+  })
+  assert.equal(h.state().jobs.length, 1)
+  const first = nextJob(h.state())
+  h.update((s) => claim(s, first))
+  const second = h.enqueue(nested)
+  assert.equal(nextJob(h.state()), undefined)
+  h.reset()
+  assert.equal(h.state().jobs[1].status, 'interrupted')
+  assert.equal(nextJob(h.state()), undefined)
+  h.act({ type: 'resolve', id: first })
+  assert.equal(nextJob(h.state()), second)
+  h.act({ type: 'pause', id: p })
+  h.update((s) => schedule(s, Date.now() + 15000000))
+  assert.equal(h.state().jobs.length, 2)
+})
+test('real scheduler keeps reviewer snapshot, learns from review, retires bad methods and isolates peers', async (t) => {
+  const h = harness(t),
+    [, old, newManager, , worker, peer] = h.org().roles
+  const id = h.project({ write: true }),
+    events = []
+  let pass = 0,
+    fail = false,
+    method
+  h.start(
+    async (spec) => {
+      if (spec.phase === 'propose') return { keep: true, reason: 'stable', roster: [], handoffs: [] }
+      if (spec.phase === 'vote') return { approve: true, reason: 'stable' }
+      events.push([spec.phase, spec.role.id, spec.write])
+      if (spec.phase === 'work') {
+        pass++
+        if (pass === 1) {
+          h.act({ type: 'move', id: worker.id, parent: newManager.id })
+          return done
+        }
+        if (pass <= 5) assert.ok(spec.prompt.includes('check a boundary'))
+        if (pass === 6) assert.ok(!spec.prompt.includes('check a boundary'))
+        if (pass === 5) assert.ok(spec.prompt.includes('failed independently'))
+        return { ...done, used: method }
+      }
+      if (spec.phase === 'review')
+        return fail ? { status: 'blocked', summary: 'failed independently' } : { ...done, portable: true }
+      return done
+    },
+    undefined,
+    async (spec, steps) => ({
+      entries: steps.map((x) => ({
+        step: x.step,
+        lesson: 'reviewed',
+        next: 'try again',
+        ...(x.phase === 'work' && pass === 1
+          ? { when: 'same task', how: 'check a boundary', verify: 'compare output' }
+          : {}),
+      })),
+    }),
+  )
+  h.enqueue(id)
+  await h.drain()
+  assert.deepEqual(events.slice(0, 2), [
+    ['work', worker.id, true],
+    ['review', old.id, false],
+  ])
+  const book = () => h.org().books[worker.id]
+  method = book().methods[0].id
+  assert.equal(recall(h.org(), worker, { project: 'other' }, 'work').methods.length, 0)
+  h.enqueue(id)
+  await h.drain()
+  assert.equal(events[4][1], newManager.id)
+  assert.equal(book().methods[0].verified, 1)
+  h.enqueue(id)
+  await h.drain()
+  assert.equal(recall(h.org(), worker, { project: 'other' }, 'work').methods.length, 1)
+  assert.equal(recall(h.org(), peer, { project: id }, 'work').methods.length, 0)
+  assert.equal(recall(h.org(), worker, { project: id }, 'review').methods.length, 0)
+  fail = true
+  for (let i = 0; i < 2; i++) {
+    h.enqueue(id)
+    await h.drain()
+  }
+  assert.equal(book().methods[0].disabled, true)
+  h.enqueue(id)
+  await h.drain()
+  assert.equal(h.state().events[0].message, '维持现有分工')
+  assert.equal(book().runs, 6)
+  assert.equal(book().methods[0].bad, 2)
+})
+function slate(o) {
+  const removed = o.roles[4]
+  const roster = o.roles.slice(1).filter((r) => r.id !== removed.id)
+  for (const n of [1, 2]) roster.push({ ...removed, id: 'new-' + n, title: '界面开发 ' + n })
+  return {
+    reason: 'review queue',
+    keep: false,
+    roster,
+    handoffs: [{ id: removed.id, to: 'new-1', note: 'handoff pending checklist' }],
+  }
+}
+test('periodic collective decision hires two, hands off the project, rollback restores queued owner', async (t) => {
+  const h = harness(t)
+  const owner = h.org().roles[4].id
+  const project = h.project()
+  h.act({ type: 'policy', mode: 'auto', every: 1 })
+  let votes = 0
+  h.start(async (spec) => {
+    if (spec.phase === 'propose') return slate(h.org())
+    if (spec.phase === 'vote') {
+      votes++
+      return { approve: true, reason: 'yes' }
+    }
+    return done
+  })
+  h.enqueue(project)
+  await h.drain()
+  const e = h.state().events[0]
+  assert.equal(e.proposal, 'accepted')
+  assert.equal(votes, 2)
+  assert.equal(h.org().roles.length, 10)
+  assert.notEqual(h.state().projects[0].owner, owner)
+  assert.equal(h.org().retired[0].id, owner)
+  const second = h.enqueue(project)
+  assert.equal(h.state().jobs[0].owner, h.state().projects[0].owner)
+  h.act({ type: 'undo', id: e.id })
+  assert.equal(h.state().jobs[0].owner, owner)
+  h.act({ type: 'cancel', id: second })
+  assert.equal(h.state().projects[0].owner, owner)
+  assert.equal(h.org().roles.length, 9)
+})
+test('no majority, incomplete handoff, cycle, or stale approval can mutate the roster', async (t) => {
+  const h = harness(t)
+  const o = h.org()
+  let support = false
+  const p = slate(o)
+  assert.throws(() => prepare(h.state(), o, { ...p, handoffs: [] }, models))
+  const invalid = structuredClone(p)
+  invalid.roster[0].parent = 'new-1'
+  assert.throws(() => prepare(h.state(), o, invalid, models))
+  h.start(async (spec) =>
+    spec.phase === 'propose' ? p : spec.phase === 'vote' ? { approve: support, reason: 'vote' } : done,
+  )
+  h.act({ type: 'audit' })
+  await h.drain()
+  assert.equal(h.state().events[0].proposal, undefined)
+  support = true
+  h.act({ type: 'audit' })
+  await h.drain()
+  const e = h.state().events[0]
+  assert.equal(e.proposal, 'pending')
+  h.act({ type: 'rename', name: 'new' })
+  assert.throws(() => h.act({ type: 'decide', id: e.id, accept: true }))
+  assert.equal(h.org().roles.length, 9)
+})
+test('cancellation does not count as practice; different roots run with no overlapping use of a role', async (t) => {
+  const h = harness(t)
+  mkdirSync(h.dir + '/a')
+  mkdirSync(h.dir + '/b')
+  const a = h.project({ directory: h.dir + '/a' }),
+    b = h.project({ directory: h.dir + '/b' })
+  let live = 0,
+    max = 0
+  const q = h.start(async (spec, signal) => {
+    live++
+    max = Math.max(live, max)
+    try {
+      await sleep(10, null, { signal })
+      return done
+    } finally {
+      live--
+    }
+  })
+  const id = h.enqueue(a)
+  h.enqueue(b)
+  q.tick()
+  h.act({ type: 'cancel', id })
+  q.cancel(id)
+  await h.drain()
+  assert.equal(max, 1)
+  assert.equal(h.state().jobs[1].status, 'canceled')
+  assert.equal(h.org().count, 1)
+  assert.equal(h.org().books[h.org().roles[4].id].runs, 1)
+})
+test('every turn resets the sandbox, role model and workspace for its own thread', () => {
+  const spec = {
+    role: { model: 'm', effort: 'high' },
+    cwd: '/project',
+    write: true,
+    outputSchema: { type: 'object' },
+  }
+  const a = turnParams('one', spec)
+  assert.equal(a.model, 'm')
+  assert.equal(a.effort, 'high')
+  assert.deepEqual(a.sandboxPolicy.writableRoots, ['/project'])
+  assert.equal(a.sandboxPolicy.type, 'workspaceWrite')
+  const b = turnParams('one', { ...spec, cwd: '/review', write: false })
+  assert.equal(b.threadId, a.threadId)
+  assert.deepEqual(b.runtimeWorkspaceRoots, ['/review'])
+  assert.equal(b.sandboxPolicy.type, 'readOnly')
+  assert.equal(b.approvalPolicy, 'never')
+  assert.equal(b.outputSchema, spec.outputSchema)
+})
+test('successor receives the handoff and no personal methods; later edits leave the decision intact', async (t) => {
+  const h = harness(t),
+    original = h.org().roles[4].id
+  const project = h.project()
+  h.act({ type: 'policy', mode: 'auto', every: 2 })
+  let delivered = false
+  h.start(
+    async (spec) => {
+      if (spec.phase === 'propose') return slate(h.org())
+      if (spec.phase === 'vote') return { approve: true, reason: 'yes' }
+      if (spec.phase === 'work' && spec.role.id === original) return done
+      if (spec.phase === 'work') {
+        delivered = spec.prompt.includes('handoff pending checklist')
+        assert.ok(!spec.prompt.includes('private-method'))
+      }
+      return done
+    },
+    undefined,
+    async (spec, steps) => ({
+      entries: steps.map((x) => ({
+        step: x.step,
+        lesson: 'experience',
+        next: 'next',
+        ...(x.phase === 'work' && spec.role.id === original
+          ? { when: 'specific', how: 'private-method', verify: 'sample' }
+          : {}),
+      })),
+    }),
+  )
+  h.enqueue(project)
+  await h.drain()
+  h.act({ type: 'audit' })
+  await h.drain()
+  const renamed = h.org().roles.find((x) => x.title === '界面开发 1')
+  h.enqueue(project)
+  await h.drain()
+  assert.ok(delivered)
+  h.act({ type: 'role', ...renamed, title: '新角色' })
+  const event = h.state().events.find((e) => e.plan)
+  assert.equal(event.plan.roles.find((r) => r.id === renamed.id).title, '界面开发 1')
+})
+
+import { pack } from '../plugins/codex-council/lib/portable.mjs'
+import { teamFor } from '../plugins/codex-council/lib/relations.mjs'
+test('two managers on separate projects share one engineer; withdrawing scoped authority blocks only later claims', async (t) => {
+  const h = harness(t),
+    [ceo, lead, other, , eng, be, pm] = h.org().roles
+  const a = h.project({ manager: pm.id })
+  const b = h.project({ manager: other.id, shared: false, members: [eng.id] })
+  const scope = h.org().links.find((l) => l.project === b)
+  assert.deepEqual(teamFor(h.org().links, h.state().projects[1]), [eng.id])
+  assert.deepEqual(new Set(teamFor(h.org().links, h.state().projects[0])), new Set([eng.id, be.id]))
+  assert.throws(() => h.project({ manager: other.id, shared: false, members: [be.id] }))
+  assert.throws(() => h.act({ type: 'link', kind: 'manage', source: other.id, target: be.id, project: a }))
+  assert.throws(() => h.act({ type: 'link', kind: 'peer', source: eng.id, target: eng.id }))
+  h.act({ type: 'link', kind: 'mentor', source: pm.id, target: eng.id, project: b })
+  const events = []
+  h.start(async ({ phase, role }) => {
+    events.push([phase, role.id])
+    if (phase === 'mentor') h.act({ type: 'unlink', id: scope.id })
+    return done
+  })
+  h.enqueue(b)
+  await h.drain()
+  assert.deepEqual(events, [
+    ['mentor', pm.id],
+    ['work', eng.id],
+    ['review', lead.id],
+    ['accept', other.id],
+    ['report', ceo.id],
+  ])
+  h.enqueue(b)
+  await h.drain()
+  assert.equal(h.state().jobs[0].status, 'blocked')
+  assert.equal(h.state().jobs[0].steps.length, 1)
+  h.enqueue(a)
+  await h.drain()
+  assert.equal(h.state().jobs[0].status, 'done')
+  assert.equal(h.org().roles[4].parent, lead.id)
+  assert.equal(h.state().jobs[0].steps.find((x) => x.phase === 'accept').actor, pm.id)
+})
+test('a single delegation, review deduplication, independent audit veto and feedback', async (t) => {
+  const h = harness(t),
+    [, lead, security, qa, eng, be, pm, design] = h.org().roles
+  const p = h.project({ manager: pm.id, write: true })
+  for (const [kind, source, target] of [
+    ['delegate', eng, be],
+    ['delegate', be, eng],
+    ['peer', design, be],
+    ['review', lead, be],
+    ['review', qa, be],
+    ['audit', security, be],
+  ])
+    h.act({ type: 'link', project: p, source: source.id, target: target.id, kind })
+  const phases = []
+  h.start(async ({ phase, role, write }) => {
+    phases.push(phase)
+    if (write) assert.equal(role.id, be.id)
+    if (phase === 'delegate') return { role: be.id, reason: 'specialist' }
+    if (phase === 'inspect') return { status: 'blocked', summary: 'missing evidence' }
+    return done
+  })
+  h.enqueue(p)
+  await h.drain()
+  assert.deepEqual(phases, ['delegate', 'peer', 'work', 'review', 'review', 'inspect', 'accept', 'report'])
+  assert.equal(h.state().jobs[0].status, 'blocked')
+  assert.match(h.org().books[be.id].history[0].feedback, /missing evidence/)
+  assert.equal(h.org().books[be.id].blocked, 1)
+})
+test('ordering respects deadlines, blocking work, aging and expired links', (t) => {
+  const h = harness(t),
+    p = h.project({ priority: 0 }),
+    now = Date.now()
+  const old = h.enqueue(p)
+  const important = h.act({ type: 'run', id: p, priority: 2 })
+  assert.equal(nextJob(h.state()), important)
+  const urgent = h.act({ type: 'run', id: p, priority: 0, deadline: now + 600000, blocking: true })
+  assert.equal(nextJob(h.state()), urgent)
+  h.update((s) => {
+    s.jobs.find((j) => j.id === old).created -= 7200000
+  })
+  assert.equal(nextJob(h.state()), old)
+  const link = { ...h.org().links[0], until: now + 1 }
+  assert.deepEqual(teamFor([link], { manager: link.source }, now), [link.target])
+  assert.deepEqual(teamFor([link], { manager: link.source }, now + 1), [])
+})
+test('a vote can hand off a scoped membership and add a reporting link; rollback restores both', async (t) => {
+  const h = harness(t),
+    [, , mentor, , worker, , pm] = h.org().roles
+  const project = h.project({ manager: pm.id, shared: false, members: [worker.id] })
+  const before = h.org().links
+  h.act({ type: 'policy', mode: 'auto', every: 1 })
+  h.start(async ({ phase }) => {
+    if (phase === 'propose')
+      return {
+        ...slate(h.org()),
+        relations: [{ op: 'add', source: mentor.id, target: 'new-1', kind: 'mentor', project }],
+      }
+    if (phase === 'vote') return { approve: true, reason: 'coverage' }
+    return done
+  })
+  h.act({ type: 'audit' })
+  await h.drain()
+  const assigned = h.state().projects[0].owner
+  assert.notEqual(assigned, worker.id)
+  assert.deepEqual(
+    h
+      .org()
+      .links.filter((l) => l.project === project)
+      .map((l) => l.target),
+    [assigned, assigned],
+  )
+  h.act({ type: 'undo', id: h.state().events[0].id })
+  assert.deepEqual(h.org().links, before)
+  assert.equal(h.state().projects[0].owner, worker.id)
+})
+test('all phases recall their own improvements, portable methods and scopes survive migration without live data', async (t) => {
+  const h = harness(t),
+    [ceo, , , , worker, , manager] = h.org().roles
+  const project = h.project({
+    manager: manager.id,
+    owner: 'auto',
+    shared: false,
+    members: [worker.id],
+    write: true,
+    interval: 60,
+    goal: 'confidential-project-goal',
+  })
+  let cycle = 1
+  h.start(
+    async ({ role, phase, prompt }) => {
+      if (cycle > 1) assert.ok(prompt.includes('try-' + phase))
+      const previous = h.org().books?.[role.id]?.methods.find((c) => c.phase === phase && !c.replacedBy)
+      return {
+        ...done,
+        used: previous?.id || '',
+        portable: true,
+        assignments: [{ role: worker.id, task: 'test' }],
+      }
+    },
+    undefined,
+    async (spec, steps) => ({
+      entries: steps.map((x) => ({
+        step: x.step,
+        lesson: 'private-lesson',
+        next: 'try-' + x.phase,
+        revise: cycle === 2 ? x.used : '',
+        when: 'condition',
+        how: x.phase + '-' + cycle,
+        verify: 'proof',
+      })),
+    }),
+  )
+  for (; cycle <= 2; cycle++) {
+    h.enqueue(project)
+    await h.drain()
+  }
+  assert.equal(h.org().books[ceo.id].history[0].lesson, 'private-lesson')
+  assert.deepEqual(
+    recall(h.org(), manager, { project }, 'dispatch').methods.map((c) => c.how),
+    ['dispatch-2'],
+  )
+  const bundle = JSON.parse(JSON.stringify(pack(h.state(), h.org().id)))
+  for (const token of [
+    h.dir,
+    'confidential-project-goal',
+    'private-lesson',
+    '"write"',
+    '"interval"',
+    '"history"',
+  ])
+    assert.ok(!JSON.stringify(bundle).includes(token))
+  const other = harness(t)
+  const bad = structuredClone(bundle)
+  bad.roles[1].parent = bad.roles[4].id
+  assert.throws(() => other.act({ type: 'importOrg', bundle: bad }))
+  assert.equal(other.state().orgs.length, 1)
+  const id = other.act({ type: 'importOrg', bundle })
+  const o = other.state().orgs.find((x) => x.id === id),
+    w = o.roles[4],
+    b = o.bindings[0]
+  assert.notEqual(id, h.org().id)
+  assert.notEqual(w.id, worker.id)
+  assert.equal(other.state().projects.length, 0)
+  assert.equal(other.state().jobs.length, 0)
+  assert.equal(recall(o, w, { project: 'other' }, 'work').methods.length, 0)
+  const pid = other.act({
+    type: 'project',
+    org: id,
+    rev: o.rev,
+    binding: b.id,
+    directory: other.dir,
+    goal: 'local',
+    interval: 0,
+  })
+  assert.equal(pid, b.id)
+  assert.deepEqual(
+    recall(o, w, { project: pid }, 'work').methods.map((c) => c.how),
+    ['work-2'],
+  )
+  assert.equal(other.state().projects[0].write, false)
+  assert.deepEqual(teamFor(o.links, other.state().projects[0]), [w.id])
+  other.reset()
+  assert.equal(other.state().orgs[1].bindings.length, 0)
+  assert.equal(other.state().orgs[1].books[w.id].methods.length, 2)
+})
+
+import { extract } from '../plugins/codex-council/lib/history.mjs'
+test('top down dispatch uses matrix authority automatically; parallel siblings only see their own feedback', async (t) => {
+  const h = harness(t)
+  const [ceo, tech, ops, product, fe, be, pm, design] = h.org().roles
+  const p = h.project({ owner: 'auto' })
+  let concurrent = 0,
+    peak = 0
+  const route = new Map(
+    [
+      [ceo, [ops, product]],
+      [ops, [pm]],
+      [pm, [be, fe]],
+      [product, [design]],
+    ].map(([r, targets]) => [r.id, targets]),
+  )
+  h.start(async ({ role, phase }) => {
+    if (phase === 'dispatch')
+      return {
+        assignments: route
+          .get(role.id)
+          .map((r) => ({ role: r.id, task: r.title, after: [], write: false })),
+      }
+    if (phase === 'work') {
+      peak = Math.max(peak, ++concurrent)
+      await sleep(20)
+      concurrent--
+    }
+    return { ...done, summary: role.title + '-' + phase }
+  })
+  h.enqueue(p)
+  await h.drain()
+  const job = h.state().jobs[0]
+  assert.equal(job.status, 'done')
+  assert.ok(peak >= 2)
+  assert.deepEqual(job.steps.find((x) => x.actor === be.id && x.phase === 'work').route, [
+    ceo.title,
+    ops.title,
+    pm.title,
+    be.title,
+  ])
+  assert.equal(job.steps.find((x) => x.subject === be.id && x.phase === 'review').actor, tech.id)
+  const feedback = h.org().books[be.id].history[0].feedback
+  assert.ok(feedback.includes(pm.title) && !feedback.includes(product.title))
+  assert.equal(job.steps.at(-1).actor, ceo.id)
+  assert.deepEqual(job.live, [])
+})
+test('sibling dependencies cannot cycle or bypass the chain; one blocker skips only dependent work', async (t) => {
+  const h = harness(t),
+    [ceo, tech, ops, product, fe] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'none' })
+  let invalid = 0
+  h.start(async ({ role, phase }) => {
+    if (phase === 'dispatch') {
+      if (role.id !== ceo.id) return { assignments: [] }
+      return {
+        assignments:
+          invalid === 2
+            ? [{ role: fe.id, task: 'skip' }]
+            : [
+                { role: tech.id, task: 'service', after: invalid ? [ops.id] : [] },
+                { role: ops.id, task: 'schedule', after: [tech.id] },
+                { role: product.id, task: 'guide', after: [] },
+              ],
+      }
+    }
+    if (phase === 'work' && role.id === tech.id) return { status: 'blocked', summary: 'bad service' }
+    return done
+  })
+  for (; invalid < 3; invalid++) {
+    h.enqueue(p)
+    await h.drain()
+    const j = h.state().jobs[0]
+    assert.equal(j.status, 'blocked')
+    assert.deepEqual(
+      j.steps.filter((x) => x.phase === 'work').map((x) => x.actor),
+      invalid ? [] : [tech.id, product.id],
+    )
+    assert.equal(j.steps.at(-1).phase, 'report')
+  }
+})
+test('workspace writes are exclusive and accepted prerequisites reach their dependent branch', async (t) => {
+  const h = harness(t),
+    [ceo, tech, ops, product] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'none', write: true })
+  let writers = 0,
+    peak = 0,
+    seen = false
+  h.start(async ({ role, phase, write, prompt }) => {
+    if (phase === 'dispatch')
+      return {
+        assignments:
+          role.id !== ceo.id
+            ? []
+            : [tech, ops, product].map((r) => ({
+                role: r.id,
+                task: r.title,
+                write: true,
+                after: r === product ? [tech.id] : [],
+              })),
+      }
+    if (phase === 'work') {
+      assert.ok(write)
+      if (role.id === product.id) seen = prompt.includes('upstream-proof')
+      peak = Math.max(peak, ++writers)
+      await sleep(10)
+      writers--
+      return { ...done, summary: 'upstream-proof' }
+    }
+    return done
+  })
+  h.enqueue(p)
+  await h.drain()
+  assert.equal(peak, 1)
+  assert.ok(seen)
+})
+test('selected history is data, not a running instruction; proposals require votes and adoption before recall', async (t) => {
+  assert.equal(
+    extract({
+      status: 'completed',
+      items: [
+        { type: 'commandExecution', aggregatedOutput: 'never' },
+        { type: 'agentMessage', text: 'ignored' },
+      ],
+    }),
+    undefined,
+  )
+  const input = extract({
+    status: 'completed',
+    items: [
+      { type: 'userMessage', content: [{ type: 'text', text: 'cover missing fields API_KEY=secret123' }] },
+      { type: 'commandExecution', aggregatedOutput: 'never' },
+      { type: 'agentMessage', phase: 'commentary', text: 'never' },
+      { type: 'agentMessage', phase: 'final_answer', text: 'covered three cases' },
+    ],
+  })
+  assert.ok(input.includes('three cases') && !input.includes('secret123') && !input.includes('never'))
+  const h = harness(t),
+    worker = h.org().roles[5],
+    thread = { id: '00000000-0000-0000-0000-000000000001', title: 'test' }
+  h.act({ type: 'policy', mode: 'auto', every: 3 })
+  h.start(
+    async (spec) => {
+      if (spec.phase === 'propose')
+        return {
+          keep: false,
+          roster: [],
+          relations: [],
+          handoffs: [],
+          reason: 'cases',
+          evidence: ['T1'],
+          methods: [
+            {
+              role: worker.id,
+              phase: 'work',
+              when: 'optional field',
+              how: 'three cases',
+              verify: 'different results',
+              source: 'T1',
+            },
+          ],
+        }
+      if (spec.phase === 'vote') return { approve: true, reason: 'verifiable' }
+      return done
+    },
+    async ({ threads }) => {
+      assert.deepEqual(threads, [thread])
+      return [{ ...thread, thread: thread.id, turn: 'case-one', key: 'T1', text: input }]
+    },
+  )
+  h.act({ type: 'study', threads: [thread] })
+  await h.drain()
+  const event = h.state().events[0]
+  assert.equal(event.proposal, 'pending')
+  assert.equal(h.org().books, undefined)
+  assert.ok(!JSON.stringify(h.state()).includes('cover missing fields'))
+  h.act({ type: 'decide', id: event.id, accept: true })
+  const methods = () => recall(h.org(), worker, { project: 'new-project' }, 'work').methods
+  assert.ok(methods()[0].candidate)
+  assert.equal(methods()[0].good, 0)
+  assert.equal(h.org().links.length, 2)
+  assert.ok(!JSON.stringify(pack(h.state(), h.org().id)).includes(thread.id))
+  h.act({ type: 'undo', id: event.id })
+  assert.equal(methods().length, 0)
+})
+
+function split(...targets) {
+  return {
+    assignments: targets.map((x) => ({
+      role: x.id,
+      task: x.task || x.title,
+      write: x.write || false,
+      after: [],
+    })),
+  }
+}
+test('three managers across uneven branches negotiate a single lead before any work and all receive the result', async (t) => {
+  const h = harness(t),
+    [ceo, tech, ops, product, fe, , pm] = h.org().roles
+  h.act({ type: 'link', source: product.id, target: fe.id, kind: 'delegate' })
+  const p = h.project({ owner: 'auto' })
+  const decisions = [],
+    accept = []
+  const route = new Map([
+    [ceo.id, [tech, ops, product]],
+    [ops.id, [pm]],
+  ])
+  h.start(async ({ phase, role, prompt, write }) => {
+    if (phase === 'dispatch') {
+      if (role.id === pm.id) await sleep(15)
+      return split(...(route.get(role.id) || [fe]))
+    }
+    if (phase === 'negotiate' || phase === 'respond') {
+      assert.equal(write, false)
+      if (phase === 'respond') assert.match(prompt, /采用第三方的安排/)
+      decisions.push(role.title)
+      return { choice: 'M3', reason: '采用第三方的安排' }
+    }
+    if (phase === 'accept') accept.push([role.id, prompt.includes('single proof')])
+    if (phase === 'work') return { ...done, summary: 'single proof' }
+    return done
+  })
+  h.enqueue(p)
+  await h.drain()
+  const job = h.state().jobs[0]
+  assert.equal(job.status, 'done')
+  assert.deepEqual(decisions, [tech.title, pm.title, product.title])
+  assert.equal(job.conflicts[0].status, 'agreed')
+  const workers = job.steps.filter((x) => x.phase === 'work')
+  assert.equal(workers.length, 1)
+  assert.equal(workers[0].assignedBy, product.id)
+  assert.equal(workers[0].via, '授权委派')
+  assert.equal(job.steps.find((x) => x.phase === 'review').actor, tech.id)
+  for (const lead of [tech, pm, product]) assert.ok(accept.some(([id, proof]) => id === lead.id && proof))
+  assert.ok(
+    h.org().books[pm.id].history.some((x) => x.phase === 'respond' && x.feedback.includes('统一派给')),
+  )
+})
+test('only a common superior can settle conflicting proposals; a redirect keeps the original limits', async (t) => {
+  const h = harness(t),
+    [ceo, tech, , , fe, be, pm] = h.org().roles
+  h.act({ type: 'move', id: pm.id, parent: ceo.id })
+  const p = h.project({ owner: 'auto', write: true })
+  h.start(async ({ phase, role, prompt }) => {
+    if (phase === 'dispatch')
+      return role.id === ceo.id
+        ? split({ ...tech, write: true }, { ...pm, write: true })
+        : split({ ...fe, task: role.title, write: role.id === tech.id })
+    if (phase === 'negotiate') return { choice: 'Q1', reason: '先修复' }
+    if (phase === 'respond') return { choice: 'R2-1', reason: '改派即可' }
+    if (phase === 'arbitrate') {
+      assert.equal(role.id, ceo.id)
+      assert.match(prompt, /先修复/)
+      assert.match(prompt, /改派即可/)
+      assert.ok(!prompt.includes('"M1"'))
+      return { choice: 'R2-1', reason: '两人可分别完成' }
+    }
+    return done
+  })
+  h.enqueue(p)
+  await h.drain()
+  const job = h.state().jobs[0]
+  assert.equal(job.status, 'done')
+  assert.equal(job.conflicts[0].status, 'arbitrated')
+  assert.equal(job.conflicts[0].judge, ceo.title)
+  const work = job.steps.filter((x) => x.phase === 'work')
+  assert.equal(work.length, 2)
+  assert.equal(work.find((x) => x.actor === fe.id).write, true)
+  const redirect = work.find((x) => x.actor === be.id)
+  assert.equal(redirect.write, false)
+  assert.equal(redirect.assignedBy, pm.id)
+})
+test('two concurrent projects can negotiate order, never merge or pass their work products to each other', async (t) => {
+  const h = harness(t),
+    [, , ops, , fe, , pm] = h.org().roles
+  for (const dir of ['one', 'two']) mkdirSync(h.dir + '/' + dir)
+  const one = h.project({ name: 'project1', goal: 'red-only', manager: pm.id, directory: h.dir + '/one' })
+  const two = h.project({
+    name: 'project2',
+    goal: 'blue-only',
+    manager: ops.id,
+    shared: false,
+    members: [fe.id],
+    directory: h.dir + '/two',
+  })
+  const executions = []
+  h.start(async ({ phase, prompt, cwd }) => {
+    if (phase === 'negotiate' || phase === 'respond') {
+      assert.doesNotMatch(prompt, /red-only|blue-only|"M1"/)
+      return { choice: 'Q2', reason: '第二项先完成' }
+    }
+    if (phase === 'work') executions.push(cwd)
+    return done
+  })
+  h.enqueue(one)
+  await sleep(3)
+  h.enqueue(two)
+  await h.drain()
+  assert.deepEqual(executions, [h.dir + '/two', h.dir + '/one'])
+  const [a, b] = h.state().jobs
+  assert.equal(a.conflicts[0].id, b.conflicts[0].id)
+  assert.ok([a, b].every((x) => x.status === 'done' && x.conflicts[0].method === 'queue'))
+})
+test('an invalid choice blocks only disputed branches; cancellation leaves no live or pending negotiations', async (t) => {
+  const h = harness(t),
+    [ceo, tech, , product, fe, be] = h.org().roles
+  h.act({ type: 'link', source: product.id, target: fe.id, kind: 'manage' })
+  const project = h.project({ owner: 'auto' })
+  let cancel = false
+  const q = h.start(async ({ phase, role }, signal) => {
+    if (phase === 'dispatch')
+      return role.id === ceo.id ? split(tech, product) : role.id === tech.id ? split(fe, be) : split(fe)
+    if (phase === 'negotiate') {
+      if (cancel) await sleep(1000, undefined, { signal })
+      return { choice: 'R1-99', reason: 'unauthorized' }
+    }
+    return done
+  })
+  h.enqueue(project)
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.equal(j.status, 'blocked')
+  assert.equal(j.conflicts[0].status, 'blocked')
+  assert.deepEqual(
+    j.steps.filter((x) => x.phase === 'work').map((x) => x.actor),
+    [be.id],
+  )
+  cancel = true
+  const id = h.enqueue(project)
+  q.tick()
+  for (let i = 0; i < 90 && !h.state().jobs[0].live?.some((x) => x.phase === 'negotiate'); i++)
+    await sleep(5)
+  h.act({ type: 'cancel', id })
+  q.cancel(id)
+  await h.drain()
+  const stopped = h.state().jobs[0]
+  assert.equal(stopped.status, 'canceled')
+  assert.equal(stopped.conflicts[0].status, 'canceled')
+  assert.deepEqual(stopped.live, [])
+})
+
+test('task-scoped role context supports one correction, keeps feedback, and resets for a different project', async (t) => {
+  const h = harness(t)
+  mkdirSync(h.dir + '/elsewhere')
+  const a = h.project({ write: true }),
+    b = h.project({ directory: h.dir + '/elsewhere' })
+  const attempts = []
+  let reviews = 0,
+    otherPrompt
+  h.start(async ({ phase, write, prompt, cwd }) => {
+    if (cwd.endsWith('/elsewhere') && phase === 'work') {
+      otherPrompt = prompt
+      return done
+    }
+    if (phase === 'work') {
+      attempts.push({ write, prompt })
+      return { ...done, summary: attempts.length === 1 ? 'initial-proof' : 'corrected-proof' }
+    }
+    if (phase === 'review' && !reviews++)
+      return { status: 'blocked', returnForCorrection: true, summary: 'add-specific-case' }
+    return done
+  })
+  h.enqueue(a)
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.equal(j.status, 'done')
+  assert.equal(attempts.length, 2)
+  assert.ok(attempts.every((x) => x.write))
+  assert.match(attempts[1].prompt, /initial-proof/)
+  assert.match(attempts[1].prompt, /add-specific-case/)
+  assert.deepEqual(j.reflections.find((x) => x.actor === j.steps[0].actor).steps, ['3'])
+  assert.equal(h.org().books[h.org().roles[4].id].history[0].outcome, 'done')
+  h.enqueue(b)
+  await h.drain()
+  assert.doesNotMatch(otherPrompt, /initial-proof|add-specific-case|corrected-proof/)
+})
+import { presenter, safeCopy } from '../plugins/codex-council/lib/presentation.mjs'
+test('screen copy uses only existing agent text, caches locally and never edits evidence or the exported organization', async (t) => {
+  const h = harness(t)
+  const p = h.project()
+  const raw = '本次核查共检查了 3 项，其中 2 项还没有通过。'
+  h.start(async () => ({ ...done, summary: raw }))
+  h.enqueue(p)
+  await h.drain()
+  const baseline = structuredClone(h.state()),
+    bundle = pack(baseline, h.org().id)
+  let calls = 0
+  const run = async (spec) => {
+    calls++
+    assert.match(spec.prompt, /humanizer-zh/)
+    assert.doesNotMatch(spec.prompt, /arbitrary-input/)
+    assert.equal(spec.write, false)
+    return { copies: [{ index: '0', text: '查了 3 项，2 项未通过。', lead: '' }] }
+  }
+  const cache = () => presenter({ read: h.state }, h.dir, run)
+  const opts = { org: h.org().id, texts: [raw, 'arbitrary-input'] }
+  const a = cache()
+  assert.deepEqual(a.lookup(opts).copies, [null, 'arbitrary-input'])
+  await a.stop()
+  const b = cache()
+  try {
+    assert.equal(b.lookup(opts).copies[0].text, '查了 3 项，2 项未通过。')
+    assert.equal(calls, 1)
+    assert.equal(safeCopy(raw, '查了 3 项，0 项未通过。'), raw)
+    assert.deepEqual(h.state(), baseline)
+    assert.deepEqual({ ...pack(h.state(), h.org().id), created: bundle.created }, bundle)
+  } finally {
+    await b.stop()
+  }
+})
+
+test('canceling one side while its counterpart is proposing releases the other project and the shared slot', async (t) => {
+  const h = harness(t),
+    [, , ops, , fe, , pm] = h.org().roles
+  for (const dir of ['first', 'second']) mkdirSync(h.dir + '/' + dir)
+  const first = h.project({ manager: pm.id, directory: h.dir + '/first', priority: 2 })
+  const second = h.project({
+    manager: ops.id,
+    shared: false,
+    members: [fe.id],
+    directory: h.dir + '/second',
+    priority: 0,
+  })
+  const entered = Promise.withResolvers(),
+    calls = []
+  const q = h.start(async ({ phase, role, cwd }, signal) => {
+    if (phase === 'negotiate') {
+      entered.resolve(role.id)
+      await sleep(1600, undefined, { signal })
+      return { choice: 'Q1', reason: 'test' }
+    }
+    if (phase === 'work') calls.push(cwd)
+    return done
+  })
+  const a = h.enqueue(first),
+    b = h.enqueue(second)
+  q.tick()
+  assert.equal(await entered.promise, pm.id)
+  h.act({ type: 'cancel', id: b })
+  q.cancel(b)
+  await h.drain()
+  assert.equal(h.state().jobs.find((j) => j.id === b).status, 'canceled')
+  assert.equal(h.state().jobs.find((j) => j.id === a).status, 'done')
+  assert.ok(h.state().jobs.every((j) => j.conflicts[0].status === 'canceled' && !j.live?.length))
+  assert.deepEqual(calls, [h.dir + '/first'])
+})
+
+test('reflect only after the report, once per role; invalid notes cannot modify another role or block delivery', async (t) => {
+  const h = harness(t),
+    worker = h.org().roles[4]
+  const id = h.project({ write: true })
+  const log = []
+  h.start(
+    async () => done,
+    undefined,
+    async (spec, steps) => {
+      log.push({
+        actor: spec.role.id,
+        phase: h.state().jobs[0].steps.at(-1).phase,
+        write: spec.write,
+        books: h.org().books,
+      })
+      const foreign = spec.role.id === worker.id
+      return {
+        entries: steps.map((x) => ({
+          step: foreign ? '999' : x.step,
+          lesson: 'observed',
+          next: 'verify again',
+          when: 'taking a task',
+          how: 'read the brief',
+          verify: 'restate the goal',
+        })),
+      }
+    },
+  )
+  h.enqueue(id)
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.equal(j.status, 'done')
+  const actors = new Set(j.steps.map((x) => x.actor))
+  assert.equal(log.length, actors.size)
+  assert.deepEqual(new Set(log.map((x) => x.actor)), actors)
+  assert.ok(log.every((x) => x.phase === 'report' && !x.write && !x.books))
+  assert.deepEqual(
+    j.reflections.filter((x) => x.status === 'failed').map((x) => x.actor),
+    [worker.id],
+  )
+  assert.equal(h.org().books[worker.id].methods.length, 0)
+  assert.ok(j.steps.every((x) => (x.actor === worker.id ? !x.practice : x.practice?.lesson === 'observed')))
+})
+test('cancellation during reflection discards all notes, including finished ones', async (t) => {
+  const h = harness(t)
+  const p = h.project()
+  const waiting = Promise.withResolvers()
+  const q = h.start(
+    async () => done,
+    undefined,
+    async (spec, steps, signal) => {
+      if (spec.role.id === h.org().roles[0].id) {
+        waiting.resolve()
+        await sleep(3000, null, { signal })
+      }
+      return { entries: steps.map((x) => ({ step: x.step, lesson: 'observed', next: 'verify again' })) }
+    },
+  )
+  const id = h.enqueue(p)
+  q.tick()
+  await waiting.promise
+  for (let i = 0; i < 50 && !h.state().jobs[0].reflections.length; i++) await sleep(5)
+  assert.ok(h.state().jobs[0].reflections.some((x) => x.status === 'done'))
+  h.act({ type: 'cancel', id })
+  q.cancel(id)
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.equal(j.status, 'canceled')
+  assert.ok(j.steps.every((x) => !x.practice))
+  assert.equal(h.org().books, undefined)
+})
+test('threads belong to one role and one job and expose failures to archive', async (t) => {
+  const { taskSessions } = await import('../plugins/codex-council/lib/sessions.mjs')
+  const h = harness(t),
+    log = [],
+    started = []
+  let closed = 0
+  const pool = (id, study = false) =>
+    taskSessions(
+      { id, study },
+      h.dir,
+      (s) => log.push(s),
+      () => ({
+        ready: Promise.resolve(),
+        async rpc(method, params) {
+          if (method === 'thread/start') return { thread: { id: 't' + started.push(params.ephemeral) } }
+          if (method === 'thread/archive' && params.threadId === 't2') throw Error('archive unavailable')
+        },
+        async turn({ threadId }, signal, start) {
+          start('turn')
+          return { threadId }
+        },
+        async close() {
+          closed++
+        },
+      }),
+    )
+  const signal = new AbortController().signal
+  const [a, b] = h.org().roles.map((role) => ({ role, cwd: h.dir, prompt: 'test' }))
+  const first = pool('one'),
+    second = pool('two'),
+    study = pool('three', true)
+  assert.equal((await first.run(a, signal)).threadId, 't1')
+  assert.equal((await first.run(b, signal)).threadId, 't2')
+  assert.deepEqual(await first.run(a, signal), { threadId: 't1', round: 2 })
+  await first.close()
+  await first.close()
+  await assert.rejects(first.run(a, signal), /关闭/)
+  assert.equal((await second.run(a, signal)).threadId, 't3')
+  await second.close()
+  assert.equal((await study.run(a, signal)).threadId, 't4')
+  await study.close()
+  assert.deepEqual(started, [false, false, false, true])
+  assert.equal(closed, 3)
+  assert.deepEqual(
+    log
+      .filter((x) => x.status !== 'open')
+      .map((x) => x.status)
+      .sort(),
+    ['archive_failed', 'archived', 'archived', 'closed'],
+  )
+  assert.match(log.find((x) => x.status === 'archive_failed').error, /archive unavailable/)
+})

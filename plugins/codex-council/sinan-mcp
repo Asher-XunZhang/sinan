@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+for runtime in "${HOME}/.local/bin/node" "$(command -v node || true)" /opt/homebrew/bin/node /usr/local/bin/node; do
+  if [ -x "$runtime" ] && "$runtime" -e 'process.exit(+process.versions.node.split(".")[0]<24?1:0)'; then
+    exec "$runtime" "$(dirname "$0")/mcp.mjs"
+  fi
+done
+echo '司南需要 Node.js 24 或更高版本。' >&2
+exit 1

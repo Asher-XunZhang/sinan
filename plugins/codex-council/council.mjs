@@ -1,0 +1,264 @@
+#!/usr/bin/env node
+import { presenter } from './lib/presentation.mjs'
+import { savePackage } from './lib/portable.mjs'
+import { listThreads } from './lib/history.mjs'
+import { directories } from './lib/directories.mjs'
+import { login } from './lib/login.mjs'
+import { createServer } from 'node:http'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { setTimeout as wait } from 'node:timers/promises'
+import { openStore } from './lib/store.mjs'
+import { scheduler } from './lib/runner.mjs'
+import { modelCatalog } from './lib/templates.mjs'
+import { check, change } from './lib/domain.mjs'
+
+process.umask(0o077)
+const self = fileURLToPath(import.meta.url)
+const root = dirname(self)
+const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'codex-council')
+const port = Number(process.env.COUNCIL_PORT || 47831)
+const host = '127.0.0.1:' + port,
+  url = 'http://' + host
+const version = '0.5.0'
+const headers = { 'x-council': '1' }
+const cmd = process.argv[2] || 'start'
+const assets = new Map([
+  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
+  ['/app.css', ['public/app.css', 'text/css; charset=utf-8']],
+  ['/compass.svg', ['assets/compass.svg', 'image/svg+xml']],
+])
+async function serve() {
+  const models = modelCatalog()
+  const db = openStore(home, models),
+    queue = scheduler(db, home),
+    screen = presenter(db, home)
+  const snapshot = () => ({ ...db.read(), models, version })
+  const server = createServer(async (req, res) => {
+    const send = (code, value) => {
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(value))
+    }
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    )
+    if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== url))
+      return send(403, { error: '来源无效。' })
+    try {
+      const asset = assets.get(req.url.split('?')[0])
+      if (req.method === 'GET' && asset) {
+        const data = readFileSync(join(root, asset[0]))
+        res.writeHead(200, { 'Content-Type': asset[1] })
+        return res.end(data)
+      }
+      if (req.headers['x-council'] !== '1') return send(403, { error: '请从司南控制台访问。' })
+      if (req.method === 'GET' && req.url === '/api/status')
+        return send(200, { service: 'codex-council', pid: process.pid, version, url })
+      if (req.method === 'GET' && req.url === '/api/state') {
+        const tag = '"' + db.read().seq + '"'
+        if (req.headers['if-none-match'] === tag) {
+          res.writeHead(304)
+          return res.end()
+        }
+        res.setHeader('ETag', tag)
+        return send(200, snapshot())
+      }
+      if (
+        req.method === 'POST' &&
+        [
+          '/api/action',
+          '/api/briefs',
+          '/api/threads',
+          '/api/directories',
+          '/api/export',
+          '/api/import',
+        ].includes(req.url)
+      ) {
+        let body = ''
+        req.setEncoding('utf8')
+        for await (const chunk of req) {
+          body += chunk
+          check(body.length <= (req.url === '/api/import' ? 16 * 1024 * 1024 : 32768), '内容过长。')
+        }
+        const action =
+          req.url === '/api/import' ? { type: 'importOrg', bundle: JSON.parse(body) } : JSON.parse(body)
+        if (req.url === '/api/briefs') return send(200, screen.lookup(action))
+        if (req.url === '/api/threads') return send(200, await listThreads(action))
+        if (req.url === '/api/export') return send(200, { path: await savePackage(db.read(), action.org) })
+        if (req.url === '/api/directories') return send(200, await directories(action))
+        const result = db.update((d) => change(d, action, models))
+        if (action.type === 'cancel') queue.cancel(action.id)
+        queue.tick()
+        return send(200, { result, state: snapshot() })
+      }
+      send(404, { error: '路径无效。' })
+    } catch (e) {
+      send(400, { error: e.message })
+    }
+  })
+  await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve))
+  const timer = setInterval(queue.tick, 5000)
+  queue.tick()
+  console.log(url)
+  let exiting = false
+  async function close() {
+    if (exiting) return
+    exiting = true
+    clearInterval(timer)
+    await new Promise((resolve) => server.close(resolve))
+    await Promise.all([queue.stop(), screen.stop()])
+    db.close()
+  }
+  process.on('SIGTERM', close)
+  process.on('SIGINT', close)
+}
+async function call(method = 'status', action) {
+  const response = await fetch(url + '/api/' + method, {
+    headers,
+    signal: AbortSignal.timeout(3000),
+    ...(action ? { method: 'POST', body: JSON.stringify(action) } : {}),
+  })
+  const data = await response.json()
+  if (!response.ok) throw Error(data.error)
+  return data
+}
+async function main() {
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  if (cmd === 'login-off') return login(false, self, home, port)
+  if (cmd === 'login-on') {
+    check(
+      !existsSync(join(homedir(), 'Library', 'LaunchAgents', 'local.sinan.codex-council.plist')),
+      '已存在自启配置。更新前请先关闭自启。',
+    )
+    const status = await call().catch(() => null)
+    if (status?.service === 'codex-council') {
+      const state = await call('state')
+      check(
+        !state.jobs.some((j) => ['queued', 'running', 'stopping'].includes(j.status)),
+        '请等待当前任务结束后再切换自启。',
+      )
+      process.kill(status.pid, 'SIGTERM')
+      for (let i = 0; i < 60; i++) {
+        await wait(100)
+        try {
+          process.kill(status.pid, 0)
+        } catch {
+          break
+        }
+      }
+    }
+    login(true, self, home, port)
+    for (let i = 0; i < 60; i++) {
+      await wait(100)
+      if ((await call().catch(() => null))?.service === 'codex-council') return console.log(url)
+    }
+    throw Error('已写入自启配置，服务暂未就绪。请检查 service.log。')
+  }
+  if (cmd === 'serve') return serve()
+  if (cmd === 'start') {
+    const status = await call().catch(() => null)
+    if (status?.service === 'codex-council') return console.log(url)
+    const log = openSync(join(home, 'service.log'), 'a')
+    const env = { ...process.env }
+    for (const k of Object.keys(env)) if (k.startsWith('CODEX_') && k !== 'CODEX_HOME') delete env[k]
+    const child = spawn(process.execPath, [self, 'serve'], {
+      detached: true,
+      stdio: ['ignore', log, log],
+      cwd: home,
+      env,
+    })
+    closeSync(log)
+    child.unref()
+    for (let i = 0; i < 50; i++) {
+      await wait(100)
+      if ((await call().catch(() => null))?.service === 'codex-council') return console.log(url)
+      if (child.exitCode !== null) break
+    }
+    throw Error('未能启动。请查看 ' + join(home, 'service.log'))
+  }
+  if (cmd === 'stop') {
+    const result = await call()
+    check(
+      result.service === 'codex-council' && Number.isInteger(result.pid) && result.pid > 1,
+      '服务标识不匹配。',
+    )
+    process.kill(result.pid, 'SIGTERM')
+    return
+  }
+  if (cmd === 'brief') {
+    const s = await call('state')
+    const jobs = s.jobs.filter((j) => !process.argv[3] || j.id === process.argv[3]).slice(0, 12)
+    return console.log(
+      JSON.stringify(
+        {
+          orgs: s.orgs.map(({ id, name, rev, policy }) => ({ id, name, rev, policy })),
+          projects: s.projects,
+          jobs: jobs.map(
+            ({
+              id,
+              org,
+              project,
+              goal,
+              phase,
+              status,
+              steps,
+              message,
+              conflicts,
+              study,
+              sessions,
+              reflections,
+            }) => ({
+              id,
+              org,
+              project,
+              goal,
+              phase,
+              status,
+              message,
+              sessions: sessions?.map(({ role, threadId, turns, status }) => ({
+                role,
+                threadId,
+                turns,
+                status,
+              })),
+              reflections: reflections?.map(({ role, status, error }) => ({ role, status, error })),
+              conflicts: conflicts?.map(({ target, status, resolution }) => ({
+                target,
+                status,
+                resolution,
+              })),
+              study: study && {
+                selected: study.threads.length,
+                turns: study.turns,
+                scope: study.project,
+                mode: 'suggest',
+              },
+              report: steps.find((x) => x.phase === 'report')?.summary,
+              decision: s.events.find((e) => e.job === id)?.proposal,
+            }),
+          ),
+        },
+        null,
+        2,
+      ),
+    )
+  }
+  if (cmd === 'status') return console.log(JSON.stringify(await call('state'), null, 2))
+  if (cmd === 'act') {
+    const input = JSON.parse(process.argv[3] || readFileSync(0, 'utf8'))
+    const { result, state } = await call('action', input)
+    return console.log(JSON.stringify({ result, seq: state.seq }))
+  }
+  throw Error('node council.mjs start | serve | brief | status | act | stop | login-on | login-off')
+}
+main().catch((e) => {
+  console.error(e.message)
+  process.exitCode = 1
+})

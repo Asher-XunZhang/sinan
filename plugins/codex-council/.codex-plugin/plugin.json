@@ -1,0 +1,25 @@
+{
+  "name": "codex-council",
+  "version": "0.5.0",
+  "description": "司南 · 在本机编排 Codex 角色、项目维护、复核与组织调整。",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "司南 · Sinan",
+    "shortDescription": "管理跨项目团队、岗位经验和 CEO 汇报",
+    "category": "Productivity",
+    "brandColor": "#007567",
+    "composerIcon": "./assets/compass.svg",
+    "logo": "./assets/compass.svg",
+    "defaultPrompt": [
+      "打开司南组织图",
+      "查看司南各项目最近的维护结果",
+      "给司南创建一个三省六部组织"
+    ],
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ]
+  },
+  "mcpServers": "./.mcp.json"
+}

@@ -1,0 +1,291 @@
+import { hierarchy } from './hierarchy.mjs'
+import { item, chain } from './domain.mjs'
+import { executive } from './governance.mjs'
+import { bookFor } from './practice.mjs'
+import { related, priorityNames } from './relations.mjs'
+
+const report =
+  'summary 写明结果、核验依据和遗留，控制在 1000 字以内。无法完成或有待修复问题时 status=blocked，其余为 done。'
+const latest = (store, id) => item(store.read().jobs, id).steps
+export async function execute(store, id, stage, broker, signal) {
+  const s = store.read(),
+    j = item(s.jobs, id),
+    o = item(s.orgs, j.org),
+    p = item(s.projects, j.project)
+  const roles = j.snapshot,
+    team = { roles },
+    ceo = executive(team)
+  const lookup = (id) => item(roles, id)
+  const pm = j.manager ? lookup(j.manager) : null
+  // Membership and expiry were resolved once at claim, not when the model finishes.
+  const links = j.links || []
+  const members = new Set(links.filter((l) => l.kind === 'manage').map((l) => l.target))
+  const eligible = roles.filter((r) => r.id !== j.review && (!pm || (members.has(r.id) && r.id !== pm.id)))
+  const recent = s.jobs
+    .filter((x) => x.project === p.id && ['done', 'blocked'].includes(x.status))
+    .slice(0, 3)
+    .map((x) => [x.goal.slice(0, 300), x.status, x.steps.at(-1)?.summary.slice(0, 1000)])
+  const context = JSON.stringify({
+    项目: p.name,
+    维护目标: p.goal,
+    本轮任务: j.goal,
+    项目负责人: pm?.title || ceo.title,
+    优先级: priorityNames[j.priority ?? 1],
+    截止: j.deadline ? new Date(j.deadline).toISOString() : null,
+    阻塞其他工作: j.blocking,
+    近期汇报: recent,
+    允许写入: j.write,
+  })
+  const options = eligible.map((r) => {
+    const b = bookFor(o, r)
+    const last = b?.history.filter((x) => x.phase === 'work').slice(0, 8) || []
+    return {
+      id: r.id,
+      title: r.title,
+      duty: r.duty.slice(0, 320),
+      上级: r.parent,
+      模型: r.model,
+      档位: r.effort,
+      忙碌: s.jobs.some((x) => x.status === 'running' && x.actor === r.id),
+      近期执行: last.map((x) => [x.outcome, x.seconds, x.tokens]),
+      可复用方法:
+        b?.methods.filter(
+          (c) =>
+            !c.disabled && !c.replacedBy && c.phase === 'work' && (c.project === p.id || c.crossProject),
+        ).length || 0,
+    }
+  })
+  const progress = (branch) =>
+    JSON.stringify(
+      latest(store, id)
+        .filter((x) => !branch || x.branch === branch)
+        .map((x) => ({
+          已执行角色: x.role,
+          阶段: x.phase,
+          状态: x.status,
+          交付: x.summary.slice(0, 1800),
+          岗位手册: x.usedMethod ? '已复用' : '未复用',
+        })),
+    )
+  function arrange(who, task) {
+    const [actor, ...parents] = chain(team, who.id)
+    const targets = (kind) => related(links, actor.id, kind)
+    const primary = j.review === 'parent' ? parents[0]?.id : j.review === 'none' ? null : j.review
+    const reviews = [...new Set([primary, ...targets('review')].filter(Boolean))]
+    return {
+      actor,
+      parents,
+      task,
+      reviews,
+      mentors: targets('mentor'),
+      peers: targets('peer'),
+      auditors: targets('audit'),
+    }
+  }
+  async function deliver(who, task, meta, write, prior) {
+    const { actor, parents, reviews, mentors, peers, auditors } = arrange(who, task)
+    const subject = { ...meta, subject: actor.id }
+    let failed = false
+    const details = () => progress(meta.branch)
+    const scope = JSON.stringify({
+      本项执行人: actor.title,
+      具体工作: task,
+      专业上级: parents.map((x) => x.title),
+    })
+    for (const [phase, group, goal] of [
+      ['mentor', mentors, '为执行人提供只读技术指导、已知陷阱和验收建议。'],
+      ['peer', peers, '从协作岗位检查依赖和接口，给出建议，不代替执行人。'],
+    ])
+      for (const provider of group)
+        await stage(lookup(provider), phase, report + goal + scope + context, subject)
+    const handoffs = o.retired
+      .filter((x) => x.to === actor.id && x.projects?.includes(j.project))
+      .slice(-5)
+      .map((x) => [x.title, x.note])
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const result = await stage(
+        actor,
+        'work',
+        report +
+          (attempt === 2
+            ? '这是本项唯一一次返工。只修正复核指出的问题，保留已通过的部分。说明修复和验证结果。'
+            : '只执行分配给你的部分。') +
+          (write ? '可修改项目文件，保护已有改动，按需验证。' : '只读检查，不修改文件。') +
+          scope +
+          context +
+          '\n交接 ' +
+          JSON.stringify({ 交接: handoffs, 前置结果: prior }) +
+          '\n已有进展 ' +
+          details(),
+        { ...subject, write, attempt },
+      )
+      if (result.status !== 'done') {
+        return { status: 'blocked', summary: details() }
+      }
+      const previous = latest(store, id).findLast(
+        (x) => x.phase === 'work' && x.actor === actor.id && x.branch === meta.branch,
+      )
+      const candidate = previous.usedMethod
+      const practice = candidate && { when: candidate.when, how: candidate.how, verify: candidate.verify }
+      // All technical reviewers see the same delivery before any other review.
+      const delivered = details()
+      let retry = false,
+        stop = false
+      for (const reviewer of reviews) {
+        const review = await stage(
+          lookup(reviewer),
+          'review',
+          report +
+            '独立只读复核最新交付，核实证据，判断方法是否通用。' +
+            (attempt === 1
+              ? '若不通过但执行人能在原授权内自行修复，status 填 blocked，returnForCorrection 填 true，并明确指出如何修复和验证。缺少权限、外部依赖、无法核实等情形以及复核通过时均填 false。'
+              : '这是返工后的最终复核，不再退回。returnForCorrection 填 false。') +
+            JSON.stringify(practice || {}) +
+            scope +
+            context +
+            '\n' +
+            delivered,
+          { ...subject, attempt },
+        )
+        if (review.status === 'blocked') {
+          if (review.returnForCorrection === true && attempt === 1) retry = true
+          else stop = true
+        }
+      }
+      if (retry && !stop) continue
+      failed ||= stop
+      break
+    }
+    for (const auditor of auditors) {
+      const audit = await stage(
+        lookup(auditor),
+        'inspect',
+        report + '独立只读审计范围、风险与证据，如有问题指出阻塞项。' + scope + context + '\n' + details(),
+        subject,
+      )
+      failed ||= audit.status === 'blocked'
+    }
+    return { status: failed ? 'blocked' : 'done', summary: details() }
+  }
+  if (!pm && j.owner === 'auto')
+    return hierarchy({ j, ceo, options, context, stage, deliver, store, broker, signal })
+  let blocked = false
+  async function close(reason = '') {
+    const final = await stage(
+      ceo,
+      'report',
+      report +
+        '你是唯一对接用户的角色。根据以下实际执行、技术复核和项目验收记录汇总，不重复派工，不把受阻说成完成。岗位复盘将在你汇报后进行。' +
+        context +
+        '\n' +
+        progress() +
+        '\n' +
+        reason,
+    )
+    return reason || blocked ? 'blocked' : final.status
+  }
+  if (!eligible.length || (j.owner !== 'auto' && !eligible.some((r) => r.id === j.owner)))
+    return close('团队中没有获授权的执行人，可能是管理关系已到期或成员已移出。未执行项目操作。')
+  const lead = pm || ceo
+  const plan =
+    j.owner !== 'auto'
+      ? [{ role: j.owner, task: j.goal }]
+      : (
+          await broker.plan(j, new Set(eligible.map((r) => r.id)), () =>
+            stage(
+              lead,
+              'dispatch',
+              (pm ? '你受 CEO 授权，作为该项目的负责人拆解任务并协调依赖。' : '你负责分派工作。') +
+                '只从候选名单中按岗位选择 1 到 4 位成员依次执行。结合优先级、时限、当前负载、耗时、复核记录和模型开销做决定。每人至多一次，后续复核另行安排。assignments 的 role 为候选 id，task 为具体分工。候选为 ' +
+                JSON.stringify(options) +
+                '\n' +
+                context,
+            ),
+          )
+        ).assignments
+  if (
+    !Array.isArray(plan) ||
+    !plan.length ||
+    plan.length > 4 ||
+    new Set(plan.map((x) => x.role)).size !== plan.length
+  )
+    return close('派工列表无效，未执行项目操作。')
+  const assigned = new Set(plan.map((x) => x.role))
+  for (const part of plan) {
+    if (!eligible.some((r) => r.id === part.role) || !part.task?.trim())
+      return close('派工超出本项目授权或任务内容为空，未执行项目操作。')
+  }
+  for (const part of plan) {
+    const choices = options.filter(
+      (r) =>
+        !assigned.has(r.id) &&
+        links.some((l) => l.kind === 'delegate' && l.source === part.role && l.target === r.id),
+    )
+    if (!choices.length) continue
+    const decision = await stage(
+      lookup(part.role),
+      'delegate',
+      '只判断是否转交本项工作。默认自己执行，若候选岗位更合适，可转交一次。role 填自己或一个候选 id，reason 说明理由。' +
+        JSON.stringify({ 本人: part.role, 任务: part.task, 候选: choices }) +
+        context,
+      { subject: part.role },
+    )
+    if (decision.role !== part.role) {
+      if (!choices.some((x) => x.id === decision.role)) return close('转交超出本项目授权，未执行项目操作。')
+      assigned.add(decision.role)
+      part.issuer = lookup(part.role)
+      part.role = decision.role
+    }
+  }
+  const planned = plan.map((part) => arrange(lookup(part.role), part.task))
+  if (pm && planned.some((x) => x.reviews.includes(pm.id)))
+    return close('项目负责人同时是技术复核人。请另选技术复核人，职责分开后再执行。')
+  for (const part of plan) {
+    const target = lookup(part.role)
+    const branch = '1.' + (plan.indexOf(part) + 1)
+    const permitted = j.write && part.write !== false
+    const result = await broker
+      .request({
+        j,
+        stage,
+        signal,
+        manager: part.issuer || lead,
+        target,
+        branch,
+        task: part.task,
+        write: permitted,
+        prior: [],
+        via: part.issuer ? '授权委派' : pm ? '项目管理' : '指定岗位',
+        reach: new Set(),
+        alternatives:
+          part.issuer || j.owner !== 'auto'
+            ? []
+            : eligible.filter(
+                (r) => !assigned.has(r.id) && !arrange(r, part.task).reviews.includes(lead.id),
+              ),
+        run: (actor, task, prior, conflictId) =>
+          deliver(
+            actor,
+            task,
+            { conflictId, branch, task, assignedBy: (part.issuer || lead).id },
+            permitted,
+            prior,
+          ),
+      })
+      .catch(() => ({ status: 'blocked' }))
+    blocked ||= result.status === 'blocked'
+  }
+  if (pm) {
+    const result = await stage(
+      pm,
+      'accept',
+      report +
+        '你负责项目验收。只读核对全部业务目标、进度、依赖和未解决项，给出各成员可改进的具体建议。技术复核或审计有阻塞时不可判通过。' +
+        context +
+        '\n' +
+        progress(),
+    )
+    blocked ||= result.status === 'blocked'
+  }
+  return close()
+}

@@ -1,0 +1,228 @@
+import { bookFor, focus } from './practice.mjs'
+import { restructure, scopes } from './matrix.mjs'
+import { uid } from './templates.mjs'
+import { check, item, chain, log, pending } from './domain.mjs'
+
+export const executive = (o) => o.roles.find((x) => !x.parent)
+export const seats = (o) => o.roles.filter((x) => x.voter && x.parent)
+export function available(o, s) {
+  return !s.jobs.some((j) => j.org === o.id && j.kind === 'work' && pending(j) && j.status !== 'queued')
+}
+export function validateSeats(o) {
+  check(o.policy.mode === 'off' || seats(o).length >= 2, '需要至少两位独立决策者。')
+}
+function text(value, max) {
+  check(typeof value === 'string' && value.trim() && value.length <= max, '岗位或交接说明缺失或过长。')
+  return value.trim()
+}
+function mapping(s, o) {
+  return scopes(s, o).map(({ id, name, owner, review, manager, shared, detached }) => ({
+    id,
+    name,
+    owner,
+    review,
+    manager,
+    shared,
+    detached,
+  }))
+}
+export function prepare(s, o, plan, models) {
+  const ceo = executive(o)
+  const changes = [],
+    departures = []
+  const proposed = [structuredClone(ceo)]
+  const roster = plan.roster
+  check(Array.isArray(roster) && roster.length < 200, '提案人数不符合要求。')
+  const before = new Map(o.roles.map((r) => [r.id, r]))
+  const ids = new Map([[ceo.id, ceo.id]])
+  for (const r of roster) {
+    check(!ids.has(r.id), '提案中角色重复。')
+    if (before.has(r.id)) ids.set(r.id, r.id)
+    else {
+      check(/^new-[A-Za-z0-9_-]{1,30}$/.test(r.id), '新增角色编号无效。')
+      ids.set(r.id, uid())
+    }
+  }
+  for (const r of roster) {
+    const old = before.get(r.id),
+      id = ids.get(r.id),
+      parent = ids.get(r.parent)
+    check(parent && parent !== id, '提案中上级无效。')
+    const title = text(r.title, 36),
+      duty = text(r.duty, 2000)
+    const next = { id, parent, title, duty, model: r.model, effort: r.effort, voter: !!r.voter }
+    if (!old || old.model !== r.model || old.effort !== r.effort) {
+      const model = models.find((x) => x.name === r.model)
+      check(
+        (!r.model || model) && (!r.effort || model?.levels.includes(r.effort)),
+        '提案指定了不可用的模型或档位。',
+      )
+    }
+    const modified = !old || Object.keys(next).some((k) => next[k] !== old[k])
+    if (modified) {
+      check(!old?.pinned, '不能更改锁定的角色。')
+      changes.push((old ? '调整 ' + old.title + ' → ' : '新增 ') + title)
+    }
+    proposed.push({
+      ...old,
+      ...next,
+      face: old?.face ?? proposed.length % 10,
+      pos: modified ? null : old.pos,
+    })
+  }
+  check(new Set(proposed.map((x) => x.title)).size === proposed.length, '同岗位请用编号区分角色。')
+  const temp = { ...o, roles: proposed }
+  check(seats(temp).length >= 2, '需要保留至少两位独立决策者。')
+  for (const r of proposed) chain(temp, r.id)
+  for (const r of o.roles)
+    if (!ids.has(r.id)) {
+      check(!r.pinned, '不能撤掉锁定的角色。')
+      const hand = item(plan.handoffs, r.id)
+      const successor = item(proposed, ids.get(hand.to))
+      const projects = s.projects
+        .filter(
+          (p) =>
+            p.org === o.id &&
+            (p.owner === r.id ||
+              p.manager === r.id ||
+              o.links.some(
+                (l) => (!l.project || l.project === p.id) && (l.source === r.id || l.target === r.id),
+              ) ||
+              p.review === r.id ||
+              s.jobs.some((j) => j.project === p.id && j.steps.some((st) => st.actor === r.id))),
+        )
+        .map((p) => p.id)
+      departures.push({
+        ...r,
+        projects,
+        to: successor.id,
+        successor: successor.title,
+        note: text(hand.note, 1500),
+        at: Date.now(),
+      })
+      changes.push('交接 ' + r.title + ' → ' + successor.title)
+    }
+  check(departures.length === plan.handoffs.length, '交接名单与离岗名单不一致。')
+  const transfer = (id) => departures.find((x) => x.id === id)?.to || id
+  const projects = mapping(s, o).map((x) => ({
+    ...x,
+    owner: transfer(x.owner),
+    review: transfer(x.review),
+    manager: transfer(x.manager),
+  }))
+  for (const p of projects) check(p.owner !== p.review, '交接后执行人和复核人冲突。')
+  const links = restructure(o, proposed, projects, ids, transfer, plan.relations || [], changes)
+  const methods = []
+  for (const m of plan.methods || []) {
+    const r = item(proposed, ids.get(m.role))
+    check(Object.hasOwn(focus, m.phase) && m.reference?.turn, '方法缺少适用阶段或出处。')
+    const draft = {
+      id: uid(),
+      actor: r.id,
+      phase: m.phase,
+      project: m.scope,
+      when: text(m.when, 280),
+      how: text(m.how, 280),
+      verify: text(m.verify, 280),
+      reference: m.reference,
+    }
+    const existing = [...(bookFor(o, r)?.methods || []), ...methods.filter((x) => x.actor === r.id)]
+    if (existing.some((c) => c.phase === m.phase && c.how === draft.how && c.when === draft.when)) continue
+    check(existing.length < 32, '岗位手册已满，请先整理已有方法。')
+    methods.push(draft)
+    changes.push(r.title + ' · 候选方法「' + draft.when + '」')
+  }
+  return { changes, roles: proposed, departures, projects, links, methods }
+}
+function enact(s, o, plan) {
+  check(available(o, s), '请在运行中的项目任务结束后再重组。')
+  // A historical vote must not alias the live roster when the next UI edit is committed.
+  o.roles = structuredClone(plan.roles)
+  o.links = structuredClone(plan.links || [])
+  o.retired.push(...structuredClone(plan.departures))
+  const projects = scopes(s, o)
+  for (const p of projects) Object.assign(p, item(plan.projects, p.id))
+  for (const j of s.jobs.filter((j) => j.org === o.id && j.status === 'queued' && j.kind === 'work')) {
+    const p = item(projects, j.project)
+    j.owner = plan.departures.find((x) => x.id === j.owner)?.to || j.owner
+    if (!o.roles.some((r) => r.id === j.owner) || j.owner === p.review) j.owner = p.owner
+    j.review = p.review
+  }
+  o.rev++
+}
+export function applyPlan(s, o, event) {
+  check(o.rev === event.revision, '组织已变化，请重新复盘。')
+  const undo = {
+    event: event.id,
+    rev: o.rev + 1,
+    roles: o.roles,
+    links: o.links,
+    retired: o.retired.length,
+    projects: mapping(s, o),
+  }
+  enact(s, o, event.plan)
+  undo.methods = []
+  for (const m of event.plan.methods || []) {
+    const r = item(o.roles, m.actor)
+    o.books ??= {}
+    const b = (o.books[r.id] = bookFor(o, r) || {
+      duty: r.duty,
+      methods: [],
+      runs: 0,
+      blocked: 0,
+      seconds: 0,
+      history: [],
+    })
+    check(b.methods.length < 32, '岗位手册已满，请重新复盘。')
+    b.methods.unshift({
+      ...structuredClone(m),
+      good: 0,
+      bad: 0,
+      verified: 0,
+      streak: 0,
+      version: 1,
+      last: Date.now(),
+      candidate: true,
+    })
+    undo.methods.push(m.id)
+  }
+  o.undo = undo
+  event.proposal = 'accepted'
+  event.applied = Date.now()
+}
+export function rollback(s, o, event) {
+  const u = o.undo
+  check(u && u.event === event.id && o.rev === u.rev, '配置已变动，无法覆盖后续编辑。')
+  enact(s, o, { roles: u.roles, links: u.links, projects: u.projects, departures: [] })
+  for (const b of Object.values(o.books || {}))
+    b.methods = b.methods.filter((m) => !u.methods?.includes(m.id))
+  o.retired.length = u.retired
+  delete o.undo
+  event.undone = true
+  log(s, o, '撤销组织决议，恢复此前的分工。')
+}
+export function assess(s, j, plan, models) {
+  const o = item(s.orgs, j.org)
+  const votes = j.steps.filter((x) => x.phase === 'vote' || x.phase === 'propose')
+  const yes = votes.filter((x) => x.approve).length
+  const extra = {
+    job: j.id,
+    reason: plan.reason,
+    source: j.study ? '对话复盘' : '集体决策',
+    citations: plan.citations,
+    votes: votes.map((v) => ({ title: v.role, approve: v.approve, summary: v.summary })),
+  }
+  if (o.rev !== j.revision) return log(s, o, '配置已变化，未调整。', extra)
+  if (plan.keep) return log(s, o, '维持现有分工', extra)
+  if (yes < 2 || yes <= seats(o).length / 2) return log(s, o, '未获得过半支持，维持现有分工。', extra)
+  const prepared = prepare(s, o, plan, models)
+  if (!prepared.changes.length) return log(s, o, '维持现有分工', extra)
+  const event = log(s, o, prepared.changes.join(' · '), {
+    ...extra,
+    revision: o.rev,
+    proposal: 'pending',
+    plan: prepared,
+  })
+  if (j.mode === 'auto' && o.policy.mode === 'auto') applyPlan(s, o, event)
+  return event
+}

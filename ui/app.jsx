@@ -1,0 +1,630 @@
+import { Sessions } from './sessions'
+import { Briefs, Copy } from './briefs'
+import { Coordination, StudyResult, decisionState, methodsOnly } from './coordination'
+import { request, headers } from './request'
+import { ConfirmButton } from './common'
+import React, { useEffect, useState, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Network,
+  Download,
+  Upload,
+  FolderKanban,
+  Send,
+  ChevronDown,
+  Plus,
+  Check,
+  Settings2,
+  Pencil,
+  BriefcaseBusiness,
+  Scale,
+  FolderOpen,
+  Play,
+  Pause,
+  Clock3,
+  History,
+  Undo2,
+  ArrowUpRight,
+} from 'lucide-react'
+import { priorityNames, teamFor } from '../plugins/codex-council/lib/relations.mjs'
+import Graph from './graph'
+import { Forms } from './forms'
+import { Face, phases, statuses, fmt, level, IconBtn, modeName } from './common'
+import './style.css'
+const tabs = [
+  ['graph', '组织架构', Network],
+  ['office', 'CEO 办公室', BriefcaseBusiness],
+  ['projects', '项目', FolderKanban],
+  ['events', '组织决议', Scale],
+]
+function Job({ j, act, events, nav, o, projects }) {
+  const report = j.steps.find((x) => x.phase === 'report')
+  const decision = events.find((e) => e.job === j.id)
+  return (
+    <article className="entry">
+      <div className="between">
+        <div className="inline">
+          <span className={'status ' + j.status}>{statuses[j.status]}</span>
+          {j.projectName || '组织讨论'} · {j.source}
+        </div>
+        <time>{fmt(j.created)}</time>
+      </div>
+      <h3>
+        {j.study && j.goal === '根据已选对话审议组织分工与岗位方法。'
+          ? '团队分工和工作方法有哪些可以改进？'
+          : j.goal}
+      </h3>
+      {j.study && <StudyResult {...{ j, e: decision, o, projects }} />}
+      {j.kind === 'work' && (
+        <small>
+          {priorityNames[j.priority ?? 1]}优先级 {j.blocking ? ' · 阻塞其他工作' : ''}
+          {j.deadline ? ' · 截止 ' + fmt(j.deadline) : ''}
+        </small>
+      )}
+      {report && (
+        <div className="report">
+          <b>{j.study ? 'CEO 复盘结论（表决时）' : 'CEO 汇报'}</b>
+          <p>
+            <Copy>{report.summary}</Copy>
+          </p>
+        </div>
+      )}
+      <Coordination cases={j.conflicts} />
+      {decision && (
+        <button className="textlink" onClick={() => nav('events')}>
+          {j.study
+            ? '查看表决和建议'
+            : decision.undone
+              ? '决议已撤销'
+              : decision.proposal === 'accepted'
+                ? '组织调整已生效'
+                : decision.proposal === 'pending'
+                  ? '待采纳的组织方案'
+                  : '查看决议'}{' '}
+          <ArrowUpRight />
+        </button>
+      )}
+      {j.message && <p className="issue">{j.message}</p>}
+      {['running', 'queued'].includes(j.status) && (
+        <div className="between">
+          <div className="live-tasks">
+            {j.live?.length ? (
+              j.live.map((x) => (
+                <div key={x.key} title={x.task}>
+                  <span>{phases[x.phase]}</span>
+                  {x.route?.length ? x.route.join(' → ') : x.role}
+                  {x.route && x.route.at(-1) !== x.role ? ' · ' + x.role : ''}
+                </div>
+              ))
+            ) : (
+              <span>
+                {j.status === 'queued'
+                  ? '等待调度'
+                  : j.reflectionCount
+                    ? '正在归档会话'
+                    : j.study
+                      ? '读取选中对话'
+                      : '正在协调'}
+              </span>
+            )}
+          </div>
+          <button className="btn" onClick={() => act({ type: 'cancel', id: j.id })}>
+            取消任务
+          </button>
+        </div>
+      )}
+      {j.status === 'interrupted' && (
+        <ConfirmButton
+          className="btn"
+          question={'已核对旧进程 ' + (j.pid || '') + ' 和目录，可以继续派工？'}
+          onConfirm={() => act({ type: 'resolve', id: j.id })}
+        >
+          解除占用
+        </ConfirmButton>
+      )}
+      <Sessions j={j} />
+      {!!j.steps.length && (
+        <details>
+          <summary>内部协作 · {j.steps.length} 个步骤</summary>
+          {j.steps.map((x, i) => (
+            <div className="step" key={i}>
+              <b>
+                {x.attempt === 2 ? (x.phase === 'work' ? '返工' : '再次复核') : phases[x.phase]} · {x.role}{' '}
+                {typeof x.approve === 'boolean' ? (x.approve ? '✓ 赞成' : '反对') : ''}
+              </b>
+              <small>
+                {x.model || '默认模型'} / {level[x.effort]} · {(x.duration / 1000).toFixed(1)} 秒
+                {x.tokens ? ' · ' + x.tokens.toLocaleString() + ' tokens' : ''}
+              </small>
+              {x.threadId && (
+                <small title={x.threadId}>
+                  会话 {x.threadId.slice(-8)} · 第 {x.round} 轮
+                </small>
+              )}
+              {!!x.contextSteps?.length && <small>接续本任务第 {x.contextSteps.join('、')} 步的记录</small>}
+              {!!x.route?.length && (
+                <small className="route">
+                  {x.branch}　{x.route.join(' → ')}
+                  {x.via && x.via !== '直属' ? ' · ' + x.via : ''}
+                </small>
+              )}
+              {x.assignments?.map((a) => (
+                <p key={a.role} className="assigned">
+                  <b>{a.title || a.role}</b>　<Copy>{a.task}</Copy>
+                  {a.dependencies?.length ? ' · 等待 ' + a.dependencies.join('、') : ''}
+                </p>
+              ))}
+              {x.deliveries
+                ?.filter((d) => d.status === 'blocked')
+                .map((d, n) => (
+                  <p key={n} className="issue">
+                    {d.role} · <Copy>{d.summary}</Copy>
+                  </p>
+                ))}
+              <p>
+                <Copy>{x.summary}</Copy>
+              </p>
+            </div>
+          ))}
+        </details>
+      )}
+    </article>
+  )
+}
+function Decision({ e, o, act }) {
+  const state = decisionState(e, o)
+  const only = methodsOnly(e)
+  const undo =
+    !e.undone &&
+    ((e.linkEdit && e.revision === o.rev) ||
+      (e.from && o.roles.some((r) => r.lastMove === e.id)) ||
+      (o.undo?.event === e.id && o.undo.rev === o.rev))
+  return (
+    <article className="entry">
+      <div className="between">
+        <div className="inline">
+          {e.source || '手动'} {state && <span className="status">{state}</span>}
+        </div>
+        <time>{fmt(e.at)}</time>
+      </div>
+      <h3>{only ? '建议试用 ' + e.plan.methods.length + ' 条岗位方法，组织架构不变' : e.message}</h3>
+      {e.reason && (
+        <p>
+          <Copy>{e.reason}</Copy>
+        </p>
+      )}
+      {e.citations?.map((c) => (
+        <small key={c.turn} className="route" title={c.turn}>
+          依据 · {c.title} · {c.turn.slice(-8)}
+        </small>
+      ))}
+      {e.plan?.methods?.map((m) => (
+        <div className="learning" key={m.id}>
+          <b>
+            {e.plan.roles.find((x) => x.id === m.actor)?.title} · {phases[m.phase]} · 待验证
+          </b>
+          <p>
+            <b>适用情况</b>　<Copy>{m.when}</Copy>
+          </p>
+          <p>
+            <b>做法</b>　<Copy>{m.how}</Copy>
+          </p>
+          <p>
+            <b>怎么验证</b>　<Copy>{m.verify}</Copy>
+          </p>
+          <small title={m.reference.turn}>
+            来自「{m.reference.title}」 · {m.reference.turn.slice(-8)}
+          </small>
+        </div>
+      ))}
+      {e.votes && (
+        <details>
+          <summary>
+            {e.votes.filter((v) => v.approve).length} / {e.votes.length} 赞成 · 查看表决和交接
+          </summary>
+          {e.votes.map((v, i) => (
+            <p key={i}>
+              <b>
+                {v.title} · {v.approve ? '赞成' : '反对'}
+              </b>
+              <br />
+              <Copy>{v.summary}</Copy>
+            </p>
+          ))}
+          {e.plan?.departures.map((x) => (
+            <p key={x.id}>
+              <b>
+                {x.title} → {x.successor}
+              </b>
+              <br />
+              <Copy>{x.note}</Copy>
+            </p>
+          ))}
+          {e.plan?.roles.map((x) => (
+            <p key={x.id}>
+              <b>{x.title}</b> · {e.plan.roles.find((r) => r.id === x.parent)?.title || '用户'} · {x.model}{' '}
+              / {level[x.effort]}
+              {x.voter ? ' · 决策成员' : ''}
+              <br />
+              {x.duty}
+            </p>
+          ))}
+        </details>
+      )}
+      {state === '待采纳' && (
+        <div className="group">
+          <button
+            className="btn primary"
+            onClick={() => act({ type: 'decide', id: e.id, accept: true }, '决议已生效')}
+          >
+            采纳方案
+          </button>
+          <button className="btn" onClick={() => act({ type: 'decide', id: e.id, accept: false })}>
+            放弃
+          </button>
+        </div>
+      )}
+      {undo && (
+        <button className="btn" onClick={() => act({ type: 'undo', id: e.id }, '调整已撤销')}>
+          <Undo2 />
+          撤销调整
+        </button>
+      )}
+    </article>
+  )
+}
+function Pages({ tab, nav, o, projects, jobs, events, open, act }) {
+  const office = tab === 'office',
+    decisions = tab === 'events'
+  const [filter, choose] = useState('')
+  const list = office ? jobs.filter((j) => !filter || j.project === filter) : decisions ? events : projects
+  return (
+    <main className="page">
+      <section className="content">
+        <div className="between title">
+          <h1>{tabs.find((t) => t[0] === tab)[1]}</h1>
+          {office ? (
+            <select aria-label="筛选项目" value={filter} onChange={(e) => choose(e.target.value)}>
+              <option value="">全部任务</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          ) : decisions ? (
+            <div className="group decisions-actions">
+              <button className="btn" onClick={() => open('study')}>
+                <History />
+                从对话复盘
+              </button>
+              <button className="btn" onClick={() => open('policy')}>
+                <Settings2 />
+                {modeName[o.policy.mode]}
+              </button>
+            </div>
+          ) : (
+            <button className="btn" onClick={() => open('project')}>
+              <Plus />
+              接入项目
+            </button>
+          )}
+        </div>
+        {office && (
+          <div className="intro">
+            <Face r={o.roles[0]} size={52} />
+            <div>
+              <h3>{o.roles[0].title}</h3>
+              <p>交代目标后，在这里查看 CEO 的汇报和需要你决定的事项。</p>
+            </div>
+          </div>
+        )}
+        {decisions && (
+          <div className="between intro">
+            <div>
+              <h3>{o.roles.filter((r) => r.voter).length} 位决策者</h3>
+              <p>方案需至少两人赞成，并获得过半数支持。对话复盘只提建议，采纳后才生效。</p>
+            </div>
+            <button className="btn" onClick={() => open('send', { kind: 'audit' })}>
+              发起讨论
+            </button>
+          </div>
+        )}
+        {!list.length && (
+          <div className="empty">
+            {office ? <BriefcaseBusiness /> : decisions ? <History /> : <FolderOpen />}
+            <h2>{office ? '还没有任务' : decisions ? '暂无调整记录' : '接入第一个项目'}</h2>
+            <p>
+              {decisions
+                ? '组织提案、表决和人员调整会保留在这里。'
+                : projects.length
+                  ? '可以让 CEO 安排一次维护，或发起组织讨论。'
+                  : '选择本机目录、维护目标和执行周期。'}
+            </p>
+            {!decisions && (
+              <button className="btn primary" onClick={() => open(projects.length ? 'send' : 'project')}>
+                {projects.length ? '交给 CEO' : '接入项目'}
+              </button>
+            )}
+          </div>
+        )}
+        {list.map((p) =>
+          office ? (
+            <Job key={p.id} o={o} projects={projects} j={p} act={act} events={events} nav={nav} />
+          ) : decisions ? (
+            <Decision key={p.id} e={p} act={act} o={o} />
+          ) : (
+            <article key={p.id} className="entry project">
+              <div className="between">
+                <h2>{p.name}</h2>
+                <IconBtn title="项目设置" onClick={() => open('project', p)}>
+                  <Settings2 />
+                </IconBtn>
+              </div>
+              <small>{p.directory}</small>
+              <p>{p.goal}</p>
+              <div className="inline">
+                <Clock3 />
+                {!p.interval ? '手动' : p.paused ? '周期已暂停' : '下次 ' + fmt(p.next)} ·{' '}
+                {p.manager
+                  ? o.roles.find((r) => r.id === p.manager)?.title +
+                    ' 负责 · ' +
+                    teamFor(o.links, p).length +
+                    ' 位成员'
+                  : o.roles.find((r) => r.id === p.owner)?.title || 'CEO 逐级派工'}{' '}
+                · {priorityNames[p.priority ?? 1]}优先级 · {p.write ? '允许写入' : '只读'}
+              </div>
+              <div className="group">
+                <button className="btn" onClick={() => open('send', { id: p.id, goal: p.goal })}>
+                  <Play />
+                  运行一次
+                </button>
+                {!!p.interval && (
+                  <button className="btn" onClick={() => act({ type: 'pause', id: p.id })}>
+                    {p.paused ? <Play /> : <Pause />}
+                    {p.paused ? '恢复周期' : '暂停周期'}
+                  </button>
+                )}
+                <ConfirmButton
+                  className="danger"
+                  question="移除项目及维护计划？目录和历史记录会保留。"
+                  onConfirm={() => act({ type: 'archive', id: p.id })}
+                >
+                  移除
+                </ConfirmButton>
+              </div>
+            </article>
+          ),
+        )}
+      </section>
+    </main>
+  )
+}
+function App() {
+  const [state, set] = useState(null),
+    [tab, nav] = useState(() => {
+      const requested = new URLSearchParams(window.location.search).get('tab')
+      return tabs.some(([key]) => key === requested) ? requested : 'graph'
+    }),
+    [orgId, pick] = useState(() => {
+      try {
+        return localStorage.getItem('org')
+      } catch {
+        return null
+      }
+    })
+  const [menu, expand] = useState(false),
+    [dialog, modal] = useState(null),
+    [toast, flash] = useState(''),
+    [online, connected] = useState(true)
+  const picker = useRef()
+  const timer = useRef(),
+    seq = useRef(-1)
+  function notify(msg) {
+    flash(msg)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => flash(''), 4200)
+  }
+  const accept = (s) => {
+    if (s.seq >= seq.current) {
+      seq.current = s.seq
+      set(s)
+    }
+  }
+  async function load() {
+    try {
+      const res = await request('/api/state', {
+        headers: { ...headers, 'If-None-Match': '"' + seq.current + '"' },
+      })
+      if (res.status !== 304) {
+        if (!res.ok) throw Error()
+        accept(await res.json())
+      }
+      connected(true)
+    } catch {
+      connected(false)
+    }
+  }
+  useEffect(() => {
+    load()
+    const interval = setInterval(load, 3600)
+    function keys(e) {
+      if (e.key === 'Escape') {
+        modal(null)
+        expand(false)
+      }
+    }
+    document.addEventListener('keydown', keys)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('keydown', keys)
+    }
+  }, [])
+  if (!state)
+    return <div className="empty">{online ? '正在连接司南…' : '服务未连接，请重新启动司南。'}</div>
+  const o = state.orgs.find((x) => x.id === orgId) || state.orgs[0]
+  const filter = (rows) => rows.filter((x) => x.org === o.id)
+  const projects = filter(state.projects),
+    jobs = filter(state.jobs),
+    events = filter(state.events)
+  function selectOrg(id) {
+    pick(id)
+    try {
+      localStorage.setItem('org', id)
+    } catch {}
+    nav('graph')
+    expand(false)
+  }
+  function open(type, data = {}) {
+    expand(false)
+    modal({ type, data, rev: o.rev })
+  }
+  async function act(action, msg) {
+    try {
+      const response = await request('/api/action', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ org: o.id, rev: dialog?.rev ?? o.rev, ...action }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw Error(result.error)
+      accept(result.state)
+      if (msg) notify(msg)
+      return result.result ?? true
+    } catch (e) {
+      notify(e.message)
+      load()
+      return false
+    }
+  }
+  async function transfer(file) {
+    expand(false)
+    try {
+      if (file?.size > 16 * 1024 * 1024) throw Error('组织包过大。')
+      const body = file ? await file.text() : JSON.stringify({ org: o.id })
+      if (file)
+        try {
+          JSON.parse(body)
+        } catch {
+          throw Error('请选择有效的 .sinan.json 组织包。')
+        }
+      const res = await request(file ? '/api/import' : '/api/export', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body,
+      })
+      const data = await res.json()
+      if (!res.ok) throw Error(data.error)
+      if (file) {
+        accept(data.state)
+        selectOrg(data.result)
+        const org = data.state.orgs.find((x) => x.id === data.result)
+        notify('已导入「' + org.name + '」' + (org.bindings?.length ? '，请在接入项目时绑定目录。' : ''))
+      } else notify('已导出到 ' + data.path)
+    } catch (e) {
+      notify(e.message)
+    }
+  }
+  const props = { o, jobs, projects, events, open, act, notify, nav, tab }
+  return (
+    <div className="shell" onClick={() => expand(false)}>
+      <header>
+        <div className="left">
+          <img src={window.sinanLogo || '/compass.svg'} alt="" />
+          <strong>司南</strong>
+          <i />
+          <div className="menu" onClick={(e) => e.stopPropagation()}>
+            <button className="orgname" onClick={() => expand(!menu)}>
+              {o.name}
+              <ChevronDown />
+            </button>
+            <input
+              type="file"
+              hidden
+              ref={picker}
+              aria-label="导入组织文件"
+              accept=".json,application/json"
+              onChange={(e) => {
+                const file = e.target.files[0]
+                e.target.value = ''
+                if (file) transfer(file)
+              }}
+            />
+            {menu && (
+              <div className="results">
+                {state.orgs.map((x) => (
+                  <button key={x.id} onClick={() => selectOrg(x.id)}>
+                    {x.name}
+                    {x.id === o.id && <Check />}
+                  </button>
+                ))}
+                <button onClick={() => open('rename')}>
+                  <Pencil />
+                  修改名称
+                </button>
+                <button onClick={() => open('create')}>
+                  <Plus />
+                  新建组织
+                </button>
+                <button onClick={() => transfer()}>
+                  <Download />
+                  导出组织与手册
+                </button>
+                <button
+                  onClick={() => {
+                    expand(false)
+                    picker.current.click()
+                  }}
+                >
+                  <Upload />
+                  导入组织与手册
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+        <nav>
+          {tabs.map(([key, t, Icon]) => (
+            <button key={key} className={tab === key ? 'on' : ''} onClick={() => nav(key)}>
+              <Icon />
+              {t}
+              {key === 'events' && events.some((e) => e.proposal === 'pending' && e.revision === o.rev) && (
+                <b />
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="right">
+          <span className={'connection ' + (online ? '' : 'bad')}>
+            <i />
+            {online ? '服务在线' : '离线'}
+          </span>
+          <button className="btn primary" onClick={() => open('send')}>
+            <Send />
+            交给 CEO
+          </button>
+        </div>
+      </header>
+      <Briefs org={o.id} key={o.id}>
+        {tab === 'graph' ? <Graph key={o.id} {...props} /> : <Pages key={o.id + tab} {...props} />}
+        {dialog && (
+          <Forms
+            key={dialog.type}
+            {...props}
+            dialog={dialog}
+            models={state.models}
+            navigate={nav}
+            selectOrg={selectOrg}
+            close={() => modal(null)}
+          />
+        )}
+      </Briefs>
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')).render(<App />)
