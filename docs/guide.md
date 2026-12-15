@@ -21,7 +21,7 @@
 
 在「新建组织」选「空白组织」，先填写最高负责人的名称和职责。点「添加角色」，新角色默认向当前选中的角色汇报。可以改选直属上级，也可以指定模型、推理档位，设置是否参与表决，或锁定角色。通过「编辑角色」切换岗位，最后点「保存」一起创建。
 
-点「查看示例」可直接阅读和修改四份内置模板。选「空白组织」后也能点「编辑 YAML」或导入 UTF-8 编码的 `.yaml`、`.yml` 文件。点「应用到表单」后再检查角色，点「保存」才会创建组织。
+点「查看示例」可直接阅读和修改四份内置模板。点击「恢复默认示例」会把编辑器内容恢复成随版本提供的原文，写错 YAML 时也能恢复。继续编辑前可点「撤销恢复」找回刚才的草稿。恢复只改编辑器，点「应用到表单」才会更新角色表单。选「空白组织」后也能点「编辑 YAML」或导入 UTF-8 编码的 `.yaml`、`.yml` 文件。点「应用到表单」后再检查角色，点「保存」才会创建组织。
 
 [公司](../plugins/codex-council/templates/company.yaml) · [政府](../plugins/codex-council/templates/government.yaml) · [王朝](../plugins/codex-council/templates/dynasty.yaml) · [军队](../plugins/codex-council/templates/military.yaml)
 

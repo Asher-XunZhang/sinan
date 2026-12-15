@@ -50,14 +50,14 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
   const picker = useRef()
   const [editor, show] = useState(null)
   const [saved, retain] = useState(null)
-  function useDefinition(result, source) {
+  function useDefinition(result, source, backup) {
     const next = draft(result)
     const nextName = result.name || name
     update(next)
     pick(result.roles.findIndex((r) => r.parent === null))
     setName(nextName)
     choose('blank')
-    retain({ source, data: next, name: nextName })
+    retain({ source, data: next, name: nextName, backup })
     fail('')
     show(null)
   }
@@ -187,6 +187,7 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
               onClick={() =>
                 show({
                   label: '编辑模板 YAML',
+                  backup: saved?.backup,
                   initial:
                     (saved?.data === data && saved?.name === name && saved?.source) ||
                     stringify(documentFor(data, name), { lineWidth: 0 }),

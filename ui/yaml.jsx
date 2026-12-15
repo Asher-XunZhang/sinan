@@ -51,6 +51,7 @@ export function YamlEditor({
   open,
   act,
   initial,
+  backup,
   template,
   label,
   onUse,
@@ -71,6 +72,14 @@ export function YamlEditor({
   const json = !!targets || output === 'json',
     full = output === 'yaml'
   const dirty = original !== source
+  const example = template ? original : backup
+  const [beforeReset, setBeforeReset] = useState()
+  function restoreExample() {
+    const undo = beforeReset !== undefined
+    update(undo ? beforeReset : example)
+    if (!undo) setBeforeReset(source)
+    if (editor.current) editor.current.scrollTop = editor.current.scrollLeft = 0
+  }
   const deferred = useDeferredValue(source)
   const info = useMemo(() => inspect(deferred, output, models), [deferred, output, models])
   const disabled = busy || (!json && (source === undefined || source !== deferred || !info.data))
@@ -89,6 +98,7 @@ export function YamlEditor({
     }
   }, [o.id, output, original, template])
   function update(value) {
+    setBeforeReset(undefined)
     edit((prev) => ({ ...prev, [output]: value }))
     fail('')
   }
@@ -127,7 +137,7 @@ export function YamlEditor({
   }
   function apply() {
     return submit(async () => {
-      if (onUse) return onUse(info.data, source)
+      if (onUse) return onUse(info.data, source, example)
       if (full) return importBundle(JSON.stringify(info.data))
       const definition = { ...info.data, name: info.data.name || o.name }
       if (await act({ type: 'applyTemplate', definition }, '组织已更新，可在组织决议中撤销。')) close()
@@ -189,11 +199,30 @@ export function YamlEditor({
                     : '请检查内容'}
               </b>
               {info.data && <span>· {info.data.links?.length || 0} 条关系</span>}
-              {dirty && (
-                <button type="button" className="textlink" onClick={() => update(original)}>
+              {template || backup !== undefined ? (
+                <button
+                  type="button"
+                  className="textlink"
+                  disabled={
+                    busy || example === undefined || (source === example && beforeReset === undefined)
+                  }
+                  onClick={restoreExample}
+                >
                   <RotateCcw />
-                  还原
+                  {beforeReset === undefined ? '恢复默认示例' : '撤销恢复'}
                 </button>
+              ) : (
+                dirty && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="textlink"
+                    onClick={() => update(original)}
+                  >
+                    <RotateCcw />
+                    还原
+                  </button>
+                )
               )}
             </div>
             <div className="yaml-code" key={output}>
