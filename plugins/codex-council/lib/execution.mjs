@@ -1,3 +1,4 @@
+import { requiredChecks } from './harness.mjs'
 import { hierarchy } from './hierarchy.mjs'
 import { item, chain } from './domain.mjs'
 import { executive } from './governance.mjs'
@@ -26,18 +27,25 @@ export async function execute(store, id, stage, broker, signal) {
     .filter((x) => x.org === o.id && x.project === p.id && ['done', 'blocked'].includes(x.status))
     .slice(0, 3)
     .map((x) => [x.goal.slice(0, 300), x.status, x.steps.at(-1)?.summary.slice(0, 1000)])
-  const context = JSON.stringify({
-    项目: p.name,
-    维护目标: p.goal,
-    本轮任务: j.goal,
-    项目负责人: pm?.title || ceo.title,
-    优先级: priorityNames[j.priority ?? 1],
-    截止: j.deadline ? new Date(j.deadline).toISOString() : null,
-    阻塞其他工作: j.blocking,
-    近期汇报: recent,
-    本项目复盘: guidance(s.jobs, o.id, p.id),
-    允许写入: j.write,
-  })
+  const context = (actor) => {
+    const repeated = latest(store, id).some(
+      (x) =>
+        x.actor === actor &&
+        ['work', 'dispatch', 'review', 'inspect', 'mentor', 'peer', 'delegate', 'accept'].includes(x.phase),
+    )
+    return JSON.stringify({
+      项目: p.name,
+      维护目标: p.goal,
+      本轮任务: j.goal,
+      项目负责人: pm?.title || ceo.title,
+      优先级: priorityNames[j.priority ?? 1],
+      截止: j.deadline ? new Date(j.deadline).toISOString() : null,
+      阻塞其他工作: j.blocking,
+      近期汇报: repeated || !recent.length ? undefined : recent,
+      本项目复盘: repeated ? undefined : guidance(s.jobs, o.id, p.id),
+      允许写入: j.write,
+    })
+  }
   const options = eligible.map((r) => {
     const b = bookFor(o, r)
     const last = b?.history.filter((x) => x.phase === 'work' && x.project === j.project).slice(0, 8) || []
@@ -72,8 +80,7 @@ export async function execute(store, id, stage, broker, signal) {
   function arrange(who, task) {
     const [actor, ...parents] = chain(team, who.id)
     const targets = (kind) => related(links, actor.id, kind)
-    const primary = j.review === 'parent' ? parents[0]?.id : j.review === 'none' ? null : j.review
-    const reviews = [...new Set([primary, ...targets('review')].filter(Boolean))]
+    const { reviews, auditors } = requiredChecks(j, actor)
     return {
       actor,
       parents,
@@ -81,7 +88,7 @@ export async function execute(store, id, stage, broker, signal) {
       reviews,
       mentors: targets('mentor'),
       peers: targets('peer'),
-      auditors: targets('audit'),
+      auditors,
     }
   }
   async function deliver(who, task, meta, write, prior) {
@@ -99,7 +106,7 @@ export async function execute(store, id, stage, broker, signal) {
       ['peer', peers, '从协作岗位检查依赖和接口，给出建议，不代替执行人。'],
     ])
       for (const provider of group)
-        await stage(lookup(provider), phase, report + goal + scope + context, subject)
+        await stage(lookup(provider), phase, report + goal + scope + context(provider), subject)
     const handoffs = o.retired
       .filter((x) => x.to === actor.id && x.projects?.includes(j.project))
       .slice(-5)
@@ -114,7 +121,7 @@ export async function execute(store, id, stage, broker, signal) {
             : '只执行分配给你的部分。') +
           (write ? '可修改项目文件，保护已有改动，按需验证。' : '只读检查，不修改文件。') +
           scope +
-          context +
+          context(actor.id) +
           '\n交接 ' +
           JSON.stringify({ 交接: handoffs, 前置结果: prior }) +
           '\n已有进展 ' +
@@ -149,7 +156,7 @@ export async function execute(store, id, stage, broker, signal) {
               : '这是返工后的最终复核，不再退回。returnForCorrection 填 false。') +
             JSON.stringify(practice || {}) +
             scope +
-            context +
+            context(reviewer) +
             '\n' +
             delivered,
           { ...subject, attempt },
@@ -167,7 +174,12 @@ export async function execute(store, id, stage, broker, signal) {
       const audit = await stage(
         lookup(auditor),
         'inspect',
-        report + '独立只读审计范围、风险与证据，如有问题指出阻塞项。' + scope + context + '\n' + details(),
+        report +
+          '独立只读审计范围、风险与证据，如有问题指出阻塞项。' +
+          scope +
+          context(auditor) +
+          '\n' +
+          details(),
         subject,
       )
       failed ||= audit.status === 'blocked'
@@ -183,7 +195,7 @@ export async function execute(store, id, stage, broker, signal) {
       'report',
       report +
         '你是唯一对接用户的角色。根据以下实际执行、技术复核和项目验收记录汇总，不重复派工，不把受阻说成完成。岗位复盘将在你汇报后进行。' +
-        context +
+        context(ceo.id) +
         '\n' +
         progress() +
         '\n' +
@@ -203,10 +215,10 @@ export async function execute(store, id, stage, broker, signal) {
               lead,
               'dispatch',
               (pm ? '你受 CEO 授权，作为该项目的负责人拆解任务并协调依赖。' : '你负责分派工作。') +
-                '只从候选名单中按岗位选择 1 到 4 位成员依次执行。结合优先级、时限、当前负载、耗时、复核记录和模型开销做决定。每人至多一次，后续复核另行安排。assignments 的 role 为候选 id，task 为具体分工。候选为 ' +
+                '只从候选名单中按岗位选择 1 到 4 位成员依次执行。优先保证一次按标准完成，单人能完成就不拆分。结合优先级、时限、负载、复核记录和开销选择。每人至多一次，后续复核另行安排。assignments 的 role 为候选 id，task 为具体分工。候选为 ' +
                 JSON.stringify(options) +
                 '\n' +
-                context,
+                context(lead.id),
             ),
           )
         ).assignments
@@ -234,7 +246,7 @@ export async function execute(store, id, stage, broker, signal) {
       'delegate',
       '只判断是否转交本项工作。默认自己执行，若候选岗位更合适，可转交一次。role 填自己或一个候选 id，reason 说明理由。' +
         JSON.stringify({ 本人: part.role, 任务: part.task, 候选: choices }) +
-        context,
+        context(part.role),
       { subject: part.role },
     )
     if (decision.role !== part.role) {
@@ -288,7 +300,7 @@ export async function execute(store, id, stage, broker, signal) {
       'accept',
       report +
         '你负责项目验收。只读核对全部业务目标、进度、依赖和未解决项，给出各成员可改进的具体建议。技术复核或审计有阻塞时不可判通过。' +
-        context +
+        context(pm.id) +
         '\n' +
         progress(),
     )

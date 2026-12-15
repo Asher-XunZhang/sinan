@@ -1,0 +1,120 @@
+.modal:has(.yaml-editor) {
+  width: 820px;
+}
+.yaml-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 13px;
+}
+.yaml-editor p {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.yaml-tabs {
+  display: flex;
+  background: #f1f5f6;
+  border-radius: 10px;
+  padding: 4px;
+  gap: 3px;
+}
+.yaml-tabs button {
+  min-width: 0;
+  flex: 1;
+  white-space: normal;
+  min-height: 34px;
+  padding: 6px;
+}
+.yaml-tabs button[aria-pressed='true'] {
+  background: white;
+  box-shadow: var(--shadow);
+  color: var(--accent);
+  font-weight: 600;
+}
+.yaml-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg);
+}
+.yaml-meta > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.yaml-meta button {
+  margin-left: auto;
+}
+.yaml-code {
+  display: flex;
+  min-width: 0;
+  height: clamp(190px, 48dvh, 540px);
+  overflow: hidden;
+  border: 1px solid #d6e1e3;
+  border-radius: 11px;
+  background: #fbfdfd;
+}
+.yaml-code:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #08796712;
+}
+.yaml-code pre,
+.yaml-code textarea {
+  font:
+    13px/22px Consolas,
+    Menlo,
+    monospace;
+  tab-size: 2;
+  white-space: pre;
+  padding: 12px;
+  margin: 0;
+  border: 0;
+}
+.yaml-code pre {
+  flex: none;
+  user-select: none;
+  color: var(--muted);
+  background: #eff5f5;
+  text-align: right;
+  overflow: hidden;
+  min-width: 42px;
+  padding-bottom: 36px;
+}
+.yaml-code textarea {
+  background: transparent;
+  flex: 1;
+  width: 0;
+  resize: none;
+  overflow: auto;
+  box-shadow: none;
+  border-radius: 0;
+}
+.yaml-editor .actions {
+  flex-wrap: wrap;
+}
+.yaml-editor .actions button:first-child {
+  margin-right: auto;
+}
+@media (max-width: 560px) {
+  .yaml-editor {
+    gap: 9px;
+    font-size: 12px;
+  }
+  .yaml-editor .btn {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .yaml-editor .actions {
+    gap: 6px;
+  }
+  .yaml-editor .actions button {
+    flex: 1;
+  }
+  .yaml-code pre {
+    padding-inline: 5px;
+    min-width: 30px;
+  }
+  .yaml-code textarea {
+    padding-inline: 8px;
+  }
+}

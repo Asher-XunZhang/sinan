@@ -1,0 +1,62 @@
+.role-options {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.role-options legend {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.role-options legend small {
+  margin-left: 9px;
+  font-weight: 400;
+}
+.role-options > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 10px;
+}
+.role-options > div label {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 12px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 550;
+}
+.role-options label:has(:checked) {
+  background: #effaf7;
+  border-color: #98d1c3;
+  color: #086b5e;
+}
+.role-options label:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.role-options label small {
+  display: block;
+  font-size: 12px;
+  margin-top: 3px;
+  line-height: 1.5;
+  color: #576d7e;
+  font-weight: 400;
+}
+.role-options input[type='checkbox'] {
+  margin: 2px 0 0;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.role-options:disabled label {
+  cursor: default;
+}

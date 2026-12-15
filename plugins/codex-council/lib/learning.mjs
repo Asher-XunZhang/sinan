@@ -17,12 +17,23 @@ export function learningWindows(jobs, org, project) {
     if (!items.length) return null
     const total = (key) => items.reduce((n, j) => n + (j.learning[key] || 0), 0)
     const count = (key) => items.filter((j) => j.learning[key] > 0).length
+    const metered = items.filter((j) => Number.isSafeInteger(j.learning.tokens) && j.learning.tokens > 0)
     return {
       tasks: items.length,
+      firstPass: items.filter(
+        (j) =>
+          j.status === 'done' &&
+          !j.learning.rework &&
+          j.steps.some((x) => x.phase === 'work' && x.status === 'done') &&
+          !j.steps.some((x) => x.phase === 'work' && x.attempt === 2),
+      ).length,
+      metered: metered.length,
+      meanTokens: metered.length ? Math.round(total('tokens') / metered.length) : null,
       done: items.filter((j) => j.status === 'done').length,
       rework: count('rework'),
       external: count('external'),
       reuse: items.filter((j) => j.learning.passed + j.learning.unconfirmed + j.learning.failed > 0).length,
+      local: total('local'),
       candidates: total('candidates'),
       promoted: total('promoted'),
       passed: total('passed'),
@@ -38,6 +49,14 @@ export function guidance(jobs, org, project) {
   if (!current) return
   const suggestions = []
   if (current.rework) suggestions.push('有过返工，先写明可检查的验收条件，在首次交付前逐项自查。')
+  if (
+    previous &&
+    current.metered === current.tasks &&
+    previous.metered === previous.tasks &&
+    current.meanTokens > previous.meanTokens &&
+    current.firstPass <= previous.firstPass
+  )
+    suggestions.push('每项用量上升，一次完成数未增加。对照相近任务，合并重复分工和汇报，保留必要复核。')
   if (current.external)
     suggestions.push('运行环境或外部依赖曾阻碍执行，先核对可用性，不能据此给岗位或方法降分。')
   if (current.done < current.tasks)

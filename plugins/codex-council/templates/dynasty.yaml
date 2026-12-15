@@ -10,6 +10,7 @@ roles:
     duty: 裁决目标，协调三省，验收重大成果。
     face: 0
     canManageOrg: true
+    canImproveResponse: true
   - title: 中书省
     parent: 天子
     duty: 拟定方案，明确分工和验收标准。

@@ -9,7 +9,92 @@ import {
   examplesForReview,
   sourceMethods,
 } from '../plugins/codex-council/lib/practice.mjs'
+import { nextAction, tokenBreakdown } from '../plugins/codex-council/lib/efficiency.mjs'
+import { deliveryIssue } from '../plugins/codex-council/lib/harness.mjs'
 import { learningWindows, guidance } from '../plugins/codex-council/lib/learning.mjs'
+test('live advice respects the branch and preserves independent reviews; overhead is counted once', () => {
+  const job = {
+    org: 'o',
+    kind: 'work',
+    status: 'done',
+    steps: [
+      { branch: '1.1', phase: 'review', status: 'done', tokens: 30 },
+      { branch: '1.10', phase: 'review', status: 'blocked', tokens: 50 },
+      { phase: 'coordinate', advisory: true },
+    ],
+    learning: { tokens: 120 },
+    reflections: [{ tokens: 20 }, { local: true }],
+    meetings: [{ lines: [{ tokens: 20 }] }],
+  }
+  assert.equal(nextAction(job, 'review', { branch: '1.1' }), '')
+  assert.match(nextAction(job, 'accept', { branch: '1.1' }), /已有独立复核/)
+  assert.match(nextAction(job, 'report', {}), /仍受阻/)
+  assert.deepEqual(tokenBreakdown([job, { ...job, org: 'other' }, { ...job, learning: {} }], 'o'), {
+    任务数: 1,
+    阶段用量: { review: 80, reflect: 20, meeting: 20 },
+  })
+})
+test('a positive executive report cannot replace independent checks on the final delivery', () => {
+  const step = (phase, actor, attempt = 1) => ({
+    phase,
+    actor,
+    attempt,
+    subject: 'engineer',
+    status: 'done',
+    summary: 'verified',
+    branch: '1.1',
+  })
+  const report = step('report', 'chief')
+  const job = {
+    kind: 'work',
+    review: 'parent',
+    snapshot: [
+      { id: 'chief', parent: null },
+      { id: 'engineer', parent: 'chief', title: '工程师' },
+    ],
+    links: [{ source: 'auditor', target: 'engineer', kind: 'audit' }],
+    steps: [report],
+  }
+  assert.match(deliveryIssue(job), /执行记录/)
+  job.steps = [
+    step('work', 'engineer'),
+    step('review', 'chief'),
+    step('work', 'engineer', 2),
+    { ...step('review', 'chief', 2), branch: '1.2' },
+    report,
+  ]
+  assert.match(deliveryIssue(job), /技术复核/)
+  job.steps.splice(-1, 0, step('review', 'chief', 2))
+  assert.match(deliveryIssue(job), /监督审计/)
+  job.steps.splice(-1, 0, step('inspect', 'auditor'))
+  assert.equal(deliveryIssue(job), undefined)
+  job.review = 'engineer'
+  assert.match(deliveryIssue(job), /技术复核/)
+  job.review = 'none'
+  assert.equal(deliveryIssue(job), undefined)
+  job.manager = 'manager'
+  assert.match(deliveryIssue(job), /项目负责人/)
+})
+test('usage samples distinguish first-pass work, rework and unmetered jobs', () => {
+  const jobs = [500, 500, 900, undefined].map((tokens, ended) => ({
+    org: 'o',
+    project: 'p',
+    ended,
+    kind: 'work',
+    steps: [{ phase: 'work', status: 'done', attempt: ended === 2 ? 2 : 1 }],
+    learning: { tokens, rework: ended === 2 ? 1 : 0 },
+    status: ended === 3 ? 'blocked' : 'done',
+  }))
+  const { current, previous } = learningWindows(jobs, 'o', 'p')
+  assert.equal(current.firstPass, 0)
+  assert.equal(previous.firstPass, 2)
+  assert.equal(current.metered, 1)
+  assert.equal(current.meanTokens, 900)
+  assert.equal(previous.meanTokens, 500)
+  assert.doesNotMatch(JSON.stringify(guidance(jobs, 'o', 'p')), /用量上升/)
+  jobs[3].learning.tokens = 700
+  assert.match(JSON.stringify(guidance(jobs, 'o', 'p')), /用量上升/)
+})
 
 const practice = { when: '核对导入文件', how: '按字节检查', verify: '核对末尾换行' }
 function fixture(template = 'company', definition) {
@@ -26,6 +111,7 @@ function fixture(template = 'company', definition) {
     rework = false,
     project = 'P',
     blockedBy,
+    tokens,
   } = {}) {
     const offered = memory(project).methods.map((m) => m.id)
     const i = s.jobs.length + 1
@@ -48,6 +134,9 @@ function fixture(template = 'company', definition) {
       duration: 2000,
       offered,
       practice: { ...draft, used },
+      tokens,
+      model: worker.model,
+      effort: worker.effort,
     }
     const audit = {
       actor: reviewer.id,
@@ -75,6 +164,29 @@ function fixture(template = 'company', definition) {
   }
   return { s, o, worker, memory, run, book: () => o.books[worker.id] }
 }
+test('per-role cost feedback changes the next prompt, restores evidence after rework and isolates projects', () => {
+  const { run, book, worker, memory } = fixture()
+  for (const i of [1, 2, 3, 4]) run({ draft: { ...practice, how: 'method ' + i }, tokens: 800 })
+  const used = memory().methods[0].id
+  run({ used, tokens: 810, draft: { economy: '只读取一次，保留字节检查' } })
+  assert.equal(book().history[0].economy.baseline, 800)
+  assert.equal(memory().methods.length, 2)
+  assert.equal(memory().feedback[0].economy, '只读取一次，保留字节检查')
+  worker.effort = 'different'
+  assert.equal(memory().methods.length, 4)
+  worker.effort = book().history[0].effort
+  run({ used, tokens: 1700 })
+  assert.equal(book().history[0].economy.strategy, 'inspect')
+  assert.equal(memory().methods.length, 4)
+  run({ used, tokens: 700, rework: true })
+  assert.equal(book().history[0].economy.strategy, 'quality')
+  assert.equal(memory().methods.length, 4)
+  assert.ok(memory().feedback[0].rework)
+  run({ project: 'Q', tokens: 410 })
+  assert.equal(book().history[0].economy.baseline, undefined)
+  run({ used })
+  assert.equal(book().history[0].economy.strategy, 'observe')
+})
 test('an organization learns only from its own history across all templates, including custom and solo', () => {
   const custom = blueprint(
     {

@@ -59,7 +59,7 @@ try {
       actor: current().roles.find((r) => r.id === owner)?.title,
       jobs: jobs.map((j) => [j.kind, j.status, j.message]),
       changes: event?.message,
-      roles: current().roles.map((r) => [r.title, r.rank, r.canManageOrg]),
+      roles: current().roles.map((r) => [r.title, r.rank, r.canManageOrg, r.canImproveResponse]),
     })
     assert.ok(jobs.every((j) => j.status === 'done'))
     assert.ok(jobs.find((j) => j.id === id).organizationRequests?.[owner])
@@ -77,9 +77,10 @@ try {
       .sort()
   await task(
     root.id,
-    '为解决校对岗位分工重复，本轮由总负责人从现有成员中自行选出唯一专门负责组织设计的成员，授予管理组织架构的权限。现在仅授权，不改分工。请在本次任务结束后落实。',
+    '为解决校对岗位分工重复，本轮由总负责人从现有成员中自行选出唯一专门负责组织设计的成员，同时授予管理组织架构和优化指令响应两项特殊权限。现在仅授权，不改分工。请在本次任务结束后落实。',
   )
   assert.deepEqual(authorized(), [root.title, admin.title].sort())
+  assert.ok(current().roles.find((r) => r.id === admin.id).canImproveResponse)
   const tamper = { roster: [root, ...current().roles.slice(1)], relations: [], handoffs: [] }
   assert.throws(() => prepare(db.read(), current(), tamper, models, admin.id), /重复/)
   assert.throws(() => act({ type: 'move', id: root.id, parent: admin.id }), /最高负责人/)
@@ -97,8 +98,9 @@ try {
   assert.deepEqual(authorized(), [root.title, admin.title].sort())
   await task(
     root.id,
-    '团队整合已完成。本轮由总负责人收回组织设计师的架构管理权限，其他成员及分工全部保持原样。请在任务结束后落实。',
+    '团队整合已完成。本轮由总负责人收回组织设计师的架构管理和优化指令响应两项特殊权限，其他成员及分工全部保持原样。请在任务结束后落实。',
   )
+  assert.ok(!current().roles.find((r) => r.id === admin.id).canImproveResponse)
   assert.deepEqual(authorized(), [root.title])
   assert.throws(attempt, /管理组织架构/)
   assert.equal(current().roles.find((r) => r.id === editor.id)?.parent, lead.id)

@@ -16,6 +16,7 @@ export async function directories({ path, hidden = false } = {}) {
   const shortcuts = [{ name: '个人目录', path: home }]
   for (const [key, name] of [
     ['Projects', 'Projects'],
+    ['Downloads', '下载'],
     ['Documents', '文稿'],
     ['Desktop', '桌面'],
   ]) {

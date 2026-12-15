@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react'
-import { parseDocument } from 'yaml'
-import { Building2, Landmark, Castle, Shield, Plus, Upload, Check, Trash2 } from 'lucide-react'
+import { stringify } from 'yaml'
+import { Building2, Landmark, Castle, Shield, Plus, Upload, Check, Trash2, Code } from 'lucide-react'
 import { blueprint } from '../plugins/codex-council/lib/blueprint.mjs'
-import { request, headers } from './request'
+import { YamlEditor, readYaml, readTemplate } from './yaml'
+import { RoleOptions } from './permissions'
 import { ActionForm, Modal, level, modeName } from './common'
 
 const options = [
@@ -21,31 +22,15 @@ function draft({ roles, policy, links }) {
     links: links.map((l) => ({ ...l, source: index.get(l.source), target: index.get(l.target) })),
   }
 }
-function definition({ roles, links, policy }, models) {
+function documentFor({ roles, links, policy }, name) {
   const title = (i) => (i === null ? null : roles[i].title.trim())
-  const result = blueprint(
-    {
-      roles: roles.map((r) => ({ ...r, parent: title(r.parent) })),
-      policy,
-      links: links.map((l) => ({ ...l, source: title(l.source), target: title(l.target) })),
-    },
-    models,
-  )
-  return { roles: result.roles, links: result.links, policy: result.policy }
-}
-export async function readYaml(file) {
-  const source = await file.text()
-  const doc = parseDocument(source, { prettyErrors: false, stringKeys: true })
-  const issue = doc.errors[0] || doc.warnings[0]
-  if (issue) {
-    const line = source.slice(0, issue.pos?.[0] || 0).split('\n').length
-    throw Error('YAML 第 ' + line + ' 行附近格式有误。请检查缩进、冒号和重复字段。')
+  return {
+    version: 1,
+    ...(name.trim() ? { name: name.trim() } : {}),
+    roles: roles.map((r) => ({ ...r, parent: title(r.parent) })),
+    policy,
+    links: links.map((l) => ({ ...l, source: title(l.source), target: title(l.target) })),
   }
-  return doc.toJS({ maxAliasCount: 0 })
-}
-export function readTemplate(value, models) {
-  if (value?.format === 'sinan.organization') throw Error('这是带手册的组织包，请从左上角组织菜单导入。')
-  return blueprint(value, models)
 }
 export function Create({ o, models, act, close, selectOrg, notify, initial }) {
   const [name, setName] = useState(initial?.name || ''),
@@ -63,6 +48,19 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
     [error, fail] = useState(''),
     [busy, wait] = useState(false)
   const picker = useRef()
+  const [editor, show] = useState(null)
+  const [saved, retain] = useState(null)
+  function useDefinition(result, source) {
+    const next = draft(result)
+    const nextName = result.name || name
+    update(next)
+    pick(result.roles.findIndex((r) => r.parent === null))
+    setName(nextName)
+    choose('blank')
+    retain({ source, data: next, name: nextName })
+    fail('')
+    show(null)
+  }
   const { roles, links, policy } = data,
     role = roles[index]
   const label = (r, i) => r.title.trim() || '角色 ' + (i + 1)
@@ -95,12 +93,12 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
     wait(true)
     try {
       if (file.size > 2 * 1024 * 1024) throw Error('请使用不超过 2 MB 的 YAML 文件。')
-      const result = readTemplate(await readYaml(file), models)
-      update(draft(result))
-      pick(result.roles.findIndex((r) => r.parent === null))
-      setName((old) => (old.trim() ? old : result.name))
-      choose('blank')
-      fail('')
+      const source = await file.text()
+      const result = readTemplate(readYaml(source), models)
+      useDefinition(
+        { ...result, name: name.trim() || result.name },
+        name.trim() && name.trim() !== result.name ? undefined : source,
+      )
       notify('已载入 ' + result.roles.length + ' 个角色。核对后点「保存」创建组织。')
     } catch (e) {
       fail('未导入。' + e.message)
@@ -108,25 +106,15 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
       wait(false)
     }
   }
-  async function download(id) {
-    try {
-      const res = await request('/api/export', {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ org: o.id, template: id }),
-      })
-      const result = await res.json()
-      if (!res.ok) throw Error(result.error)
-      notify('示例已保存到 ' + result.path)
-    } catch (e) {
-      fail(e.message)
-    }
-  }
+  if (editor)
+    return (
+      <YamlEditor {...{ o, models, notify, ...editor }} close={() => show(null)} onUse={useDefinition} />
+    )
   async function save() {
     if (busy) return
     wait(true)
     try {
-      const custom = template === 'blank' ? definition(data, models) : undefined
+      const custom = template === 'blank' ? blueprint(documentFor(data, name), models) : undefined
       const id = await act(
         { type: 'createOrg', template, name, definition: custom },
         '已创建「' + name.trim() + '」',
@@ -191,13 +179,32 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
             <Upload />
             导入 YAML
           </button>
-          <span>下载示例</span>
+          {template === 'blank' && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                show({
+                  label: '编辑模板 YAML',
+                  initial:
+                    (saved?.data === data && saved?.name === name && saved?.source) ||
+                    stringify(documentFor(data, name), { lineWidth: 0 }),
+                })
+              }
+            >
+              <Code />
+              编辑 YAML
+            </button>
+          )}
+          <span>查看示例</span>
           {options.slice(0, -1).map(([id, title]) => (
             <button
               type="button"
               key={id}
-              aria-label={'下载' + title + ' YAML'}
-              onClick={() => download(id)}
+              aria-label={'查看' + title + ' YAML'}
+              disabled={busy}
+              onClick={() => show({ label: title + ' · YAML 示例', template: id })}
             >
               {title}
             </button>
@@ -265,35 +272,12 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
                 onChange={(e) => edit({ duty: e.target.value })}
               />
             </label>
+            <RoleOptions role={role} update={(field, value) => edit({ [field]: value })} />
             {role.parent !== null && (
-              <div className="inline">
-                {['voter', 'pinned'].map((key, i) => (
-                  <label key={key} className="check">
-                    <input
-                      type="checkbox"
-                      checked={!!role[key]}
-                      onChange={(e) => edit({ [key]: e.target.checked })}
-                    />
-                    {i ? '锁定角色' : '参与表决'}
-                  </label>
-                ))}
-                <button type="button" className="danger" onClick={remove}>
-                  <Trash2 />
-                  移除角色
-                </button>
-              </div>
-            )}
-            {role.parent === null ? (
-              <p>最高负责人始终拥有架构管理权，可以授予或收回其他角色的权限。</p>
-            ) : (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={!!role.canManageOrg}
-                  onChange={(e) => edit({ canManageOrg: e.target.checked })}
-                />
-                管理组织架构，可直接增设、合并岗位和调整上下级
-              </label>
+              <button type="button" className="danger" onClick={remove}>
+                <Trash2 />
+                移除角色
+              </button>
             )}
             <details>
               <summary>模型和推理档位</summary>

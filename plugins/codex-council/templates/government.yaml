@@ -10,6 +10,7 @@ roles:
     duty: 统筹各局目标、资源和公共服务质量。
     face: 0
     canManageOrg: true
+    canImproveResponse: true
   - title: 政务办公室
     parent: 行政长官
     duty: 梳理需求，制定计划和验收标准。

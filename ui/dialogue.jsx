@@ -1,13 +1,16 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { MessagesSquare, Send, PanelLeft, Square, FileText } from 'lucide-react'
-import { Face, phases, statuses, fmt, ConfirmButton } from './common'
+import { MessagesSquare, Send, PanelLeft, Square, FileText, Users, ChevronRight } from 'lucide-react'
+import { Face, phases, statuses, fmt } from './common'
+import { rosterRows } from './roster'
 import { request, headers } from './request'
+import { teamFor } from '../plugins/codex-council/lib/relations.mjs'
 import './dialogue.css'
 
 const labels = {
   waiting: '等待该角色执行',
   sending: '正在送达',
   sent: '已送达',
+  assigned: '已另行派工',
   missed: '未送达',
   unknown: '送达未确认',
   thinking: '正在回复…',
@@ -64,9 +67,61 @@ function Records({ org, job, actor }) {
   )
 }
 
-function Conversation({ o, j, role, act, online, toggle, select }) {
+function canReceive(job, actor) {
+  return (
+    job &&
+    ['running', 'queued'].includes(job.status) &&
+    !job.outcome &&
+    (!job.snapshot || job.snapshot.some((r) => r.id === actor)) &&
+    !job.live?.some((x) => x.actor === actor && (x.phase === 'reflect' || x.waitingFor === 'reflect'))
+  )
+}
+const team = { id: '@team', title: '全体成员' }
+const results = { answer: '仅答复', adjust: '沿用当前任务', append: '已另行排队', replace: '已更换方案' }
+const meetingStates = {
+  discussing: '正在讨论',
+  confirmed: '已确认',
+  resolved: '负责人已裁定',
+  failed: '未确认',
+  superseded: '已有新指示',
+  canceled: '已停止',
+}
+function Meeting({ entry }) {
+  return (
+    <article className="team-minutes">
+      <b>
+        {entry.topic} · {meetingStates[entry.status]}
+      </b>
+      <p>{entry.final || entry.error || entry.names.join('、')}</p>
+      {!!entry.lines.length && (
+        <details open={entry.status === 'discussing'}>
+          <summary>查看讨论 · {entry.lines.length} 条</summary>
+          {entry.lines.map((x, i) => (
+            <p key={i}>
+              <strong>
+                {x.role} · {x.phase}
+              </strong>
+              　{x.text}
+            </p>
+          ))}
+        </details>
+      )}
+    </article>
+  )
+}
+function Conversation({ o, j, jobs, projects, role, act, online, toggle, select, open }) {
+  const group = role.members
+  const all = role === team || !!group
+  const chief = o.roles.find((r) => !r.parent)
+  const [requestId, track] = useState(null)
+  const request = j?.dialogue?.find((x) => x.id === requestId)
+  useEffect(() => {
+    if (request?.decision === 'replace' && request.next) select(request.next)
+  }, [request?.next])
+  const includes = (x) => (group ? group.includes(x.actor) : all || x.actor === role.id)
   const [text, write] = useState(''),
-    [mode, choose] = useState('ask'),
+    [mode, choose] = useState(all ? 'order' : 'ask'),
+    [assignment, target] = useState(''),
     [busy, wait] = useState(false)
   const actor = role.id,
     job = j?.id,
@@ -75,17 +130,53 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
   const order = mode === 'order',
     structure = mode === 'structure'
   const manager = o.roles.find((r) => r.id === actor)?.canManageOrg
-  const canDirect =
-    active && live?.phase !== 'reflect' && (!j.snapshot || j.snapshot.some((r) => r.id === actor))
-  const messages = ((j || o).dialogue || []).filter((m) => m.actor === actor)
+  const canDirect = all ? active : canReceive(j, actor)
+  const otherJobs = jobs.filter((x) =>
+    all ? ['running', 'queued'].includes(x.status) : canReceive(x, actor),
+  )
+  const eligible =
+    !all && !canDirect && o.roles.some((r) => r.id === actor)
+      ? projects.filter(
+          (p) =>
+            p.review !== actor &&
+            (!p.manager || (p.manager !== actor && teamFor(o.links, p).includes(actor))),
+        )
+      : []
+  const newProject = eligible.find((p) => p.id === assignment)
+  const hint =
+    group && active
+      ? group.length
+        ? role.names.join('、') + ' · 分别送达，不中止其他人的工作。'
+        : '在左侧选择收件人。'
+      : canDirect
+        ? all
+          ? '由' + chief.title + '判断并指挥相关岗位。明确要求整体换方案才会停止原任务。'
+          : live?.turnId
+            ? '直接送入当前执行轮次'
+            : '等待该角色下一轮执行。若未再参与，指令不会送达。'
+        : newProject
+          ? '将另建任务交给「' + role.title + '」，项目' + (newProject.write ? '允许写入。' : '只读。')
+          : (j ? (active ? '执行阶段已结束。' : '此任务' + statuses[j.status] + '。') : '') +
+            (otherJobs.length
+              ? '请选择正在执行或排队的任务。'
+              : eligible.length
+                ? '可选择项目另派新任务。'
+                : '当前没有可以干预的任务。')
+  const messages = ((j || o).dialogue || []).filter((m) =>
+    group
+      ? includes(m) && m.kind === 'order'
+      : all
+        ? m.kind === 'team'
+        : m.actor === actor && m.kind !== 'team',
+  )
   const thinking = messages.some((m) => m.status === 'thinking')
   const session = j?.sessions?.find((x) => x.actor === actor)
   const feed = useRef()
   const entries = [
     ...(j?.steps || [])
-      .filter((x) => x.actor === actor)
+      .filter((x) => includes(x) && (!all || x.phase !== 'coordinate'))
       .map((x) => ({ ...x, at: x.at || j.started || j.created })),
-    ...(j?.updates || []).filter((x) => x.actor === actor),
+    ...(j?.updates || []).filter(includes),
     ...messages,
   ].sort((a, b) => a.at - b.at)
   useEffect(() => {
@@ -93,24 +184,47 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
     box.scrollTop = box.scrollHeight
   }, [entries.length, messages.at(-1)?.status])
   useEffect(() => {
-    if (!text && ((order && !canDirect) || (structure && !manager))) choose('ask')
-  }, [canDirect, manager, mode, text])
-  const disabled = busy || !online || !text.trim() || (structure ? !manager : order ? !canDirect : thinking)
+    if (!text && structure && !manager) choose('ask')
+  }, [manager, structure, text])
+  const disabled =
+    busy ||
+    (role === team && thinking) ||
+    !online ||
+    !text.trim() ||
+    (group && (!group.length || group.some((id) => !canReceive(j, id)))) ||
+    (structure ? !manager : order ? !canDirect && !newProject : thinking)
   async function send(e) {
     e.preventDefault()
     if (disabled) return
     wait(true)
-    const ok = structure
-      ? await act({ type: 'reorganize', actor, goal: text }, '已提交架构调整，校验通过后直接执行。')
-      : await act({
-          type: order ? 'directRole' : 'askRole',
+    const ok = group
+      ? await act({
+          type: 'batch',
+          op: 'directRole',
+          ids: group,
           job,
-          actor,
           text,
-          turnId: order ? live?.turnId : undefined,
+          turns: Object.fromEntries((j.live || []).map((x) => [x.actor, x.turnId])),
         })
+      : all
+        ? await act({ type: 'teamRequest', job, text })
+        : structure
+          ? await act({ type: 'reorganize', actor, goal: text }, '已提交架构调整，校验通过后直接执行。')
+          : order && newProject
+            ? await act(
+                { type: 'run', id: newProject.id, owner: actor, goal: text },
+                '已新建任务并指派给「' + role.title + '」。',
+              )
+            : await act({
+                type: order ? 'directRole' : 'askRole',
+                job,
+                actor,
+                text,
+                turnId: order ? live?.turnId : undefined,
+              })
     if (ok) write('')
-    if (ok && structure) select(ok)
+    if (ok && role === team) track(ok)
+    if (ok && !all && (structure || (order && newProject))) select(ok)
     wait(false)
   }
   return (
@@ -119,21 +233,27 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
         <button className="icon" aria-label="切换角色列表" onClick={toggle}>
           <PanelLeft />
         </button>
-        <Face r={role} />
+        {all ? <Users /> : <Face r={role} />}
         <div>
           <h2>{role.title}</h2>
           <small>
-            {live ? stage(live) : j ? statuses[j.status] : '独立对话'} · {role.model || 'Codex 默认'}
+            {live ? stage(live) : j ? statuses[j.status] : '未选择任务'} ·{' '}
+            {all ? '当前任务团队' : role.model || 'Codex 默认'}
           </small>
         </div>
         {active && (
-          <ConfirmButton
+          <button
+            type="button"
             className="btn destructive"
-            question="结束整个任务？"
-            onConfirm={() => act({ type: 'cancel', id: job }, '已请求停止任务')}
+            title="立即终止当前任务的所有角色，不回滚已写入的文件"
+            disabled={!online}
+            onClick={() =>
+              act({ type: 'cancel', id: job }, '正在停止本任务的全部角色。已写入的文件会保留。')
+            }
           >
-            停止任务
-          </ConfirmButton>
+            <Square />
+            立即终止
+          </button>
         )}
       </div>
       <div className="chat-feed" ref={feed} role="log" aria-label="对话内容">
@@ -144,15 +264,45 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
                 {j.projectName || '组织复盘'} · {fmt(j.created)} · {j.id}
               </small>
               <p>{j.goal}</p>
+              {j.direction && (
+                <div className="team-order">
+                  <b>
+                    {j.direction.chief} · {j.direction.topic}
+                  </b>
+                  {j.direction.assignments.map((x) => (
+                    <p key={x.role}>
+                      {x.role}　{x.instruction}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {j.replaces && (
+                <small>
+                  {j.status === 'queued'
+                    ? '新方案优先排队，等待旧轮次退出或执行资源释放。'
+                    : '用户新方案 · ' + statuses[j.status]}
+                </small>
+              )}
+              {j.replacedBy && (
+                <button className="textlink" onClick={() => select(j.replacedBy)}>
+                  查看新方案
+                </button>
+              )}
             </div>
           ) : (
             <div className="chat-goal">
-              <small>岗位职责</small>
-              <p>{role.duty}</p>
+              <small>{all ? '任务指令' : '岗位职责'}</small>
+              <p>{all ? '从左侧选择任务，查看团队进度或调整方案。' : role.duty}</p>
             </div>
           )}
           {session && !j.study && <Records org={o.id} job={job} actor={actor} />}
-          {!entries.length && !live && (
+          {all &&
+            j?.live?.filter(includes).map((x) => (
+              <p className="chat-running" key={x.key}>
+                {x.role} · {stage(x)} · {x.task || j.goal}
+              </p>
+            ))}
+          {!all && !entries.length && !live && (
             <p className="chat-welcome">
               {j
                 ? '该角色还没有任务记录。可以直接询问进展。'
@@ -164,15 +314,49 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
               <React.Fragment key={m.id}>
                 <article className={'mine ' + m.kind}>
                   <small>
-                    我 · {m.kind === 'order' ? '指令' : '询问'} · {fmt(m.at)}
+                    {m.chief || (m.kind === 'notice' ? '同步知会' : '我')}
+                    {group ? ' → ' + m.role : ''} ·{' '}
+                    {m.kind === 'notice'
+                      ? '工作变动'
+                      : m.relay
+                        ? m.mode === 'delegate'
+                          ? '转交执行'
+                          : '调整安排'
+                        : m.kind === 'team'
+                          ? '团队消息'
+                          : m.kind === 'order'
+                            ? '指令'
+                            : '询问'}{' '}
+                    · {fmt(m.at)}
                   </small>
-                  <p>{m.text}</p>
+                  <p>{m.command || m.text}</p>
                   <small>
-                    {labels[m.status]}
+                    {m.kind === 'team' && m.status === 'thinking' ? m.role + '正在研判…' : labels[m.status]}
                     {m.phase && ' · ' + phases[m.phase]}
                     {m.error && ' · ' + m.error}
                   </small>
-                  {['waiting', 'thinking'].includes(m.status) && (
+                  {m.relay && m.next && (
+                    <button className="textlink" onClick={() => select(m.next)}>
+                      查看后续任务
+                    </button>
+                  )}
+                  {m.kind === 'order' &&
+                    !m.broadcast &&
+                    !m.relay &&
+                    j?.dialogue.some((x) => x.notice === (m.group || m.id)) && (
+                      <details>
+                        <summary>知会与后续安排</summary>
+                        {j.dialogue
+                          .filter((x) => x.notice === (m.group || m.id) || x.relay === (m.group || m.id))
+                          .map((x) => (
+                            <p key={x.id}>
+                              {x.notice ? '知会' : x.chief + '转交'} · {x.role} · {labels[x.status]}
+                              {x.relay ? ' · ' + x.text : ''}
+                            </p>
+                          ))}
+                      </details>
+                    )}
+                  {['waiting', 'thinking'].includes(m.status) && !m.broadcast && (
                     <button className="textlink" onClick={() => act({ type: 'withdraw', job, id: m.id })}>
                       <Square />
                       {m.status === 'thinking' ? '停止生成' : '撤回指令'}
@@ -181,8 +365,39 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
                 </article>
                 {m.reply && (
                   <article>
-                    <b>{role.title}</b>
+                    <b>
+                      {m.kind === 'team'
+                        ? m.role + ' · ' + m.topic + ' · ' + results[m.decision]
+                        : role.title}
+                    </b>
                     <p>{m.reply}</p>
+                    {m.order && (
+                      <div className="team-order">
+                        <p>{m.order}</p>
+                        {m.assignments.map((x) => (
+                          <p key={x.role}>
+                            <strong>{x.role}</strong>　{x.instruction}
+                          </p>
+                        ))}
+                        {j.dialogue.some((x) => x.broadcast === m.id) && (
+                          <details>
+                            <summary>查看各岗位送达情况</summary>
+                            {j.dialogue
+                              .filter((x) => x.broadcast === m.id)
+                              .map((x) => (
+                                <p key={x.id}>
+                                  {x.role} · {x.agreement ? '会议结论' : '团队指令'} · {labels[x.status]}
+                                </p>
+                              ))}
+                          </details>
+                        )}
+                      </div>
+                    )}
+                    {m.decision === 'append' && (
+                      <button className="textlink" onClick={() => select(m.next)}>
+                        查看追加任务
+                      </button>
+                    )}
                   </article>
                 )}
               </React.Fragment>
@@ -202,6 +417,7 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
               </article>
             ),
           )}
+          {role === team && j?.meetings?.map((m) => <Meeting key={m.id} entry={m} />)}
           {live && (
             <p className="chat-running">
               {stage(live)} · {live.task || j.goal}
@@ -212,23 +428,22 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
       <div className="chat-bottom">
         <form className="chat-width" onSubmit={send}>
           <div className="chat-mode">
-            <button type="button" aria-pressed={mode === 'ask'} onClick={() => choose('ask')}>
-              询问
-            </button>
-            {(active || order) && (
-              <button
-                type="button"
-                aria-pressed={order}
-                disabled={!canDirect}
-                onClick={() => choose('order')}
-              >
-                下达指令
-              </button>
-            )}
-            {manager && (
-              <button type="button" aria-pressed={structure} onClick={() => choose('structure')}>
-                调整架构
-              </button>
+            {all ? (
+              <strong>{group ? '批量指令' : '团队沟通'}</strong>
+            ) : (
+              <>
+                <button type="button" aria-pressed={mode === 'ask'} onClick={() => choose('ask')}>
+                  询问
+                </button>
+                <button type="button" aria-pressed={order} onClick={() => choose('order')}>
+                  下达指令
+                </button>
+                {manager && (
+                  <button type="button" aria-pressed={structure} onClick={() => choose('structure')}>
+                    调整架构
+                  </button>
+                )}
+              </>
             )}
             <small>
               {!online
@@ -236,27 +451,58 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
                 : structure
                   ? '对整个组织生效，校验通过后直接执行'
                   : order
-                    ? !canDirect
-                      ? '当前阶段已结束，无法下达指令'
-                      : live?.turnId
-                        ? '直接送入当前执行轮次'
-                        : '等该角色下一轮执行。若未再参与，指令不会送达。'
+                    ? hint
                     : '根据现有记录回答，保留当前安排'}
             </small>
           </div>
+          {order && !canDirect && (
+            <div className="order-routing">
+              {otherJobs.map((x) => (
+                <button key={x.id} type="button" className="textlink" onClick={() => select(x.id)}>
+                  切换到{statuses[x.status]}的任务 · {x.projectName || '组织复盘'} · {x.goal.slice(0, 18)}
+                </button>
+              ))}
+              {eligible.length > 0 && (
+                <label>
+                  另派新任务
+                  <select
+                    aria-label="另派新任务"
+                    value={newProject?.id || ''}
+                    onChange={(e) => target(e.target.value)}
+                  >
+                    <option value="">选择项目</option>
+                    {eligible.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.write ? '可写' : '只读'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {!all && !projects.length && (
+                <button type="button" className="textlink" onClick={() => open('project')}>
+                  接入项目
+                </button>
+              )}
+            </div>
+          )}
           <textarea
             rows={3}
             maxLength={4000}
             aria-label="消息内容"
             placeholder={
-              structure
-                ? '说明要调整的岗位、汇报关系或授权…'
-                : order
-                  ? '告诉' + role.title + '接下来怎么做…'
-                  : '向' + role.title + '提问…'
+              group
+                ? '给所选成员下达指令…'
+                : all
+                  ? '向' + chief.title + '说明你的要求、问题或最新决定…'
+                  : structure
+                    ? '说明要调整的岗位、汇报关系或授权…'
+                    : order
+                      ? '告诉' + role.title + '接下来怎么做…'
+                      : '向' + role.title + '提问…'
             }
             value={text}
-            disabled={busy}
+            disabled={busy || (order && !canDirect && !newProject)}
             onChange={(e) => write(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) send(e)
@@ -266,7 +512,19 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
             <small>Ctrl / ⌘ + Enter 发送</small>
             <button className="btn primary" disabled={disabled}>
               <Send />
-              {structure ? '提交架构调整' : order ? '发送指令' : '发送询问'}
+              {group
+                ? '发送给 ' + group.length + ' 人'
+                : all
+                  ? thinking
+                    ? '正在研判…'
+                    : '发给' + chief.title
+                  : structure
+                    ? '提交架构调整'
+                    : order
+                      ? newProject
+                        ? '新建并指派'
+                        : '发送指令'
+                      : '发送询问'}
             </button>
           </div>
         </form>
@@ -275,9 +533,13 @@ function Conversation({ o, j, role, act, online, toggle, select }) {
   )
 }
 
-export function Dialogue({ o, jobs, act, online, initial }) {
+export function Dialogue({ o, jobs, projects, act, online, initial, open }) {
   const [scope, select] = useState(
-    initial?.job ?? jobs.find((x) => x.status === 'running')?.id ?? jobs[0]?.id ?? '',
+    initial?.job ??
+      jobs.find((x) => x.status === 'running' && !x.outcome)?.id ??
+      jobs.find((x) => x.status === 'queued')?.id ??
+      jobs[0]?.id ??
+      '',
   )
   const [actor, pick] = useState(initial?.actor),
     [query, search] = useState('')
@@ -309,12 +571,31 @@ export function Dialogue({ o, jobs, act, online, initial }) {
             ? '未参与'
             : '可对话'
   }
-  const ordered = [...roles.values()].sort(
-    (a, b) => Number(participants.has(b.id)) - Number(participants.has(a.id)),
-  )
-  const current = roles.get(actor) || ordered[0]
+  const [folded, fold] = useState(new Set())
+  const rows = rosterRows(o, roles, j, projects, query, folded)
+  const [batch, setBatch] = useState(null)
+  const group = batch && batch.job === j?.id ? batch.ids : null
+  const current = group
+    ? {
+        id: '@group',
+        title: '已选 ' + group.length + ' 人',
+        members: group,
+        names: group.map((id) => roles.get(id)?.title),
+      }
+    : actor === team.id
+      ? team
+      : roles.get(actor) || roles.get(j?.live?.[0]?.actor) || roles.values().next().value
+  function choose(id) {
+    if (group && id !== team.id) {
+      setBatch({ job: j.id, ids: group.includes(id) ? group.filter((x) => x !== id) : [...group, id] })
+      return
+    }
+    setBatch(null)
+    pick(id)
+    if (innerWidth <= 720) expand(false)
+  }
   useEffect(() => {
-    if (current.id !== actor) pick(current.id)
+    if (!group && current.id !== actor) pick(current.id)
   }, [current.id, actor])
   return (
     <main className={'dialogue' + (show ? ' expanded' : '')}>
@@ -336,7 +617,7 @@ export function Dialogue({ o, jobs, act, online, initial }) {
               value={j?.id || ''}
               onChange={(e) => {
                 select(e.target.value)
-                pick(null)
+                setBatch(null)
                 search('')
               }}
             >
@@ -355,33 +636,86 @@ export function Dialogue({ o, jobs, act, online, initial }) {
             value={query}
             onChange={(e) => search(e.target.value)}
           />
+          <div className="chat-target">
+            <button
+              className="chat-team"
+              aria-pressed={current === team}
+              aria-label="全体成员"
+              onClick={() => choose(team.id)}
+            >
+              <Users />
+              <span>
+                全体成员<small>负责人指挥 · 团队讨论</small>
+              </span>
+            </button>
+            {(group || canReceive(j, current === team ? o.roles[0].id : current.id)) && (
+              <button className="textlink" onClick={() => setBatch(group ? null : { job: j.id, ids: [] })}>
+                {group ? '退出多选' : '多选'}
+              </button>
+            )}
+          </div>
           <div className="chat-roles">
-            {ordered
-              .filter((r) => r.title.includes(query.trim()))
-              .map((r) => (
+            {rows.map(({ role: r, depth, via, expandable, expanded }) => (
+              <div
+                className="chat-row"
+                key={(via || 'direct') + r.id}
+                style={{ paddingLeft: Math.min(depth, 5) * 13 }}
+              >
+                {expandable ? (
+                  <button
+                    className="chat-fold"
+                    aria-label={(expanded ? '收起' : '展开') + r.title + '的下属'}
+                    aria-expanded={expanded}
+                    disabled={!!query.trim()}
+                    onClick={() =>
+                      fold((prev) => {
+                        const f = new Set(prev)
+                        if (f.has(r.id)) f.delete(r.id)
+                        else f.add(r.id)
+                        return f
+                      })
+                    }
+                  >
+                    <ChevronRight />
+                  </button>
+                ) : (
+                  <i />
+                )}
                 <button
-                  key={r.id}
-                  aria-label={r.title}
-                  aria-pressed={current.id === r.id}
-                  onClick={() => {
-                    pick(r.id)
-                    if (innerWidth <= 720) expand(false)
-                  }}
+                  aria-label={r.title + (via ? '（项目管理）' : '')}
+                  aria-pressed={group ? group.includes(r.id) : current.id === r.id}
+                  disabled={!!group && !canReceive(j, r.id)}
+                  title={r.title}
+                  onClick={() => choose(r.id)}
                 >
-                  <Face r={r} size={35} />
+                  {group ? (
+                    <input
+                      type="checkbox"
+                      tabIndex={-1}
+                      readOnly
+                      checked={group.includes(r.id)}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Face r={r} size={31} />
+                  )}
                   <span>
                     {r.title}
-                    <small>{status(r.id)}</small>
+                    <small>
+                      {via ? '项目管理 · ' : r.rank ? r.rank + ' 级 · ' : '历史角色 · '}
+                      {status(r.id)}
+                    </small>
                   </span>
                 </button>
-              ))}
-            {!ordered.some((r) => r.title.includes(query.trim())) && <p>没有匹配的角色</p>}
+              </div>
+            ))}
+            {!rows.length && <p>没有匹配的角色</p>}
           </div>
         </aside>
       )}
       <Conversation
         key={(j?.id || '') + current.id}
-        {...{ o, j, role: current, act, online, select, toggle: () => expand(!show) }}
+        {...{ o, j, jobs, projects, open, role: current, act, online, select, toggle: () => expand(!show) }}
       />
     </main>
   )

@@ -86,7 +86,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           ? '你是唯一向用户汇报的负责人。汇总各部门结论、证据与待决事项，不再派工。'
           : '你负责本层验收。对照本项任务检查各交付的依赖、证据和风险，明确需上级协调的阻塞项。') +
           instruction +
-          context +
+          context(leader.id) +
           packet +
           '直接下属交付 ' +
           JSON.stringify(delivery),
@@ -115,10 +115,10 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
         (root
           ? '你接收用户目标，必须从候选的直属部门开始逐级派工，不越级。'
           : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
-          '按能力、负荷、成本、依赖拆分成最多四项，各项只有一个责任人。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
+          '先把目标转成可核验的交付标准，优先一次完成。一个岗位能完成就不拆分，确需分工时按能力、负荷、成本和依赖拆为最多四项，每项只设一位责任人。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
           'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。独立任务必须并行，after 填空数组。仅真正依赖其他同层交付时才在 after 填同层 role ID。' +
           'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
-          context +
+          context(leader.id) +
           '本层范围 ' +
           packet +
           '候选 ' +

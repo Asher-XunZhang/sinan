@@ -1,10 +1,10 @@
 import { homedir } from 'node:os'
-import { mkdir, writeFile, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, writeFile, readFile, realpath, stat } from 'node:fs/promises'
+import { join, isAbsolute } from 'node:path'
 import { uid, templates } from './templates.mjs'
 import { loadTree, fillRanks, relationError } from './relations.mjs'
-import { blueprint } from './blueprint.mjs'
-import { stringify } from '../vendor/yaml.mjs'
+import { blueprint, parseYaml } from './blueprint.mjs'
+import { stringify, parseDocument } from '../vendor/yaml.mjs'
 import { chain, check, item, log } from './domain.mjs'
 import { validateSeats } from './governance.mjs'
 import { validateMatrix, scopes } from './matrix.mjs'
@@ -49,7 +49,20 @@ export function pack(s, id) {
     priority,
   }))
   const roles = o.roles.map(
-    ({ id, title, parent, duty, face, pinned, voter, canManageOrg, model, effort, pos }) => {
+    ({
+      id,
+      title,
+      parent,
+      duty,
+      face,
+      pinned,
+      voter,
+      canManageOrg,
+      canImproveResponse,
+      model,
+      effort,
+      pos,
+    }) => {
       const book = bookFor(o, { id, duty })
       const methods = (book?.methods || []).map((m) => ({
         id: m.id,
@@ -75,7 +88,21 @@ export function pack(s, id) {
             ? m.project
             : '@archived',
       }))
-      return { id, title, parent, duty, face, pinned, voter, canManageOrg, model, effort, pos, methods }
+      return {
+        id,
+        title,
+        parent,
+        duty,
+        face,
+        pinned,
+        voter,
+        canManageOrg,
+        canImproveResponse,
+        model,
+        effort,
+        pos,
+        methods,
+      }
     },
   )
   return {
@@ -95,7 +122,7 @@ export function pack(s, id) {
 // Removing a project manager may also change which pairs are peers.
 export function templateFor(o) {
   const roles = o.roles.map(
-    ({ id, title, parent, duty, face, pinned, voter, canManageOrg, model, effort }) => ({
+    ({
       id,
       title,
       parent,
@@ -103,15 +130,26 @@ export function templateFor(o) {
       face,
       pinned,
       voter,
+      canManageOrg,
+      canImproveResponse,
+      model,
+      effort,
+    }) => ({
+      id,
+      title,
+      parent,
+      duty,
+      face,
+      pinned,
+      voter,
+      canImproveResponse: !parent || !!canImproveResponse,
       canManageOrg: !parent || !!canManageOrg,
       model,
       effort,
     }),
   )
   const byId = new Map(roles.map((r) => [r.id, r]))
-  const general = o.links.filter((l) => !l.project && !l.until && !l.suspended)
-  fillRanks(roles, general)
-  const valid = general.filter((l) => !relationError(l.kind, byId.get(l.source), byId.get(l.target)))
+  const valid = templateLinks(o)
   const data = {
     version: 1,
     name: o.name,
@@ -131,6 +169,14 @@ export function templateFor(o) {
   return data
 }
 
+export function templateLinks(o) {
+  const roles = o.roles.map(({ id, parent }) => ({ id, parent }))
+  const byId = new Map(roles.map((r) => [r.id, r]))
+  const general = o.links.filter((l) => !l.project && !l.until && !l.suspended)
+  fillRanks(roles, general)
+  return general.filter((l) => !relationError(l.kind, byId.get(l.source), byId.get(l.target)))
+}
+
 export function yamlText(data) {
   const full = data.format === format
   const hint = full
@@ -144,31 +190,83 @@ export function yamlText(data) {
   return contents
 }
 
-export async function savePackage(s, id, template, output = 'json') {
+// Preview never creates a directory or writes a file.
+export async function previewYaml(s, { org, template, output = 'template' }) {
   if (template !== undefined) {
     check(['company', 'government', 'dynasty', 'military'].includes(template), '请选择内置的组织示例。')
-    const contents = await readFile(new URL('../templates/' + template + '.yaml', import.meta.url))
-    const dir = join(homedir(), 'Downloads')
-    await mkdir(dir, { recursive: true })
-    const path = join(dir, 'sinan-' + template + '-' + uid() + '.yaml')
-    await writeFile(path, contents, { flag: 'wx', mode: 0o600 })
-    return path
+    return readFile(new URL('../templates/' + template + '.yaml', import.meta.url), 'utf8')
   }
-  check(['template', 'yaml', 'json'].includes(output), '请选择组织模板或组织包。')
-  const bundle = output === 'template' ? templateFor(item(s.orgs, id)) : pack(s, id)
-  const dir = join(homedir(), 'Downloads')
-  await mkdir(dir, { recursive: true })
-  const name = Array.from(bundle.name.replace(/[\\/:*?"<>|\p{C}]/gu, '_'))
-    .slice(0, 40)
-    .join('')
-  const extension = { template: '.yaml', yaml: '.sinan.yaml', json: '.sinan.json' }[output]
-  const file = join(dir, '司南-' + name + '-' + uid() + extension)
-  const json = JSON.stringify(bundle)
-  check(Buffer.byteLength(json) <= 16 * 1024 * 1024, '组织包过大。')
-  await writeFile(file, output === 'json' ? json : yamlText(bundle), { flag: 'wx', mode: 0o600 })
-  return file
+  check(['template', 'yaml'].includes(output), '请选择 YAML 格式。')
+  return yamlText(output === 'template' ? templateFor(item(s.orgs, org)) : pack(s, org))
 }
 
+async function destination(directory) {
+  if (directory === undefined || directory === '') {
+    const dir = join(homedir(), 'Downloads')
+    await mkdir(dir, { recursive: true })
+    return dir
+  }
+  check(
+    typeof directory === 'string' &&
+      directory.length <= 4096 &&
+      isAbsolute(directory) &&
+      !directory.includes('\0'),
+    '请填写完整的导出目录路径。',
+  )
+  const dir = await realpath(directory)
+  check((await stat(dir)).isDirectory(), '请选择文件夹作为导出目录。')
+  return dir
+}
+
+export async function savePackage(
+  s,
+  { org, template, output = template ? 'template' : 'json', directory, source },
+  models,
+) {
+  check(['template', 'yaml', 'json'].includes(output), '请选择组织模板或组织包。')
+  const o = item(s.orgs, org)
+  let name = o.name,
+    contents
+  if (source !== undefined) {
+    check(
+      typeof source === 'string' && output !== 'json' && template === undefined,
+      '请选择要导出的 YAML 内容。',
+    )
+    check(Buffer.byteLength(source) <= (output === 'template' ? 2 : 16) * 1024 * 1024, 'YAML 文件过大。')
+    const value = parseYaml(source, parseDocument)
+    if (output === 'template') name = blueprint(value, models).name || '组织模板'
+    else {
+      // Validate an edited package in isolation. No identifiers or records in s are changed.
+      check(JSON.stringify(value).length <= 16 * 1024 * 1024, '组织包过大。')
+      restore({ orgs: [], projects: [], jobs: [], events: [] }, value)
+      name = value.name
+    }
+    contents = source
+  } else if (output === 'json') {
+    check(template === undefined, '示例仅支持 YAML 格式。')
+    contents = JSON.stringify(pack(s, org))
+    check(Buffer.byteLength(contents) <= 16 * 1024 * 1024, '组织包过大。')
+  } else {
+    check(template === undefined || output === 'template', '示例仅支持模板格式。')
+    contents = await previewYaml(s, { org, template, output })
+  }
+  const safeName = Array.from(name.replace(/[\\/:*?"<>|\p{C}]/gu, '_'))
+    .slice(0, 40)
+    .join('')
+  const stem = template ? 'sinan-' + template : '司南-' + safeName
+  const extension = { template: '.yaml', yaml: '.sinan.yaml', json: '.sinan.json' }[output]
+  try {
+    const dir = await destination(directory)
+    const file = join(dir, stem + '-' + uid() + extension)
+    await writeFile(file, contents, { flag: 'wx', mode: 0o600 })
+    return file
+  } catch (error) {
+    if (['EACCES', 'EPERM', 'EROFS'].includes(error.code))
+      throw Error('无法写入此目录，请选择有写入权限的文件夹。')
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) throw Error('导出目录不存在，请选择已有文件夹。')
+    throw error
+  }
+}
 export function restore(s, b) {
   check(b?.format === format && b.version === 1, '请选择司南导出的 YAML 或 JSON 组织包，当前支持格式 1。')
   const role = idsFor(b.roles, 200),
@@ -245,6 +343,7 @@ export function restore(s, b) {
       effort,
       pinned: !parent || !!r.pinned,
       voter: !!parent && !!r.voter,
+      canImproveResponse: !parent || r.canImproveResponse === true,
       canManageOrg: r.canManageOrg === true,
     }
   })

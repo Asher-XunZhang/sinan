@@ -1,5 +1,6 @@
 import { uid } from './templates.mjs'
-import { chain, check, item } from './domain.mjs'
+import { check, item } from './domain.mjs'
+import { arbitrate } from './arbitration.mjs'
 import { priorityNames } from './relations.mjs'
 
 export const sameWork = (r) => JSON.stringify([r.j.id, r.target.id, r.task.trim().replace(/\s+/g, ' ')])
@@ -65,13 +66,6 @@ function proposals(requests, busy, free) {
   if (unique !== 1 || !uniform || busy)
     options.push({ id: 'H', kind: 'hold', text: '暂缓有冲突的分工，说明哪些条件还不具备。' })
   return options
-}
-
-function commonSuperior(requests) {
-  const lines = requests.map((r) => chain({ roles: r.j.snapshot }, r.manager.id).slice(1))
-  return lines[0].find(
-    (a) => a.id !== requests[0].target.id && lines.every((line) => line.some((x) => x.id === a.id)),
-  )
 }
 
 export async function negotiate(store, requests, busy, free) {
@@ -154,7 +148,7 @@ export async function negotiate(store, requests, busy, free) {
       },
       signal,
     )
-    const option = options.find((o) => o.id === answer.choice)
+    const option = options.find((o) => o.id === answer.choice) || menu.find((o) => o.id === answer.choice)
     check(
       menu.some((o) => o.id === answer.choice) && answer.reason?.trim(),
       '负责人没有给出有效的协商方案和理由。',
@@ -184,15 +178,29 @@ export async function negotiate(store, requests, busy, free) {
     let status = 'agreed',
       judge
     if (votes.size > 1) {
-      judge = commonSuperior(leads)
-      if (!judge) throw Error('各方意见不同，且没有可独立裁决的共同上级。')
-      selected = await decide(
-        first,
-        'arbitrate',
-        judge,
-        '各方没有达成一致。请作为最近的共同上级，从已讨论的方案中裁决。',
-        choices.filter((x) => votes.has(x.id) || x.id === 'H'),
+      const voted = choices.filter((x) => votes.has(x.id) || x.id === 'H')
+      const decision = await arbitrate(
+        leads.map((r) => ({ roles: r.j.snapshot, id: r.manager.id })),
+        (who, menu) =>
+          decide(
+            first,
+            'arbitrate',
+            who,
+            '你是本级共同上级，优先自行裁决。确需信息时可先咨询同级或更低级的岗位，拿到答复后再判断。确实无法解决才选 UP 并说明原因。',
+            [...voted, ...menu.map(({ id, text }) => ({ id, text }))],
+          ),
+        (who, superior) =>
+          decide(
+            first,
+            'respond',
+            who,
+            superior.title + '向你咨询，请回应其问题并建议方案。你只提供意见，没有裁决权。',
+            voted,
+          ),
+        first.target.id,
       )
+      judge = decision.judge
+      selected = decision.result
       status = 'arbitrated'
     }
     save({

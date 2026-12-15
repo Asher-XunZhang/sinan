@@ -1,6 +1,7 @@
 import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
 import { Sessions } from './sessions'
-import { readTemplate, readYaml } from './create'
+import { OrganizationList } from './batch'
+import { readTemplate, readYaml } from './yaml'
 import { Dialogue } from './dialogue'
 import { workLabel } from './activity'
 import { AuditNow } from './audit'
@@ -19,10 +20,8 @@ import {
   Send,
   ChevronDown,
   Plus,
-  Check,
   Settings2,
   Pencil,
-  Trash2,
   BriefcaseBusiness,
   Scale,
   FolderOpen,
@@ -109,6 +108,8 @@ function Job({ j, act, events, nav, o, projects, talk }) {
           <p>
             复用结果按每个方法每项任务计一次。通过 {j.learning.passed} 次，受阻 {j.learning.failed}{' '}
             次，证据不足 {j.learning.unconfirmed} 次。恢复旧版 {j.learning.reverted} 条。
+            {j.learning.tokens > 0 && '任务用量 ' + j.learning.tokens.toLocaleString() + ' tokens。'}
+            {j.learning.local > 0 && '已按验收记录更新手册，省去 ' + j.learning.local + ' 次岗位复盘调用。'}
             {j.learning.external > 0 &&
               '有 ' + j.learning.external + ' 个执行步骤受环境或外部依赖影响，未判定方法失效。'}
           </p>
@@ -155,7 +156,7 @@ function Job({ j, act, events, nav, o, projects, talk }) {
             )}
           </div>
           <button className="btn" onClick={() => act({ type: 'cancel', id: j.id })}>
-            取消任务
+            立即终止
           </button>
         </div>
       )}
@@ -299,6 +300,7 @@ function Decision({ e, o, act }) {
               / {level[x.effort]}
               {x.voter ? ' · 决策成员' : ''}
               {x.canManageOrg ? ' · 可管理架构' : ''}
+              {x.canImproveResponse ? ' · 可优化指令响应' : ''}
               <br />
               {x.duty}
             </p>
@@ -347,6 +349,10 @@ function LearningSummary({ org, jobs, project }) {
         <tbody>
           {[
             ['done', '完成任务'],
+            ['firstPass', '无需返工就完成'],
+            ['meanTokens', '平均每项 tokens'],
+            ['metered', '用量记录完整的任务'],
+            ['local', '省去的岗位复盘调用'],
             ['rework', '发生返工'],
             ['external', '环境或依赖受阻'],
             ['reuse', '复用方法的任务'],
@@ -356,15 +362,15 @@ function LearningSummary({ org, jobs, project }) {
           ].map(([key, title]) => (
             <tr key={key}>
               <th scope="row">{title}</th>
-              <td>{current[key]}</td>
-              {previous && <td>{previous[key]}</td>}
+              <td>{current[key]?.toLocaleString() ?? '—'}</td>
+              {previous && <td>{previous[key]?.toLocaleString() ?? '—'}</td>}
             </tr>
           ))}
         </tbody>
       </table>
       <p>
         按结束时间分组，每组最多 6
-        项，只统计有复盘记录的已完成或受阻任务。任务难度不同，可筛选同一项目查看每次交付。
+        项，只统计有复盘记录的已完成或受阻任务。用量包含任务执行、团队指挥、会议和岗位复盘，仅对记录完整的任务取平均。可在同一项目内比较相似任务。
       </p>
     </details>
   )
@@ -379,6 +385,23 @@ function Pages({ tab, nav, o, projects, jobs, events, open, act, online, talk })
       <section className="content">
         <div className="between title">
           <h1>{tabs.find((t) => t[0] === tab)[1]}</h1>
+          {(office
+            ? list.some((j) => ['queued', 'running'].includes(j.status))
+            : decisions
+              ? events.some((e) => e.proposal === 'pending')
+              : list.length > 0) && (
+            <button
+              className="btn batch-trigger"
+              onClick={() =>
+                open('batch', {
+                  group: office ? 'office' : decisions ? 'events' : 'projects',
+                  project: filter,
+                })
+              }
+            >
+              多选
+            </button>
+          )}
           {office ? (
             <select aria-label="筛选项目" value={filter} onChange={(e) => choose(e.target.value)}>
               <option value="">全部任务</option>
@@ -558,7 +581,7 @@ function App() {
   }
   useEffect(() => {
     load()
-    const interval = setInterval(load, 3600)
+    const interval = setInterval(load, tab === 'chat' || tab === 'office' ? 900 : 3600)
     function keys(e) {
       if (e.key === 'Escape') {
         modal(null)
@@ -570,7 +593,7 @@ function App() {
       clearInterval(interval)
       document.removeEventListener('keydown', keys)
     }
-  }, [])
+  }, [tab])
   if (!state)
     return <div className="empty">{online ? '正在连接司南…' : '服务未连接，请重新启动司南。'}</div>
   const o = state.orgs.find((x) => x.id === orgId) || state.orgs[0]
@@ -609,46 +632,42 @@ function App() {
       return false
     }
   }
-  async function transfer(file, output) {
+  async function transfer(file) {
     expand(false)
     try {
-      if (file?.size > 16 * 1024 * 1024) throw Error('组织包过大。')
-      let body
-      if (!file) body = JSON.stringify({ org: o.id, output })
-      else if (/\.ya?ml$/i.test(file.name)) {
-        const value = await readYaml(file)
+      if (file.size > 16 * 1024 * 1024) throw Error('组织包过大。')
+      if (/\.ya?ml$/i.test(file.name)) {
+        const value = readYaml(await file.text())
         if (value?.format !== 'sinan.organization') {
           if (file.size > 2 * 1024 * 1024) throw Error('请使用不超过 2 MB 的 YAML 模板。')
           return open('create', { initial: readTemplate(value, state.models) })
         }
-        body = JSON.stringify(value)
-      } else {
-        body = await file.text()
-        try {
-          JSON.parse(body)
-        } catch {
-          throw Error('请选择有效的 YAML 模板或司南组织包。')
-        }
+        return await importBundle(JSON.stringify(value))
       }
-      const res = await request(file ? '/api/import' : '/api/export', {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body,
-      })
-      const data = await res.json()
-      if (!res.ok) throw Error(data.error)
-      if (file) {
-        accept(data.state)
-        selectOrg(data.result)
-        const org = data.state.orgs.find((x) => x.id === data.result)
-        notify('已导入「' + org.name + '」' + (org.bindings?.length ? '，请在接入项目时绑定目录。' : ''))
-      } else {
-        modal(null)
-        notify('已导出到 ' + data.path)
+      const body = await file.text()
+      try {
+        JSON.parse(body)
+      } catch {
+        throw Error('请选择有效的 YAML 模板或司南组织包。')
       }
+      await importBundle(body)
     } catch (e) {
       notify(e.message)
     }
+  }
+  async function importBundle(body) {
+    const res = await request('/api/import', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body,
+    })
+    const data = await res.json()
+    if (!res.ok) throw Error(data.error)
+    accept(data.state)
+    selectOrg(data.result)
+    modal(null)
+    const org = data.state.orgs.find((x) => x.id === data.result)
+    notify('已导入「' + org.name + '」' + (org.bindings?.length ? '，请在接入项目时绑定目录。' : ''))
   }
   function talk(job, actor) {
     focusChat({ org: o.id, job, actor })
@@ -681,12 +700,7 @@ function App() {
             />
             {menu && (
               <div className="results">
-                {state.orgs.map((x) => (
-                  <button key={x.id} onClick={() => selectOrg(x.id)}>
-                    {x.name}
-                    {x.id === o.id && <Check />}
-                  </button>
-                ))}
+                <OrganizationList {...{ o, orgs: state.orgs, open, selectOrg }} />
                 <button onClick={() => open('rename')}>
                   <Pencil />
                   修改名称
@@ -695,9 +709,9 @@ function App() {
                   <Plus />
                   新建组织
                 </button>
-                <button onClick={() => open('export', { save: (output) => transfer(null, output) })}>
+                <button onClick={() => open('export', { importBundle })}>
                   <Download />
-                  导出组织
+                  组织 YAML 与导出
                 </button>
                 <button
                   onClick={() => {
@@ -708,17 +722,20 @@ function App() {
                   <Upload />
                   导入 YAML 或 JSON
                 </button>
-                <button className="danger" onClick={() => open('removeOrg')}>
-                  <Trash2 />
-                  删除当前组织
-                </button>
               </div>
             )}
           </div>
         </div>
         <nav>
           {tabs.map(([key, t, Icon]) => (
-            <button key={key} className={tab === key ? 'on' : ''} onClick={() => nav(key)}>
+            <button
+              key={key}
+              className={tab === key ? 'on' : ''}
+              onClick={() => {
+                if (key === 'chat' && tab !== key) focusChat(null)
+                nav(key)
+              }}
+            >
               <Icon />
               {t}
               {key === 'events' && events.some((e) => e.proposal === 'pending' && e.revision === o.rev) && (
@@ -752,7 +769,7 @@ function App() {
             {...props}
             dialog={dialog}
             models={state.models}
-            onlyOrg={state.orgs.length === 1}
+            state={state}
             navigate={nav}
             selectOrg={selectOrg}
             close={() => modal(null)}

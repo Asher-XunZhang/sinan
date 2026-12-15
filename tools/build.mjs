@@ -6,7 +6,7 @@ import { join } from 'node:path'
 const target = 'plugins/codex-council'
 // The installed plugin runs without node_modules. Ship the same YAML writer as the examples.
 await build({
-  stdin: { contents: "export { stringify } from 'yaml'", resolveDir: process.cwd() },
+  stdin: { contents: "export { stringify, parseDocument } from 'yaml'", resolveDir: process.cwd() },
   bundle: true,
   format: 'esm',
   minify: true,

@@ -1,8 +1,10 @@
 import { bookFor, focus, samePractice } from './practice.mjs'
 import { changesOrganization, tally } from './decision.mjs'
 import { restructure, scopes, validateMatrix } from './matrix.mjs'
-import { fillRanks, rankError } from './relations.mjs'
-import { uid } from './templates.mjs'
+import { fillRanks, rankError, edgesKey, types } from './relations.mjs'
+import { uid, organization } from './templates.mjs'
+import { templateLinks } from './portable.mjs'
+import { blueprint } from './blueprint.mjs'
 import { check, item, chain, log, pending } from './domain.mjs'
 
 export const executive = (o) => o.roles.find((x) => !x.parent)
@@ -58,6 +60,13 @@ export function prepare(s, o, plan, models, administrator) {
     const title = text(r.title, 36),
       duty = text(r.duty, 2000)
     const next = { id, parent, title, duty, model: r.model, effort: r.effort, voter: !!r.voter }
+    if (administrator === ceo.id && r.canImproveResponse !== undefined) {
+      check(typeof r.canImproveResponse === 'boolean', '指令响应权限值无效。')
+      if (r.canImproveResponse !== !!old?.canImproveResponse) {
+        next.canImproveResponse = r.canImproveResponse
+        changes.push((r.canImproveResponse ? '授权优化指令响应 · ' : '收回响应优化权限 · ') + title)
+      }
+    }
     if (administrator === ceo.id && r.canManageOrg !== undefined) {
       check(typeof r.canManageOrg === 'boolean', '架构管理权限值无效。')
       if (r.canManageOrg !== !!old?.canManageOrg) {
@@ -72,7 +81,11 @@ export function prepare(s, o, plan, models, administrator) {
         '提案指定了不可用的模型或档位。',
       )
     }
-    const modified = !old || Object.keys(next).some((k) => k !== 'canManageOrg' && next[k] !== old[k])
+    const modified =
+      !old ||
+      Object.keys(next).some(
+        (k) => k !== 'canManageOrg' && k !== 'canImproveResponse' && next[k] !== old[k],
+      )
     if (modified) {
       check(!old?.pinned, '不能更改锁定的角色。')
       if (old && old.parent !== parent)
@@ -152,6 +165,7 @@ export function prepare(s, o, plan, models, administrator) {
   for (const m of plan.methods || []) {
     const r = item(proposed, ids.get(m.role))
     check(r.parent, '最高负责人的方法只能由本人复盘修订。')
+    check(m.phase !== 'coordinate', '指令响应方法只能由获授权岗位自行复盘改进。')
     check(Object.hasOwn(focus, m.phase) && m.reference?.turn, '方法缺少适用阶段或出处。')
     const draft = {
       id: uid(),
@@ -172,41 +186,127 @@ export function prepare(s, o, plan, models, administrator) {
   }
   return { changes, roles: proposed, departures, projects, links, methods }
 }
-export function removeRole(s, o, r) {
-  check(r.parent, '不能删除最高负责人。')
-  const parent = item(o.roles, r.parent)
-  const projects = mapping(s, o)
-  const assigned = projects.find((p) => [p.owner, p.manager, p.review].includes(r.id))
-  check(!assigned, '请先在「' + assigned?.name + '」中移交该角色的项目分工。')
-  check(
-    !s.jobs.some(
-      (j) =>
-        j.org === o.id &&
-        pending(j) &&
-        (j.owner === r.id || j.administrator === r.id || j.snapshot?.some((x) => x.id === r.id)),
-    ),
-    '该角色仍参与未结束的任务，请先完成或停止任务。',
-  )
-  check(
-    ![o, ...s.jobs.filter((j) => j.org === o.id)].some((j) =>
-      j.dialogue?.some((m) => m.actor === r.id && m.status === 'thinking'),
-    ),
-    '请等待角色回复，或停止生成。',
-  )
-  const roles = structuredClone(o.roles.filter((x) => x.id !== r.id))
-  const children = roles.filter((x) => x.parent === r.id)
-  for (const child of children) {
-    child.parent = parent.id
-    delete child.lastMove
-    delete child.pos
+// A template has names, not permanent identifiers. Preserve existing identities and
+// require explicit role-menu operations for renames and departures.
+export function applyTemplate(s, o, value, models) {
+  const data = blueprint(value, models)
+  const proposed = organization(data.name || o.name, 'blank', models, data)
+  const before = new Map(o.roles.map((r) => [r.title, r]))
+  const root = executive(o)
+  check(executive(proposed).title === root.title, '不能替换最高负责人。可以将模板另存为新组织。')
+  const ids = new Map(proposed.roles.map((r) => [r.id, before.get(r.title)?.id || r.id]))
+  const retained = new Set(ids.values())
+  for (const r of o.roles)
+    check(retained.has(r.id), '找不到「' + r.title + '」。请在角色菜单中改名或删除，或另存为新组织。')
+  const changes = []
+  const roles = proposed.roles.map((row) => {
+    const old = before.get(row.title)
+    const next = { ...row, id: ids.get(row.id), parent: ids.get(row.parent) ?? null }
+    if (!old) {
+      changes.push('新增 ' + row.title)
+      return next
+    }
+    const modified = [
+      'parent',
+      'duty',
+      'face',
+      'pinned',
+      'voter',
+      'model',
+      'effort',
+      'canManageOrg',
+      'canImproveResponse',
+    ].some((k) => (old[k] ?? false) !== (next[k] ?? false))
+    check(!modified || old.parent, '最高负责人只能在自己的任务复盘中改进工作方法。')
+    if (modified) changes.push('修改 ' + row.title)
+    if (old.parent !== next.parent) {
+      const parent = o.roles.find((r) => r.id === next.parent)
+      if (parent) {
+        const issue = rankError(parent, old)
+        check(!issue, issue)
+      }
+    }
+    const result = { ...old, ...next }
+    if (old.parent !== next.parent || old.rank !== next.rank) {
+      delete result.pos
+      delete result.lastMove
+    }
+    return result
+  })
+  const visible = new Map(templateLinks(o).map((l) => [edgesKey(l), l]))
+  const links = o.links.filter((l) => !visible.has(edgesKey(l)))
+  for (const row of proposed.links) {
+    const link = { ...row, source: ids.get(row.source), target: ids.get(row.target) }
+    const key = edgesKey(link)
+    if (visible.has(key)) {
+      links.push(visible.get(key))
+      visible.delete(key)
+    } else {
+      if (link.kind === 'manage') {
+        const source = o.roles.find((r) => r.id === link.source),
+          target = o.roles.find((r) => r.id === link.target)
+        if (source && target) {
+          const issue = rankError(source, target)
+          check(!issue, issue)
+        }
+      }
+      links.push(link)
+      changes.push('新增' + types[row.kind].name + '关系')
+    }
   }
-  const links = o.links.filter((l) => l.source !== r.id && l.target !== r.id)
+  for (const l of visible.values()) changes.push('解除' + types[l.kind].name + '关系')
+  const policyChanged = o.policy.mode !== data.policy.mode || o.policy.every !== data.policy.every
+  if (policyChanged) changes.push('更新复盘设置')
+  if (proposed.name !== o.name) changes.push('组织改名为「' + proposed.name + '」')
+  check(changes.length, '组织设置没有变化。')
+  const plan = { roles, links, projects: mapping(s, o), methods: [], departures: [], changes }
+  const event = log(s, o, changes.join(' · '), { source: '手动编辑 YAML', revision: o.rev, plan })
+  applyPlan(s, o, event)
+  o.undo.settings = { name: o.name, policy: o.policy, lastCheck: o.lastCheck }
+  o.name = proposed.name
+  o.policy = data.policy
+  if (policyChanged) o.lastCheck = o.count
+}
+
+export function removeRoles(s, o, targets) {
+  const projects = mapping(s, o)
+  const ids = new Set(targets.map((r) => r.id))
+  for (const r of targets) {
+    check(r.parent, '不能删除最高负责人。')
+    const assigned = projects.find((p) => [p.owner, p.manager, p.review].includes(r.id))
+    check(!assigned, '请先在「' + assigned?.name + '」中移交该角色的项目分工。')
+    check(
+      !s.jobs.some(
+        (j) =>
+          j.org === o.id &&
+          pending(j) &&
+          (j.owner === r.id || j.administrator === r.id || j.snapshot?.some((x) => x.id === r.id)),
+      ),
+      '该角色仍参与未结束的任务，请先完成或停止任务。',
+    )
+    check(
+      ![o, ...s.jobs.filter((j) => j.org === o.id)].some((j) =>
+        j.dialogue?.some((m) => m.actor === r.id && m.status === 'thinking'),
+      ),
+      '请等待角色回复，或停止生成。',
+    )
+  }
+  const roles = structuredClone(o.roles.filter((r) => !ids.has(r.id)))
+  const moved = []
+  for (const r of roles) {
+    if (!ids.has(r.parent)) continue
+    while (ids.has(r.parent)) r.parent = item(o.roles, r.parent).parent
+    delete r.lastMove
+    delete r.pos
+    moved.push(r.title + ' → ' + item(roles, r.parent).title)
+  }
+  const links = o.links.filter((l) => !ids.has(l.source) && !ids.has(l.target))
   validateSeats({ ...o, roles })
   const message =
     '删除角色「' +
-    r.title +
+    targets.map((r) => r.title).join('、') +
     '」' +
-    (children.length ? '，将 ' + children.length + ' 名直属下属转交给「' + parent.title + '」' : '') +
+    (moved.length ? '，下属转交给保留的上级（' + moved.join('、') + '）' : '') +
     (o.links.length > links.length ? '，解除 ' + (o.links.length - links.length) + ' 条关联关系' : '')
   const event = log(s, o, message, {
     revision: o.rev,
@@ -284,6 +384,7 @@ export function rollback(s, o, event) {
   for (const b of Object.values(o.books || {}))
     b.methods = b.methods.filter((m) => !u.methods?.includes(m.id))
   o.retired.length = u.retired
+  if (u.settings) Object.assign(o, u.settings)
   delete o.undo
   event.undone = true
   log(

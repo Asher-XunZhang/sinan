@@ -86,7 +86,7 @@ export function example(template) {
       duty,
       face,
       ...(parent === 0 ? { voter: true } : {}),
-      ...(parent === null ? { canManageOrg: true } : {}),
+      ...(parent === null ? { canManageOrg: true, canImproveResponse: true } : {}),
       ...(chief ? { model: '@primary' } : {}),
     })),
     policy: { mode: template === 'blank' ? 'off' : 'suggest', every: 5 },
@@ -114,6 +114,7 @@ export function organization(name, template, models, definition = example(templa
       face: r.face ?? i % 10,
       pinned: !r.parent || !!r.pinned,
       voter: !!r.parent && !!r.voter,
+      canImproveResponse: !r.parent || r.canImproveResponse === true,
       canManageOrg: !r.parent || r.canManageOrg === true,
       model,
       effort:

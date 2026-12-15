@@ -30,6 +30,8 @@ npm run test:ui
 
 ```sh
 node tests/live-sessions.mjs
+node tests/live-learning.mjs
+node tests/live-switch.mjs
 node tests/live.mjs
 node tests/live-negotiation.mjs
 node tests/live-study.mjs

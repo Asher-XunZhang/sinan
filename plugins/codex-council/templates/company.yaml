@@ -10,6 +10,7 @@ roles:
     duty: 确定各项目优先级，协调跨部门资源，验收关键成果。
     face: 0
     canManageOrg: true
+    canImproveResponse: true
   - title: 研发总监
     parent: 首席执行官
     duty: 拆解技术目标，评审工程实现与兼容性，检查回归风险。

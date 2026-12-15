@@ -54,7 +54,9 @@ export function Sessions({ j, talk }) {
                         ? '复盘失败'
                         : note.status === 'canceled'
                           ? '复盘取消'
-                          : '岗位复盘',
+                          : note.local
+                            ? '按验收结果记录'
+                            : '岗位复盘',
                     ]
                   : []),
               ].join(' → ')}

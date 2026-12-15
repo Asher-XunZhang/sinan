@@ -1,0 +1,71 @@
+import { related } from './relations.mjs'
+
+// Shared by every organization. Role editing, imports, and learned methods
+// cannot override the execution policy or the checklist frozen at claim.
+export const mandate =
+  '以用户目标和可核验的交付为准，优先一次完成。先保证正确和必要复核，再缩短等待、节省 token。复用已有证据，按需协作，避免重复调用。不得以节省为由降低验收标准、扩大权限或忽略用户新指令。'
+export function requiredChecks(j, actor) {
+  const primary = j.review === 'parent' ? actor.parent : j.review === 'none' ? null : j.review
+  return {
+    reviews: [...new Set([primary, ...related(j.links || [], actor.id, 'review')].filter(Boolean))],
+    auditors: related(j.links || [], actor.id, 'audit'),
+  }
+}
+
+// Confirm the actual execution record, not a manager's summary. An earlier
+// approval never covers a subsequent correction or a sibling delivery.
+export function deliveryIssue(j) {
+  if (j.kind !== 'work') return
+  const final = new Map()
+  for (const [index, x] of j.steps.entries()) {
+    if (x.phase === 'work') final.set(JSON.stringify([x.actor, x.branch]), index)
+  }
+  if (!final.size) return '没有可核验的执行记录。'
+  for (const index of final.values()) {
+    const work = j.steps[index]
+    const role = j.snapshot.find((r) => r.id === work.actor)
+    if (!role || work.status !== 'done' || !work.summary?.trim()) return '执行结果缺失或尚未完成。'
+    const { reviews, auditors } = requiredChecks(j, role)
+    for (const [phase, required, label] of [
+      ['review', reviews, '技术复核'],
+      ['inspect', auditors, '监督审计'],
+    ]) {
+      for (const actor of required) {
+        const entry = j.steps
+          .slice(index + 1)
+          .findLast(
+            (x) =>
+              x.phase === phase &&
+              x.actor === actor &&
+              x.subject === work.actor &&
+              x.branch === work.branch &&
+              (phase !== 'review' || x.attempt === work.attempt),
+          )
+        if (
+          actor === work.actor ||
+          entry?.status !== 'done' ||
+          !entry.summary?.trim() ||
+          entry.returnForCorrection
+        )
+          return role.title + '的最终交付缺少有效的' + label + '记录。'
+      }
+    }
+  }
+  if (
+    j.manager &&
+    !j.steps.some(
+      (x) => x.phase === 'accept' && x.actor === j.manager && x.status === 'done' && x.summary?.trim(),
+    )
+  )
+    return '缺少项目负责人的验收记录。'
+  if (
+    !j.steps.some(
+      (x) =>
+        x.phase === 'report' &&
+        x.actor === j.snapshot.find((r) => !r.parent)?.id &&
+        x.status === 'done' &&
+        x.summary?.trim(),
+    )
+  )
+    return '缺少最高负责人的最终汇报。'
+}

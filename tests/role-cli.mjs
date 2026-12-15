@@ -32,7 +32,25 @@ for await (const line of createInterface({ input: process.stdin })) {
     const turnId = randomUUID()
     current.set(p.threadId, turnId)
     ok({ turn: { id: turnId } })
-    if (p.outputSchema.properties.answer)
+    if (p.outputSchema.properties.decision) {
+      const text = p.input[0].text.split('用户本次请求：').at(-1)
+      const decision = text.startsWith('终止旧方案')
+        ? 'replace'
+        : text.includes('追加')
+          ? 'append'
+          : text.includes('进度')
+            ? 'answer'
+            : 'adjust'
+      finish(p.threadId, {
+        decision,
+        topic: '核对交付',
+        order: decision === 'replace' ? '改为检查交付日期' : text,
+        reply: '已核对当前安排',
+        evidence: text,
+        coordination: false,
+        assignments: [],
+      })
+    } else if (p.outputSchema.properties.answer)
       finish(p.threadId, { answer: p.sandboxPolicy.type === 'readOnly' ? '正在核对清单' : '权限异常' })
     else if (steered) finish(p.threadId, { status: 'done', summary: '核验完成', entries: [] })
     else
@@ -44,8 +62,17 @@ for await (const line of createInterface({ input: process.stdin })) {
           item: { phase: 'commentary', type: 'agentMessage', text: '正在准备交付' },
         },
       })
+  } else if (method === 'turn/interrupt') {
+    ok({})
+    emit({
+      method: 'turn/completed',
+      params: { threadId: p.threadId, turn: { id: p.turnId, status: 'interrupted' } },
+    })
+    current.delete(p.threadId)
   } else if (method === 'turn/steer') {
-    if (
+    if (current.get(p.threadId) === p.expectedTurnId && p.input[0].text.includes('向团队下发指示'))
+      ok({ turnId: p.expectedTurnId })
+    else if (
       !p.expectedTurnId ||
       current.get(p.threadId) !== p.expectedTurnId ||
       !p.input[0].text.includes('先检查文档')

@@ -5,6 +5,9 @@ import { RelationshipForm, localDate, stamp } from './matrix'
 import React, { useState } from 'react'
 import { Check, Send, FolderOpen } from 'lucide-react'
 import { Create } from './create'
+import { RoleOptions } from './permissions'
+import { Batch, DeleteOrganizations } from './batch'
+import { YamlEditor } from './yaml'
 import { ActionForm, level, modeName, Modal, phases, fmt } from './common'
 export function Forms({
   dialog,
@@ -14,7 +17,7 @@ export function Forms({
   projects,
   jobs,
   events,
-  onlyOrg,
+  state,
   models,
   act,
   navigate,
@@ -52,35 +55,21 @@ export function Forms({
     return <Create initial={data.initial} {...{ o, models, act, close, selectOrg, notify }} />
   if (type === 'export')
     return (
-      <Modal name={'导出「' + o.name + '」'} close={close}>
-        <div className="templates">
-          {[
-            ['template', '组织模板 YAML', '角色、职责、权限和长期通用关系'],
-            ['yaml', '组织与手册 YAML', '含布局、岗位方法和项目分工'],
-            ['json', '组织与手册 JSON', '供旧版司南使用'],
-          ].map(([output, title, hint]) => (
-            <button
-              type="button"
-              key={output}
-              aria-label={title}
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true)
-                try {
-                  await data.save(output)
-                } finally {
-                  setBusy(false)
-                }
-              }}
-            >
-              {title}
-              <small>{hint}</small>
-            </button>
-          ))}
-        </div>
-        <p>文件保存到本机下载目录。项目路径、会话和任务历史不会导出。分享前请检查职责和手册正文。</p>
-      </Modal>
+      <YamlEditor
+        {...{ o, models, act, close, open, notify }}
+        targets={data.targets}
+        importBundle={data.importBundle}
+      />
     )
+  if (type === 'batch')
+    return (
+      <Batch
+        {...{ o, jobs, events, act, close, data }}
+        projects={data.group === 'graph' ? scopes : projects}
+      />
+    )
+  if (type === 'removeOrgs')
+    return <DeleteOrganizations {...{ state, o, act, close, selectOrg }} targets={data.targets} />
   if (type === 'removeRole') {
     const parent = o.roles.find((r) => r.id === data.parent)
     const children = o.roles.filter((r) => r.parent === data.id)
@@ -132,53 +121,6 @@ export function Forms({
       </Modal>
     )
   }
-  if (type === 'removeOrg') {
-    const blocked = onlyOrg
-      ? '至少要保留一个组织。请先新建或导入另一个组织。'
-      : [o, ...jobs].some((x) => x.dialogue?.some((m) => m.status === 'thinking'))
-        ? '请先等角色回复，或停止生成。'
-        : jobs.some((j) => ['queued', 'running', 'stopping', 'interrupted'].includes(j.status))
-          ? '还有任务未结束。请先在 CEO 办公室处理排队、执行中或中断的任务。'
-          : dialog.rev !== o.rev
-            ? '组织已更新。请关闭窗口，重新核对后再删除。'
-            : ''
-    async function remove() {
-      setBusy(true)
-      const next = await act({ type, confirmName: o.name }, '已删除「' + o.name + '」')
-      if (next) selectOrg(next)
-      else setBusy(false)
-    }
-    return (
-      <Modal name="删除当前组织" close={close}>
-        <div className="journal">
-          <p>
-            <strong>「{o.name}」</strong>
-          </p>
-          {blocked ? (
-            <p>{blocked}</p>
-          ) : (
-            <>
-              <p>
-                将永久删除 {o.roles.length} 个角色及其手册、{projects.length} 个项目的配置、{jobs.length}{' '}
-                条任务记录、{events.length} 条组织决议和操作记录，以及组织内的角色对话。
-              </p>
-              <p>项目文件和已导出的组织包会保留。删除后无法撤销。</p>
-            </>
-          )}
-          <div className="actions">
-            <button className="btn" autoFocus onClick={close}>
-              {blocked ? '知道了' : '取消'}
-            </button>
-            {!blocked && (
-              <button className="btn destructive" disabled={busy} onClick={remove}>
-                确认删除
-              </button>
-            )}
-          </div>
-        </div>
-      </Modal>
-    )
-  }
   if (type === 'study') return <Study {...{ o, act, projects, navigate, close }} />
   if (browsing)
     return (
@@ -220,9 +162,14 @@ export function Forms({
           )}
           <p className="subtle">
             新方法先试用。有成功记录的旧版会保留到新版在两项后续任务中通过验证。执行方法须在两项任务中经其他角色复核认可，才能跨项目使用。
-            {!data.parent && '最高负责人自行维护派工、验收和汇报的通用方法。'}
+            {!data.parent && '最高负责人自行维护派工、指令响应、验收和汇报的通用方法。'}
           </p>
           {!book?.methods.length && <p>完成任务后，角色会在这里积累可复用的方法。</p>}
+          {data.parent && book?.methods.length > 1 && (
+            <button className="btn" onClick={() => open('batch', { group: 'book', actor: data.id })}>
+              多选
+            </button>
+          )}
           {book?.methods.map((m) => (
             <article key={m.id}>
               <div className="between">
@@ -294,6 +241,7 @@ export function Forms({
                         ? ' · 缺少外部依赖'
                         : ''}
                     {row.rework ? ' · 曾返工' : ''}
+                    {row.local && ' · 按验收结果记录'}
                     {row.grade
                       ? ' · 复用' + { passed: '通过', failed: '受阻', unconfirmed: '待验证' }[row.grade]
                       : row.reused
@@ -310,6 +258,19 @@ export function Forms({
                   {row.next && (
                     <p>
                       <b>下次改进</b>　<Copy>{row.next}</Copy>
+                    </p>
+                  )}
+                  {row.economy && (
+                    <p>
+                      <b>用量复盘</b>　
+                      {row.economy.baseline
+                        ? '近期同阶段中位数 ' +
+                          row.economy.baseline.toLocaleString() +
+                          ' tokens（' +
+                          row.economy.samples +
+                          ' 项）。'
+                        : '暂无可比记录。'}
+                      {row.economy.next}
                     </p>
                   )}
                   {row.revised && <small>已提出修订版</small>}
@@ -445,13 +406,7 @@ export function Forms({
                 ['', ...levels].map((x) => [x, level[x] || x]),
               )}
             </div>
-            {d.parent && (
-              <>
-                {checkbox('voter', '参与组织决策，每人一票')}
-                {checkbox('pinned', '锁定该角色，禁止自动调整或撤换')}
-                {checkbox('canManageOrg', '管理组织架构，可直接增设、合并岗位和调整上下级')}
-              </>
-            )}
+            {d.parent && <RoleOptions role={d} update={setOne} />}
           </>
         )}
         {type === 'project' && (

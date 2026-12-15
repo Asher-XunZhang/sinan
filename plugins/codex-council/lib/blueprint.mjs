@@ -33,6 +33,17 @@ export function validateModel(model, effort, models) {
   )
 }
 
+// Share strict parsing between the browser and the dependency-free installed service.
+export function parseYaml(source, parseDocument) {
+  const doc = parseDocument(source, { prettyErrors: false, stringKeys: true })
+  const issue = doc.errors[0] || doc.warnings[0]
+  if (issue) {
+    const line = source.slice(0, issue.pos?.[0] || 0).split('\n').length
+    throw Error('YAML 第 ' + line + ' 行附近格式有误。请检查缩进、冒号和重复字段。')
+  }
+  return doc.toJS({ maxAliasCount: 0 })
+}
+
 // Used by both the preview and the write path. Names refer only to this document.
 export function blueprint(value, models) {
   fields(value, ['version', 'name', 'roles', 'links', 'policy'], '模板')
@@ -45,19 +56,31 @@ export function blueprint(value, models) {
     const label = '第 ' + (i + 1) + ' 个角色'
     fields(
       r,
-      ['title', 'duty', 'parent', 'model', 'effort', 'face', 'voter', 'pinned', 'canManageOrg'],
+      [
+        'title',
+        'duty',
+        'parent',
+        'model',
+        'effort',
+        'face',
+        'voter',
+        'pinned',
+        'canManageOrg',
+        'canImproveResponse',
+      ],
       label,
     )
     const title = text(r.title, 36, label + '的名称')
     requireValue(!byName.has(title), '角色名称「' + title + '」重复。')
     const parent = r.parent == null ? null : text(r.parent, 36, title + '的直属上级')
     const duty = text(r.duty, 2000, title + '的职责')
-    for (const flag of ['pinned', 'voter', 'canManageOrg'])
+    for (const flag of ['pinned', 'voter', 'canManageOrg', 'canImproveResponse'])
       requireValue(
         r[flag] === undefined || typeof r[flag] === 'boolean',
         title + ' 的 ' + flag + ' 只能是 true 或 false。',
       )
     requireValue(parent || (!r.voter && r.pinned !== false), '最高负责人必须锁定，且不参与表决。')
+    requireValue(parent || r.canImproveResponse !== false, '最高负责人始终可以优化指令响应。')
     requireValue(parent || r.canManageOrg !== false, '最高负责人始终拥有架构管理权。')
     requireValue(
       r.face === undefined || (Number.isInteger(r.face) && r.face >= 0 && r.face <= 9),

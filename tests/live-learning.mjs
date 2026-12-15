@@ -1,4 +1,4 @@
-// Two distinct inputs. The second task receives no method ID or answer from the test.
+// Three distinct inputs; the test never supplies a method ID or answer.
 import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -35,6 +35,7 @@ try {
   for (const [input, answer] of [
     ['A1 已付 31，A1 已付 31，B3 取消 20，D5 已付 17', 48],
     ['C2 已付 41，Q3 已付 29，H4 取消 10，Q3 已付 29', 70],
+    ['R2 已付 25，R2 已付 25，P4 取消 18，Y8 已付 37', 62],
   ]) {
     const id = act({
       type: 'run',
@@ -59,25 +60,36 @@ try {
       offered: work?.offered,
       used: work?.usedMethod?.id,
       learning: j.learning,
+      efficiency: db.read().orgs[0].books[worker.id].history[0].economy,
       errors: j.reflections?.filter((x) => x.error).map((x) => x.error),
     })
     assert.equal(j.status, 'done', j.message)
     assert.ok(j.steps.at(-1).summary.includes(String(answer)))
     assert.ok(j.steps.some((x) => x.phase === 'review' && x.actor !== worker.id && x.status === 'done'))
+    for (const step of j.steps) {
+      const row = db
+        .read()
+        .orgs[0].books[step.actor].history.find((x) => x.job === id && x.phase === step.phase)
+      assert.ok(row?.economy?.next && row.economy.tokens > 0)
+      if (answer !== 48) assert.ok(row.economy.baseline > 0)
+    }
     const methods = db.read().orgs[0].books[worker.id].methods
     if (answer === 48) assert.ok(methods.some((m) => m.candidate && m.phase === 'work' && m.good === 0))
     else {
       assert.ok(work.offered.includes(work.usedMethod?.id))
       assert.ok(
         methods.some(
-          (m) => m.id === work.usedMethod.id && !m.candidate && m.good === 1 && m.source !== j.id,
+          (m) => m.id === work.usedMethod.id && !m.candidate && m.good >= 1 && m.source !== j.id,
         ),
       )
     }
   }
+  const last = db.read().jobs[0]
+  assert.ok(last.learning.local > 0, 'expected a routine reflection after verified reuse')
+  assert.ok(last.learning.tokens > 0)
   const id = act({
     type: 'audit',
-    goal: '仅复盘近期两项订单核对。保持现有组织和职责，核对方法在后续任务中的实际采用情况。仅在有证据且现有手册遗漏了必要步骤时提炼候选方法，避免重复。',
+    goal: '仅复盘近期三项订单核对。保持现有组织和职责，核对方法在后续任务中的实际采用情况。仅在有证据且现有手册遗漏了必要步骤时提炼候选方法，避免重复。',
   })
   queue.tick()
   const audit = () => db.read().jobs.find((j) => j.id === id)

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { presenter } from './lib/presentation.mjs'
-import { savePackage } from './lib/portable.mjs'
+import { savePackage, previewYaml } from './lib/portable.mjs'
 import { listThreads, roleHistory } from './lib/history.mjs'
 import { questions } from './lib/dialogue.mjs'
 import { directories } from './lib/directories.mjs'
@@ -26,7 +26,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.6.1'
+const version = '0.6.2'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -39,7 +39,7 @@ async function serve() {
   const models = modelCatalog()
   const db = openStore(home, models),
     queue = scheduler(db, home),
-    messages = questions(db, realpathSync(join(home, 'review'))),
+    messages = questions(db, realpathSync(join(home, 'review')), undefined, queue),
     screen = presenter(db, home)
   const snapshot = () => {
     const s = db.read()
@@ -86,6 +86,7 @@ async function serve() {
           '/api/briefs',
           '/api/threads',
           '/api/directories',
+          '/api/yaml',
           '/api/export',
           '/api/import',
         ].includes(req.url)
@@ -96,11 +97,13 @@ async function serve() {
           body += chunk
           check(
             body.length <=
-              (req.url === '/api/import'
-                ? 16 * 1024 * 1024
-                : req.url === '/api/action'
-                  ? 1024 * 1024
-                  : 32768),
+              (req.url === '/api/export'
+                ? 32 * 1024 * 1024 + 32768
+                : req.url === '/api/import'
+                  ? 16 * 1024 * 1024
+                  : req.url === '/api/action'
+                    ? 1024 * 1024
+                    : 32768),
             '内容过长。',
           )
         }
@@ -110,15 +113,22 @@ async function serve() {
         if (req.url === '/api/threads') return send(200, await listThreads(action))
         if (req.url === '/api/dialogue') return send(200, await roleHistory(db.read(), action))
         if (req.url === '/api/export')
-          return send(200, {
-            path: await savePackage(db.read(), action.org, action.template, action.output),
-          })
+          return send(200, { path: await savePackage(db.read(), action, models) })
+        if (req.url === '/api/yaml') return send(200, { source: await previewYaml(db.read(), action) })
         if (req.url === '/api/directories') return send(200, await directories(action))
         const result = db.update((d) => change(d, action, models))
-        if (action.type === 'askRole') messages.ask(action, result)
+        if (action.type === 'askRole' || action.type === 'teamRequest') messages.ask(action, result)
         if (action.type === 'withdraw') messages.cancel(action.id)
         if (action.type === 'directRole') queue.deliver(action.job, action.actor)
-        if (action.type === 'cancel') queue.cancel(action.id)
+        const stopJob = (id) => {
+          messages.cancelTeam(id)
+          queue.cancel(id)
+        }
+        if (action.type === 'cancel') stopJob(action.id)
+        if (action.type === 'batch') {
+          if (action.op === 'cancel') for (const id of action.ids) stopJob(id)
+          if (action.op === 'directRole') for (const actor of action.ids) queue.deliver(action.job, actor)
+        }
         queue.tick()
         return send(200, { result, state: snapshot() })
       }

@@ -10,6 +10,7 @@ roles:
     duty: 确定工作目标和优先级，统筹各部门，验收成果。
     face: 0
     canManageOrg: true
+    canImproveResponse: true
   - title: 参谋长
     parent: 指挥官
     duty: 制定工作计划，协调部门分工，跟踪任务进展。

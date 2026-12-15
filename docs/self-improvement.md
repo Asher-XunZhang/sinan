@@ -2,6 +2,8 @@
 
 司南把经验保存在组织内的岗位手册里。每次任务结束后，参与者核对结果。下一次遇到相似任务，角色会看到适用的方法、需要避开的情况和以往的复核意见。用户可以在「CEO 办公室」按项目查看返工和复用情况，在「岗位手册」查看每个版本的依据。学习发生在任务调度、提示词和手册上，模型权重保持不变。
 
+所有岗位都参与用量复盘。最高负责人还会结合指令送达、会议结果和后续返工，改进响应方式。其他岗位经授权后也可提出自己的响应方法。查看[共同执行规则、用量统计和适用范围](harness.md)。
+
 ## 从一次返工到下一次交付
 
 假设工程师第一次核对文件时漏查了末尾换行。复核人指出遗漏，工程师返工后通过验收。司南记录这次返工，把“检查最后一个字节”列为候选做法。后续任务实际采用、一次交付通过复核，才算取得一次正面证据。若检查时工具无法启动，应记录环境问题，暂缓评价这个方法。
@@ -23,7 +25,7 @@
 | 7. 返工归因 | [TextGrad 的文字评价](https://github.com/zou-group/textgrad) | 复盘同时看到首次退回理由和最终结果。返工后完成不算一次通过。同一方法在多个分支使用时，保留失败证据。 |
 | 8. 保留旧版与回退 | [autoresearch 的实验取舍](https://github.com/karpathy/autoresearch/blob/master/program.md) | 替换有成功记录的方法需要新版通过两项后续任务，中途失败则重新累计。连续两次验证失败暂停新版，保留的旧版重新参与检索。 |
 | 9. 记录效果 | [Anthropic 的技能评测统计](https://github.com/anthropics/skills/blob/main/skills/skill-creator/scripts/aggregate_benchmark.py) | 记录步骤耗时、模型和可用的 token 数。办公室把最近最多 12 项有学习记录的任务按结束时间分成等量两组，展示完成、返工、复用、通过试用和回退次数。 |
-| 10. 固定用例回放 | [Anthropic 的技能评测流程](https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md) | 固定角色和任务序列，分别检查首次提出、新版试用、原版保留和失败回退。另用两份内容不同的订单检验真实模型的复用。 |
+| 10. 固定用例回放 | [Anthropic 的技能评测流程](https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md) | 固定岗位和任务序列，检查首次提出、新版试用、原版保留和失败回退。另用三份不同订单检验真实复用。 |
 | 11. 识别运行条件 | [Harbor 的执行、验证与异常记录](https://github.com/Harbor-Framework/harbor/blob/main/src/harbor/models/trial/result.py) | 区分交付问题、环境限制和外部依赖。仅因后两项受阻时，该执行步骤不扣方法分，也不产生新方法。阻塞原因由角色根据证据报告，可在步骤原文中复查。 |
 | 12. 避免误用 | [技能触发条件与反例](https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md) | 除了适用条件，还可写入不适用情形。执行人先核对两者，不适用时跳过。复核人也能看到这些限制。 |
 | 13. 改进组织分工 | [Agent Lightning 的任务评测](https://github.com/microsoft/agent-lightning/tree/main/skills) | 组织复盘根据近期表现和至多 16 条岗位记录检查反复出现的问题。只改方法也能单独表决。每条候选都要关联原任务、角色和阶段，最高负责人只通过本人复盘改进方法。 |
@@ -36,7 +38,8 @@
 | --- | --- |
 | `node --test tests/learning.test.mjs` | 组织隔离、候选与旧版、返工、回退、环境故障、输入长度和出处 |
 | `node --test tests/council.test.mjs` | 真实调度与存储、模拟模型答复、组织表决到下一次实际试用的全过程 |
-| `node tests/live-learning.mjs` | 两份不同订单应分别合计 48 和 70，第二轮应使用第一轮留下的方法。接着发起一次组织复盘。 |
+| `node tests/live-learning.mjs` | 三份订单依次合计 48、70、62。第二轮试用第一轮的方法，第三轮检查复用后能否减少重复总结，再观察组织复盘。 |
+| `node tests/live-switch.mjs` | 验证负责人判断、旧任务退出、相关角色会议、新任务交付、指令响应复盘和立即终止。 |
 | `node tests/live.mjs` | 读取临时文件、独立核对字节、分阶段复盘和下一轮复用 |
 | `node tests/live-authority.mjs` | 最高负责人授权与撤权，获授权成员增设岗位、调整汇报线、合并岗位和交接项目 |
 | `node tests/live-evolution.mjs` | 只给独立核实周报的业务需求，检查角色是否主动补足团队能力、下一轮能否调动新增岗位 |

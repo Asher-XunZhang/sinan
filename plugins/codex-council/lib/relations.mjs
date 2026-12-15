@@ -73,7 +73,10 @@ export function fillRanks(roles, links = [], now = Date.now()) {
 }
 export function refreshTree(o, now = Date.now()) {
   fillRanks(o.roles, o.links, now)
-  o.roles.find((r) => !r.parent).canManageOrg = true
+  Object.assign(
+    o.roles.find((r) => !r.parent),
+    { canManageOrg: true, canImproveResponse: true },
+  )
   const byId = new Map(o.roles.map((r) => [r.id, r]))
   let expiry = Infinity
   for (const l of o.links) {

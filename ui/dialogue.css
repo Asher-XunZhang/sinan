@@ -6,11 +6,11 @@
   background: white;
 }
 .chat-side {
-  width: 265px;
+  width: 282px;
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 11px;
   padding: 15px 12px 0;
   border-right: 1px solid var(--line);
   background: #f6f9f9;
@@ -36,22 +36,82 @@
   min-height: 0;
   padding-bottom: 14px;
 }
-.chat-roles button {
-  width: 100%;
-  justify-content: flex-start;
-  gap: 12px;
-  text-align: left;
-  padding: 10px;
-  margin-bottom: 3px;
+.chat-row {
+  display: flex;
+  align-items: center;
+  position: relative;
 }
-.chat-roles button span {
+.chat-row > i,
+.chat-row .chat-fold {
+  flex: none;
+  width: 20px;
+  height: 28px;
+  color: var(--muted);
+}
+.chat-row .chat-fold[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.chat-row .chat-fold svg {
+  width: 15px;
+}
+.chat-team,
+.chat-row button[aria-pressed] {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 9px;
+  text-align: left;
+  padding: 8px 7px;
+  margin-bottom: 2px;
+}
+.chat-team {
+  flex: none;
+  padding: 9px 14px;
+  background: #eaf0f2;
+}
+.chat-target {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.chat-target .chat-team {
+  flex: 1;
+}
+.chat-side .chat-row input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+  flex: none;
+}
+.chat-mode small {
+  overflow-wrap: anywhere;
+  max-height: 85px;
+  overflow: auto;
+}
+.chat-team svg {
+  width: 23px;
+  height: 23px;
+  margin-right: 5px;
+}
+.chat-row .face {
+  flex: none;
+}
+.chat-row span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chat-roles small {
+.chat-row small,
+.chat-team small {
   display: block;
   margin-top: 4px;
+  font-weight: 400;
 }
+.chat-row small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-team[aria-pressed='true'],
 .chat-roles [aria-pressed='true'],
 .chat-mode [aria-pressed='true'] {
   background: #dff2ed;
@@ -133,6 +193,20 @@
 .chat-feed .order small {
   color: #855510;
 }
+.team-order,
+.team-minutes {
+  border-left: 3px solid var(--accent);
+  padding: 8px 14px;
+  background: #f2f9f7;
+  border-radius: 0 10px 10px 0;
+  margin: 10px 0;
+}
+.team-order summary,
+.team-minutes summary {
+  font-size: 13px;
+  color: var(--accent);
+  cursor: pointer;
+}
 .chat-running {
   font-size: 13px;
   color: var(--accent);
@@ -182,6 +256,45 @@
   padding: 5px;
   max-height: 14vh;
   font-size: 14px;
+}
+.order-routing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 9px 10px;
+  background: #f4f8f8;
+  border-radius: 9px;
+  margin: 3px 0;
+}
+.order-routing label {
+  flex-direction: row;
+  align-items: center;
+  white-space: nowrap;
+}
+.order-routing select {
+  flex: 1;
+  width: 0;
+  padding: 5px;
+  font-size: 13px;
+}
+.order-routing small {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  color: var(--fg);
+}
+.order-routing:empty {
+  display: none;
+}
+.order-routing button {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.order-routing {
+  max-height: 18vh;
+  overflow: auto;
 }
 @media (max-width: 720px) {
   .chat-side {

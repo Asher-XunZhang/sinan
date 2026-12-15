@@ -3,7 +3,7 @@ import { ArrowUp, ChevronRight, Folder, FolderOpen, Search, House } from 'lucide
 import { Modal, IconBtn } from './common'
 import { request, headers } from './request'
 
-export function DirectoryPicker({ initial, close, select }) {
+export function DirectoryPicker({ initial, close, select, exporting = false }) {
   const [view, show] = useState(null),
     [hidden, toggle] = useState(false)
   const [search, filter] = useState(''),
@@ -53,7 +53,7 @@ export function DirectoryPicker({ initial, close, select }) {
     name.normalize().toLowerCase().includes(search.normalize().trim().toLowerCase()),
   )
   return (
-    <Modal name="选择项目目录" close={close}>
+    <Modal name={exporting ? '选择导出目录' : '选择项目目录'} close={close}>
       <div className="directory-picker" aria-busy={busy}>
         {view && (
           <>
@@ -166,7 +166,7 @@ export function DirectoryPicker({ initial, close, select }) {
           <button
             type="button"
             className="btn primary"
-            disabled={!view?.parent || busy || !!error}
+            disabled={!view || (!exporting && !view.parent) || busy || !!error}
             onClick={() => select(view)}
           >
             选择此目录

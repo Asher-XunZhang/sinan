@@ -1,6 +1,9 @@
 import { uid } from './templates.mjs'
 import { check, item } from './domain.mjs'
+import { executiveRequest, decideTeam } from './team.mjs'
+import { executive } from './governance.mjs'
 import { taskSessions } from './sessions.mjs'
+import { responseMemory } from './practice.mjs'
 
 export function recipient(s, a) {
   const o = item(s.orgs, a.org)
@@ -21,7 +24,10 @@ export function recipient(s, a) {
 }
 export const pendingReply = (x) => x.dialogue?.some((m) => m.status === 'thinking')
 export function endOrders(j) {
+  for (const m of j.meetings || []) if (m.status === 'discussing') m.status = 'canceled'
   for (const m of j.dialogue || []) {
+    if (m.kind === 'team' && m.status === 'thinking')
+      Object.assign(m, { status: 'canceled', error: '原任务已结束，未下发指令。' })
     if (m.status === 'waiting')
       Object.assign(m, { status: 'missed', error: '任务已结束，该角色没有新的执行轮次。' })
     if (m.status === 'sending') m.status = 'unknown'
@@ -32,27 +38,36 @@ export function post(s, a) {
   check(a.rev === o.rev, '组织配置已更新，请刷新页面后重新操作。')
   check(typeof a.text === 'string' && a.text.trim() && a.text.length <= 4000, '请填写 1 至 4000 个字符。')
   const messages = (scope.dialogue ??= [])
-  const order = a.type === 'directRole'
+  const order = a.type === 'directRole',
+    team = a.type === 'teamRequest'
+  if (team) check(j && ['queued', 'running'].includes(j.status), '请选择排队或运行中的任务。')
   const m = {
     id: uid(),
     actor: role.id,
     role: role.title,
     text: a.text.trim(),
     at: Date.now(),
-    kind: order ? 'order' : 'ask',
+    kind: team ? 'team' : order ? 'order' : 'ask',
   }
   if (order) {
     check(j && ['queued', 'running'].includes(j.status), '只能向排队或执行中的任务下达指令。')
     const live = j.live?.find((x) => x.actor === role.id)
     check(!a.turnId || live?.turnId === a.turnId, '该轮任务已经结束，请核对最新进度后重新下达指令。')
     check(!j.snapshot || j.snapshot.some((r) => r.id === role.id), '该角色不在本次任务名单中。')
-    check(live?.phase !== 'reflect', '该角色正在复盘，执行阶段已结束。')
+    check(
+      !j.outcome && live?.phase !== 'reflect' && live?.waitingFor !== 'reflect',
+      '该角色正在复盘，执行阶段已结束。',
+    )
     m.status = 'waiting'
   } else {
-    check(!messages.some((x) => x.actor === role.id && x.status === 'thinking'), '请等当前回复完成。')
     check(
-      [...s.orgs, ...s.jobs].flatMap((x) => x.dialogue || []).filter((x) => x.status === 'thinking')
-        .length < 4,
+      !messages.some((x) => x.actor === role.id && x.status === 'thinking' && (x.kind === 'team') === team),
+      '请等当前回复完成，或先撤回。',
+    )
+    check(
+      team ||
+        [...s.orgs, ...s.jobs].flatMap((x) => x.dialogue || []).filter((x) => x.status === 'thinking')
+          .length < 4,
       '已有 4 个角色在回答，请稍后再试。',
     )
     m.status = 'thinking'
@@ -66,17 +81,31 @@ export function post(s, a) {
   return m.id
 }
 export function instruction(m) {
+  if (m.broadcast) return '\n' + m.command
+  if (m.kind === 'notice')
+    return (
+      '\n知会编号 ' +
+      m.id +
+      '。' +
+      m.text +
+      '。请核对本岗位是否受影响。不要重复执行他人的任务，必要时协调排期或依权限转交，保持原有权限与返回格式。'
+    )
+  if (m.relay) return '\n' + m.chief + '转交给你的本轮安排。遵守当前权限和复核要求，说明执行结果。' + m.text
   return (
-    '\n用户向当前岗位下达了新的决定。请立即调整本次任务的执行，遵守现有读写权限、复核要求和返回格式，在结果中说明落实情况或阻碍。\n' +
+    '\n指令编号 ' +
+    m.id +
+    '。用户向当前岗位下达了新的决定。请立即调整本次任务的执行，遵守现有读写权限、复核要求和返回格式，在结果中说明落实情况或阻碍。\n' +
     m.text
   )
 }
 
-export function questions(store, root, open = taskSessions) {
+export function questions(store, root, open = taskSessions, queue) {
   const active = new Map()
   async function answer(a, id, controller) {
+    const team = a.type === 'teamRequest'
+    if (team) a = { ...a, actor: executive(item(store.read().orgs, a.org)).id }
     const { o, j, scope, role } = recipient(store.read(), a)
-    const thread = scope.dialogue.filter((m) => m.actor === role.id)
+    const thread = scope.dialogue.filter((m) => m.actor === role.id && (m.kind === 'team') === team)
     const question = item(thread, id)
     const context = {
       organization: o.name,
@@ -103,7 +132,8 @@ export function questions(store, root, open = taskSessions) {
       JSON.stringify(context) +
       '\n用户询问：' +
       question.text
-    const pool = open({ id, study: true }, root)
+    const memory = team && j.kind === 'work' ? responseMemory(o, j, question.text) : { methods: [] }
+    const pool = open({ id, study: true }, root, undefined, undefined, controller.signal)
     let result
     try {
       const output = await pool.run(
@@ -118,9 +148,21 @@ export function questions(store, root, open = taskSessions) {
             required: ['answer'],
             additionalProperties: false,
           },
+          ...(team ? executiveRequest(j, role, question, j.snapshot || o.roles, memory) : {}),
         },
         controller.signal,
       )
+      if (team) {
+        controller.signal.throwIfAborted()
+        const applied = store.update((s) => decideTeam(s, a, id, output, memory))
+        if (applied) {
+          if (applied.replace) queue.cancel(applied.job)
+          for (const actor of applied.actors) queue.deliver(applied.job, actor)
+          if (applied.discuss) queue.convene(applied.job)
+          queue.tick()
+        }
+        return
+      }
       check(typeof output.answer === 'string' && output.answer.trim(), '角色没有返回答复。')
       result = { status: 'answered', reply: output.answer.trim().slice(0, 12000) }
     } catch (error) {
@@ -128,12 +170,12 @@ export function questions(store, root, open = taskSessions) {
         ? { status: 'canceled' }
         : { status: 'failed', error: error.message.slice(0, 400) }
     } finally {
-      await pool.close().catch(() => {})
+      await pool.close(controller.signal).catch(() => {})
     }
     store.update((s) => {
-      const target = item(a.job ? s.jobs : s.orgs, a.job || a.org)
-      const m = item(target.dialogue, id)
-      if (m.status === 'thinking')
+      const target = (a.job ? s.jobs : s.orgs).find((x) => x.id === (a.job || a.org))
+      const m = target?.dialogue?.find((x) => x.id === id)
+      if (m?.status === 'thinking')
         Object.assign(m, controller.signal.aborted ? { status: 'canceled' } : result)
     })
   }
@@ -141,7 +183,10 @@ export function questions(store, root, open = taskSessions) {
     ask(a, id) {
       const controller = new AbortController()
       const done = answer(a, id, controller).finally(() => active.delete(id))
-      active.set(id, { done, controller })
+      active.set(id, { done, controller, teamJob: a.type === 'teamRequest' ? a.job : null })
+    },
+    cancelTeam(job) {
+      for (const x of active.values()) if (x.teamJob === job) x.controller.abort()
     },
     cancel(id) {
       active.get(id)?.controller.abort()

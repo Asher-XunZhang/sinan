@@ -1,3 +1,4 @@
+import { privileges } from './permissions'
 import { LayerBar, Relationships, RelationEdge } from './matrix'
 import { ActivityPanel, WorkBadge, workLabel } from './activity'
 import { AuditNow } from './audit'
@@ -415,6 +416,11 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
             </IconBtn>
           </div>
           <div className="group">
+            {o.roles.length > 1 && (
+              <button className="btn batch-trigger" onClick={() => open('batch', { group: 'graph' })}>
+                多选
+              </button>
+            )}
             <button className="btn linkbtn" onClick={() => relation(chosen.id)}>
               <GitBranch />
               新增关系
@@ -616,10 +622,16 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
                 <dd>{level[chosen.effort] || chosen.effort}</dd>
                 <dt>直属上级</dt>
                 <dd>{o.roles.find((r) => r.id === chosen.parent)?.title || '无'}</dd>
-                {chosen.canManageOrg && (
+                {privileges.some(([key]) => chosen[key]) && (
                   <>
-                    <dt>架构权限</dt>
-                    <dd>{chosen.parent ? '可调整组织' : '可调整组织和授权'}</dd>
+                    <dt>特殊权限</dt>
+                    <dd>
+                      {privileges
+                        .filter(([key]) => chosen[key])
+                        .map(([, name]) => name)
+                        .join('、')}
+                      {!chosen.parent && '（可授权）'}
+                    </dd>
                   </>
                 )}
               </dl>

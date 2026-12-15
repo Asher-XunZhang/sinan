@@ -1,10 +1,19 @@
 import { restore } from './portable.mjs'
+import { finishHandoffs } from './handoff.mjs'
 import { post, pendingReply, endOrders } from './dialogue.mjs'
 import { blueprint, validateModel } from './blueprint.mjs'
 import { scopes, linkAction, undoLink, syncTeam } from './matrix.mjs'
 import { score, inScope, rankError, fillRanks, refreshTree } from './relations.mjs'
 import { learn, bookFor } from './practice.mjs'
-import { applyPlan, rollback, seats, executive, validateSeats, removeRole } from './governance.mjs'
+import {
+  applyPlan,
+  applyTemplate,
+  rollback,
+  seats,
+  executive,
+  validateSeats,
+  removeRoles,
+} from './governance.mjs'
 import { realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, sep } from 'node:path'
 import { templates, organization, uid } from './templates.mjs'
@@ -79,7 +88,10 @@ function move(s, o, id, to, source = '手动', extra = {}) {
   r.lastMove = event.id
 }
 function addJob(s, o, fields) {
-  check(s.jobs.filter((j) => pending(j)).length < 200, '队列已满，请先处理存量任务。')
+  check(
+    fields.replaces || s.jobs.filter((j) => pending(j) && !j.replacedBy).length < 200,
+    '队列已满，请先处理存量任务。',
+  )
   const job = { id: uid(), org: o.id, status: 'queued', created: Date.now(), steps: [], ...fields }
   s.jobs.unshift(job)
   return job
@@ -179,6 +191,48 @@ function project(s, o, a) {
   return p
 }
 
+function stopJob(j) {
+  check(['queued', 'running'].includes(j.status), '任务已结束或正在停止，请查看最新进度。')
+  j.status = j.status === 'running' ? 'stopping' : 'canceled'
+  endOrders(j)
+  if (j.status === 'canceled') j.ended = Date.now()
+}
+
+// Only a validated executive decision can create a successor. Reuse the original
+// assignment constraints, never the old turns, votes or pending messages.
+export function followUp(s, o, j, goal, replace) {
+  if (j.administrator) check(item(o.roles, j.administrator).canManageOrg, '架构管理权限已撤销。')
+  if (replace) stopJob(j)
+  const fields =
+    j.kind === 'work'
+      ? {
+          project: j.project,
+          directory: j.directory,
+          projectName: j.projectName,
+          review: j.review,
+          write: j.write,
+          priority: replace ? 2 : j.priority,
+          blocking: replace,
+        }
+      : {
+          mode: j.mode,
+          administrator: j.administrator,
+          revision: o.rev,
+          write: false,
+          study: j.study && { threads: j.study.threads, project: j.study.project },
+        }
+  const next = addJob(s, o, {
+    ...fields,
+    kind: j.kind,
+    owner: j.owner,
+    goal: str(goal, 4000),
+    source: replace ? '负责人更换方案' : '负责人追加任务',
+    ...(replace ? { replaces: j.id } : { addedTo: j.id }),
+  })
+  if (replace) j.replacedBy = next.id
+  return next
+}
+
 // All mutations run against an isolated draft. The store commits only a successful return.
 export function change(s, a, models) {
   if (a.type === 'importOrg') return restore(s, a.bundle)
@@ -194,7 +248,11 @@ export function change(s, a, models) {
   }
   const o = item(s.orgs, a.org)
   if (o.rankExpiry <= Date.now()) refreshTree(o)
-  check(a.rev === o.rev, '组织配置已更新，请刷新页面后重新操作。')
+  // Stop by immutable organization and job IDs even after a roster edit.
+  check(
+    a.type === 'cancel' || (a.type === 'batch' && a.op === 'cancel') || a.rev === o.rev,
+    '组织配置已更新，请刷新页面后重新操作。',
+  )
   const role = (id) => item(o.roles, id)
   const own = (list) => {
     const v = item(list, a.id)
@@ -202,6 +260,8 @@ export function change(s, a, models) {
     return v
   }
   switch (a.type) {
+    case 'teamRequest':
+      return post(s, { ...a, actor: executive(o).id })
     case 'askRole':
     case 'directRole':
       return post(s, a)
@@ -213,17 +273,129 @@ export function change(s, a, models) {
       message.status = 'canceled'
       break
     }
-    case 'removeOrg': {
-      check(a.confirmName === o.name, '请确认要删除的组织名称。')
-      check(s.orgs.length > 1, '请先新建或导入另一个组织。')
-      check(!s.jobs.some((j) => j.org === o.id && pending(j)), '请先处理未结束的任务。')
+    case 'removeOrg':
+    case 'removeOrgs': {
+      const rows = a.type === 'removeOrg' ? [{ id: o.id, name: a.confirmName, rev: a.rev }] : a.targets
+      check(Array.isArray(rows) && rows.length, '请选择要删除的组织。')
+      const ids = new Set(rows.map((x) => x.id))
+      check(ids.size === rows.length && ids.size < s.orgs.length, '至少保留另一个组织。')
+      for (const row of rows) {
+        const org = item(s.orgs, row.id)
+        check(row.name === org.name && row.rev === org.rev, '组织已更新，请重新确认要删除的组织。')
+        const tasks = s.jobs.filter((j) => j.org === row.id)
+        check(!tasks.some(pending), '「' + org.name + '」还有未结束的任务。')
+        check(
+          !pendingReply(org) && !tasks.some(pendingReply),
+          '请先等「' + org.name + '」的角色回复，或停止生成。',
+        )
+      }
+      s.orgs = s.orgs.filter((x) => !ids.has(x.id))
+      for (const key of ['projects', 'jobs', 'events']) s[key] = s[key].filter((x) => !ids.has(x.org))
+      return ids.has(o.id) ? s.orgs[0].id : o.id
+    }
+    case 'batch': {
+      const { ids, op } = a
       check(
-        !pendingReply(o) && !s.jobs.some((j) => j.org === o.id && pendingReply(j)),
-        '请先等角色回复，或停止生成。',
+        Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length,
+        '请选择不同的操作对象。',
       )
-      s.orgs = s.orgs.filter((x) => x.id !== o.id)
-      for (const key of ['projects', 'jobs', 'events']) s[key] = s[key].filter((x) => x.org !== o.id)
-      return s.orgs[0].id
+      if (op === 'removeRole') {
+        removeRoles(s, o, ids.map(role))
+        break
+      }
+      if (op === 'unlink' || op === 'move') {
+        const roles = structuredClone(o.roles)
+        let links = o.links,
+          message
+        if (op === 'unlink') {
+          for (const id of ids) item(o.links, id)
+          links = o.links.filter((l) => !ids.includes(l.id))
+          message = '解除 ' + ids.length + ' 条关系'
+        } else {
+          // Check against one hierarchy, then recompute once for the whole change.
+          for (const id of ids) validMove(o, id, a.parent)
+          for (const r of roles)
+            if (ids.includes(r.id)) {
+              r.parent = a.parent
+              delete r.lastMove
+            }
+          fillRanks(roles, links)
+          for (const r of roles) if (ids.includes(r.id) || r.rank !== role(r.id).rank) delete r.pos
+          message = ids.map((id) => role(id).title).join('、') + ' 转至「' + role(a.parent).title + '」'
+        }
+        const plan = {
+          roles,
+          links,
+          projects: scopes(s, o).map(({ id, owner, manager, review }) => ({ id, owner, manager, review })),
+          methods: [],
+          departures: [],
+          changes: [message],
+        }
+        const event = log(s, o, message, { source: '手动', revision: o.rev, plan: structuredClone(plan) })
+        applyPlan(s, o, event)
+        break
+      }
+      const group = op === 'directRole' ? uid() : null
+      // One transaction. External worker signals are sent only after store.update commits.
+      for (const id of ids) {
+        const run = (action) => change(s, { ...action, org: o.id, rev: o.rev }, models)
+        switch (op) {
+          case 'cancel':
+          case 'archive':
+          case 'run':
+            run({ type: op, id })
+            break
+          case 'pause':
+          case 'resume': {
+            const p = item(s.projects, id)
+            check(
+              p.org === o.id && p.interval && !!p.paused === (op === 'resume'),
+              '项目周期已变化，请重新选择。',
+            )
+            run({ type: 'pause', id })
+            break
+          }
+          case 'grant':
+          case 'revoke': {
+            const r = role(id)
+            const fields = ['canManageOrg', 'canImproveResponse'].filter((k) => a.permissions?.[k] === true)
+            check(fields.length, '请先选择特殊权限。')
+            run({ ...r, type: 'role', ...Object.fromEntries(fields.map((k) => [k, op === 'grant'])) })
+            break
+          }
+          case 'lock':
+          case 'unlock': {
+            const r = role(id)
+            run({ ...r, type: 'role', pinned: op === 'lock' })
+            break
+          }
+          case 'disable':
+          case 'enable': {
+            const r = role(a.actor)
+            const m = item(bookFor(o, r)?.methods || [], id)
+            check(!m.replacedBy && !!m.disabled === (op === 'enable'), '方法已更新，请重新选择。')
+            run({ type: 'method', id: r.id, method: id, disabled: op === 'disable' })
+            break
+          }
+          case 'decline':
+            run({ type: 'decide', id, accept: false })
+            break
+          case 'directRole': {
+            const mid = run({
+              type: 'directRole',
+              job: a.job,
+              actor: id,
+              text: a.text,
+              turnId: a.turns?.[id],
+            })
+            Object.assign(item(item(s.jobs, a.job).dialogue, mid), { group, targets: ids })
+            break
+          }
+          default:
+            throw Error('不支持该批量操作。')
+        }
+      }
+      break
     }
     case 'rename':
       o.name = str(a.name)
@@ -260,6 +432,10 @@ export function change(s, a, models) {
         effort,
         pinned: !r.parent || !!a.pinned,
         voter: !!r.parent && !!a.voter,
+        canImproveResponse:
+          a.canImproveResponse === undefined
+            ? r.canImproveResponse === true
+            : a.canImproveResponse === true,
         canManageOrg:
           !r.parent || (a.canManageOrg === undefined ? r.canManageOrg === true : a.canManageOrg === true),
       })
@@ -272,8 +448,11 @@ export function change(s, a, models) {
       log(s, o, (existing ? '更新' : '新增') + '角色「' + title + '」')
       return r.id
     }
+    case 'applyTemplate':
+      applyTemplate(s, o, a.definition, models)
+      break
     case 'removeRole':
-      removeRole(s, o, role(a.id))
+      removeRoles(s, o, [role(a.id)])
       break
     case 'method': {
       check(role(a.id).parent, '只有最高负责人本人可以调整自己的方法。')
@@ -354,14 +533,9 @@ export function change(s, a, models) {
       return organize(s, o, a.actor, a.goal).id
     case 'audit':
       return audit(s, o, true, a.goal).id
-    case 'cancel': {
-      const j = own(s.jobs)
-      check(['queued', 'running'].includes(j.status), '当前任务无法取消。')
-      j.status = j.status === 'running' ? 'stopping' : 'canceled'
-      endOrders(j)
-      if (j.status === 'canceled') j.ended = Date.now()
+    case 'cancel':
+      stopJob(own(s.jobs))
       break
-    }
     case 'resolve': {
       const j = own(s.jobs)
       check(j.status === 'interrupted', '任务未中断。')
@@ -413,7 +587,9 @@ export function nextJob(s, now = Date.now()) {
   if (busy.filter((x) => x.status !== 'interrupted').length >= 2) return
   const barriers = new Set(),
     candidates = []
-  for (const j of [...s.jobs].reverse()) {
+  // Replacements precede queued work and reviews, without bypassing active writers.
+  const ordered = [...s.jobs].reverse().sort((a, b) => Number(!!b.replaces) - Number(!!a.replaces))
+  for (const j of ordered) {
     if (j.status !== 'queued' || barriers.has(j.org)) continue
     if (j.kind === 'audit') {
       barriers.add(j.org)
@@ -422,13 +598,16 @@ export function nextJob(s, now = Date.now()) {
     if (
       !busy.some(
         (b) =>
+          b.id === j.replaces ||
           overlap(b.directory, j.directory) ||
           (b.org === j.org && (j.kind === 'audit' || b.kind === 'audit' || b.status === 'interrupted')),
       )
     )
       candidates.push(j)
   }
-  return candidates.sort((a, b) => score(b, now) - score(a, now))[0]?.id
+  return candidates.sort(
+    (a, b) => Number(!!b.replaces) - Number(!!a.replaces) || score(b, now) - score(a, now),
+  )[0]?.id
 }
 export function claim(s, id) {
   const j = item(s.jobs, id),
@@ -455,6 +634,7 @@ export function finish(s, id, status, message) {
   delete j.snapshot
   const o = item(s.orgs, j.org)
   if (j.kind === 'work' && ['done', 'blocked'].includes(j.status)) {
+    finishHandoffs(s, o, j)
     o.count++
     for (const [actor, goal] of Object.entries(j.organizationRequests || {})) {
       if (

@@ -14,6 +14,9 @@ import {
   pending,
 } from '../plugins/codex-council/lib/domain.mjs'
 import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
+import { decideTeam } from '../plugins/codex-council/lib/team.mjs'
+import { confer } from '../plugins/codex-council/lib/meeting.mjs'
+import { arbitrate } from '../plugins/codex-council/lib/arbitration.mjs'
 import { scheduler } from '../plugins/codex-council/lib/runner.mjs'
 import { prepare } from '../plugins/codex-council/lib/governance.mjs'
 import { decisionFacts } from '../plugins/codex-council/lib/decision.mjs'
@@ -23,7 +26,8 @@ import { parse } from 'yaml'
 import { blueprint } from '../plugins/codex-council/lib/blueprint.mjs'
 import { example, organization } from '../plugins/codex-council/lib/templates.mjs'
 import { fillRanks, refreshTree, loadTree } from '../plugins/codex-council/lib/relations.mjs'
-import { recall, reflectionGroups } from '../plugins/codex-council/lib/practice.mjs'
+import { confirmOrder, relayOrders } from '../plugins/codex-council/lib/handoff.mjs'
+import { recall, reflectionGroups, responseMemory } from '../plugins/codex-council/lib/practice.mjs'
 const models = [
   { name: 'model-a', levels: ['medium', 'high'] },
   { name: 'model-b', levels: ['medium'] },
@@ -157,12 +161,16 @@ test('the executive alone delegates structural authority during work and can rev
     if (phase === 'propose') {
       const top = role.id === root.id
       assert.equal(!!outputSchema.properties.roster.items.properties.canManageOrg, top)
+      assert.equal(!!outputSchema.properties.roster.items.properties.canImproveResponse, top)
       const roster = h
         .org()
         .roles.slice(1)
         .map((r) => ({ ...r, ...(r.id === head.id ? { canManageOrg: grant } : {}) }))
       if (!top) {
-        roster.find((r) => r.id === other.id).canManageOrg = true
+        Object.assign(
+          roster.find((r) => r.id === other.id),
+          { canManageOrg: true, canImproveResponse: true },
+        )
         roster.find((r) => r.id === worker.id).parent = other.id
         roster.push({ ...worker, id: 'new-extra', title: '文档校验', parent: head.id })
       }
@@ -183,6 +191,7 @@ test('the executive alone delegates structural authority during work and can rev
   assert.ok(h.org().roles.some((r) => r.title === '文档校验'))
   assert.equal(h.org().roles.find((r) => r.id === worker.id).parent, other.id)
   assert.ok(!h.org().roles.find((r) => r.id === other.id).canManageOrg)
+  assert.ok(!h.org().roles.find((r) => r.id === other.id).canImproveResponse)
   assert.deepEqual(h.org().roles[0], root)
   h.act({ type: 'undo', id: h.state().events[0].id })
   assert.equal(h.org().roles.length, 9)
@@ -273,6 +282,470 @@ test('the longest active management path wins across shortcuts, descendants and 
   h.act({ type: 'undo', id: h.state().events[0].id })
   assert.equal(h.org().roles.find((r) => r.id === child).rank, 5)
 })
+test('YAML edits retain stable identities and scoped links, guard the root and support undo', (t) => {
+  const h = harness(t)
+  const p = h.project()
+  const [, lead, , , eng] = h.org().roles
+  h.act({ type: 'link', project: p, kind: 'mentor', source: lead.id, target: eng.id })
+  const base = h.org()
+  const value = templateFor(base)
+  const apply = (definition) => h.act({ type: 'applyTemplate', definition })
+  const root = structuredClone(value)
+  root.roles[0].duty = '替换负责人职责'
+  assert.throws(() => apply(root), /最高负责人/)
+  const renamed = structuredClone(value)
+  renamed.roles.at(-1).title = '陌生人'
+  assert.throws(() => apply(renamed), /角色菜单/)
+  assert.deepEqual(h.org(), base)
+  value.roles[1].duty = '核对进度'
+  value.name = '新组织名称'
+  value.roles.push({ title: '专员', parent: lead.title, duty: '统计反馈' })
+  value.policy.every = 8
+  apply(value)
+  h.reset()
+  assert.equal(h.org().roles[1].id, lead.id)
+  assert.equal(h.org().roles.at(-1).parent, lead.id)
+  assert.equal(h.org().roles[1].duty, '核对进度')
+  assert.equal(h.org().policy.every, 8)
+  assert.equal(h.org().name, value.name)
+  assert.ok(h.org().links.some((l) => l.kind === 'mentor' && l.project === p && l.target === eng.id))
+  assert.equal(h.state().projects[0].owner, eng.id)
+  assert.throws(() => h.act({ type: 'applyTemplate', definition: value, rev: base.rev }), /已更新/)
+  h.act({ type: 'undo', id: h.org().undo.event })
+  assert.equal(h.org().name, base.name)
+  assert.deepEqual(h.org().roles, base.roles)
+  assert.deepEqual(h.org().links, base.links)
+  assert.deepEqual(h.org().policy, base.policy)
+})
+test('a confirmed order notifies relevant managers once and a scoped handoff can create one follow-up', (t) => {
+  const h = harness(t),
+    [, head, ops, , fe, be, pm] = h.org().roles
+  const job = h.enqueue(h.project({ review: 'none' }))
+  h.update((s) => claim(s, job))
+  const id = h.act({ type: 'directRole', job, actor: fe.id, text: '核实接口和页面' })
+  h.update((s) => {
+    const j = s.jobs[0],
+      m = j.dialogue.find((x) => x.id === id)
+    m.status = 'sending'
+    assert.deepEqual(new Set(confirmOrder(j, m, 'A', 'work')), new Set([head.id, pm.id]))
+    assert.deepEqual(confirmOrder(j, m, 'A', 'work'), [])
+    const notice = j.dialogue.find((x) => x.actor === head.id)
+    notice.status = 'sending'
+    assert.deepEqual(confirmOrder(j, notice, 'B', 'review'), [])
+    const request = { message: notice.id, target: be.title, mode: 'delegate', task: '核实接口' }
+    assert.deepEqual(relayOrders(s, j, head, 'wrong', [request]), [])
+    assert.deepEqual(
+      relayOrders(s, j, head, 'B', [
+        { ...request, target: ops.title },
+        { ...request, target: fe.title },
+      ]),
+      [],
+    )
+    assert.deepEqual(relayOrders(s, j, head, 'B', [request, request]), [be.id])
+    finish(s, job, 'done')
+  })
+  const [next, prior] = h.state().jobs
+  assert.equal(next.owner, be.id)
+  assert.equal(next.project, prior.project)
+  assert.equal(next.write, prior.write)
+  assert.equal(next.review, prior.review)
+  assert.equal(next.goal, '核实接口')
+  assert.equal(prior.dialogue.find((x) => x.relay === id).next, next.id)
+})
+test('batch notifications are deduplicated and ending a task never relays an adjustment as a new task', (t) => {
+  const h = harness(t),
+    [, head, , , fe, be, pm] = h.org().roles
+  const job = h.enqueue(h.project())
+  h.update((s) => claim(s, job))
+  h.act({ type: 'batch', op: 'directRole', ids: [fe.id, be.id], job, text: '核实依赖' })
+  h.update((s) => {
+    const j = s.jobs[0]
+    for (const m of j.dialogue.slice()) {
+      m.status = 'sending'
+      confirmOrder(j, m, 'A', 'work')
+    }
+    assert.deepEqual(
+      j.dialogue.filter((x) => x.notice).map((x) => x.actor),
+      [head.id, pm.id],
+    )
+    finish(s, job, 'done')
+  })
+  assert.equal(h.state().jobs.length, 1)
+})
+test('an authorized response method requires another delivery, and disappears from suggestions on revocation', (t) => {
+  const h = harness(t),
+    [chief, tech, ops] = h.org().roles
+  const access = (op) =>
+    h.act({ type: 'batch', op, ids: [tech.id, ops.id], permissions: { canImproveResponse: true } })
+  access('grant')
+  assert.ok(h.org().roles[1].canImproveResponse && !h.org().roles[1].canManageOrg)
+  const project = h.project({ owner: tech.id, review: 'none' })
+  const text = '核对接口再交接'
+  function run(method) {
+    const job = h.enqueue(project)
+    h.update((s) => claim(s, job))
+    const request = { type: 'teamRequest', org: h.org().id, job, text }
+    const id = h.act(request)
+    h.update((s) => {
+      const j = s.jobs[0],
+        memory = responseMemory(s.orgs[0], j, text)
+      decideTeam(
+        s,
+        request,
+        id,
+        {
+          decision: 'adjust',
+          topic: text,
+          order: text,
+          reply: '安排核对',
+          assignments: [],
+          used: method,
+          tokens: 123,
+        },
+        memory,
+      )
+      assert.deepEqual(
+        j.steps.map((x) => x.actor),
+        [chief.id, tech.id],
+      )
+      if (!method) j.steps[1].practice = { when: '需要核对接口', how: '由接手方确认', verify: '接口一致' }
+      j.steps.push({
+        phase: 'work',
+        actor: tech.id,
+        role: tech.title,
+        at: Date.now() + 1,
+        duration: 1,
+        summary: '核对通过',
+        status: 'done',
+        tokens: 456,
+        offered: [],
+      })
+      finish(s, job, 'done')
+    })
+    return h.state().jobs[0]
+  }
+  const one = run()
+  assert.equal(one.learning.tokens, 579)
+  const [candidate] = responseMemory(h.org(), one, text).methods
+  assert.ok(candidate.candidate && !candidate.good && candidate.actor === tech.id)
+  const two = run(candidate.id)
+  assert.equal(two.learning.passed, 1)
+  assert.equal(h.org().books[tech.id].methods[0].good, 1)
+  access('revoke')
+  assert.equal(responseMemory(h.org(), two, text).methods.length, 0)
+  assert.ok(h.org().roles[0].canImproveResponse)
+})
+function decision(h, job, decision, text, extra = {}) {
+  const request = { type: 'teamRequest', job, text, org: h.org().id }
+  const id = h.act(request)
+  return h.update((s) =>
+    decideTeam(s, request, id, {
+      topic: '核对',
+      reply: '核对范围',
+      decision,
+      order: text,
+      evidence: text,
+      assignments: [],
+      ...extra,
+    }),
+  )
+}
+test('an executive distinguishes a question, a running adjustment and a separate task, and ignores stale replies', (t) => {
+  const h = harness(t),
+    job = h.enqueue(h.project()),
+    org = h.org().id
+  h.update((s) => claim(s, job))
+  decision(h, job, 'answer', '是否换方案？')
+  assert.equal(h.state().jobs[0].directive, undefined)
+  const current = decision(h, job, 'adjust', '同时核实版本')
+  assert.ok(current.actors.includes(h.org().roles[4].id))
+  assert.equal(h.state().jobs[0].directive.text, '同时核实版本')
+  assert.equal(h.state().jobs[0].directive.attendees.length, 0)
+  const added = decision(h, job, 'append', '追加文档检查')
+  assert.equal(h.state().jobs[0].addedTo, job)
+  assert.equal(h.state().jobs[0].id, added.next)
+  assert.equal(h.state().jobs[1].status, 'running')
+  assert.equal(nextJob(h.state()), undefined)
+  const req = { org, job, type: 'teamRequest', text: '只是问问' }
+  const id = h.act(req)
+  const reply = {
+    decision: 'replace',
+    order: '放弃旧方案',
+    evidence: '整体替换',
+    topic: '改派',
+    assignments: [],
+    reply: '改派',
+  }
+  assert.throws(() => h.update((s) => decideTeam(s, req, id, reply)), /原话/)
+  assert.equal(h.state().jobs[1].status, 'running')
+  h.act({ type: 'cancel', id: job })
+  assert.equal(
+    h.update((s) => decideTeam(s, req, id, reply)),
+    undefined,
+  )
+  assert.equal(h.state().jobs.length, 2)
+})
+test('conflicting engineers consult across departments before escalating one direct level at a time', async (t) => {
+  const h = harness(t),
+    roster = h.org().roles,
+    [root, tech, ops, , fe, be, , designer] = roster
+  const job = h.enqueue(h.project())
+  h.update((s) => claim(s, job))
+  const [actor, partner] = [fe, be]
+  decision(h, job, 'adjust', '两位工程师确认交接', {
+    coordination: true,
+    assignments: [actor, partner].map((r) => ({ role: r.title, instruction: '确认交接' })),
+  })
+  const direction = h.state().jobs[0].directive
+  const signals = []
+  const pool = () => ({
+    async close() {},
+    async run({ role, prompt, write, outputSchema }) {
+      assert.equal(write, false)
+      if (outputSchema.properties.choice) {
+        signals.push(role.id)
+        if (role.id === tech.id && signals.length === 1) {
+          const ref = JSON.parse(prompt.split('可选操作 ')[1].split('\n')[0]).find((x) =>
+            x.text.includes(designer.title),
+          )
+          return { choice: ref.id, statement: '请核对依赖' }
+        }
+        assert.ok(prompt.includes('外部依赖不明'))
+        return { choice: role.id === tech.id ? 'UP' : 'DECIDE', statement: '先确认版本再交付' }
+      }
+      if (role.id === designer.id) {
+        assert.match(prompt, /请核对依赖/)
+        return { statement: '外部依赖不明', conflict: false }
+      }
+      return { statement: role.title + '核对', conflict: role.id === fe.id, counterpart: be.title }
+    },
+  })
+  await confer(
+    { read: h.state, update: h.update },
+    job,
+    h.dir,
+    direction,
+    new AbortController().signal,
+    () => {},
+    pool,
+  )
+  const result = h.state().jobs[0].meetings[0]
+  assert.equal(result.status, 'resolved', result.error)
+  assert.deepEqual(signals, [tech.id, tech.id, root.id])
+  assert.match(result.final, /首席执行官裁定/)
+  assert.ok(result.lines.some((x) => x.phase === '上报'))
+  const pair = [fe, be].map((r) => ({ roles: roster, id: r.id }))
+  let attempts = 0
+  const resolved = await arbitrate(
+    pair,
+    async (role, menu) => {
+      assert.equal(role.id, tech.id)
+      assert.ok(!menu.some((x) => x.role === root))
+      return attempts++ ? { id: 'DECIDE' } : menu.find((x) => x.role === ops)
+    },
+    async (advisor) => assert.equal(advisor.id, ops.id),
+  )
+  assert.equal(resolved.judge.id, tech.id)
+  await assert.rejects(
+    arbitrate(pair, async () => ({ id: 'UP' })),
+    /用户决定/,
+  )
+})
+test('a plan switch takes priority, never overlaps the old job, and cannot leak a prior order', (t) => {
+  const h = harness(t)
+  const p = h.project(),
+    id = h.enqueue(p)
+  const actor = h.org().roles[4].id
+  h.update((s) => claim(s, id))
+  h.act({ type: 'directRole', job: id, actor, text: '临时安排' })
+  h.act({ type: 'audit', goal: '其他工作' })
+  const other = h.act({ type: 'createOrg', name: '独立', template: 'blank' })
+  const request = { type: 'teamRequest', job: id, text: '整体替换方案' }
+  assert.throws(() => h.act({ ...request, org: other, rev: 1 }), /组织/)
+  assert.throws(() => h.act({ type: 'replacePlan', id, goal: '绕过负责人' }), /未知/)
+  assert.throws(() => h.act({ ...request, text: ' ' }))
+  assert.equal(h.state().jobs.at(-1).status, 'running')
+  const { next } = decision(h, id, 'replace', request.text, { owner: h.org().roles[2].id, write: true })
+  assert.throws(() => h.act(request))
+  assert.equal(nextJob(h.state()), undefined)
+  const old = h.state().jobs.at(-1)
+  assert.equal(old.status, 'stopping')
+  assert.equal(old.dialogue[0].status, 'missed')
+  h.update((s) => finish(s, id, 'done'))
+  assert.equal(nextJob(h.state()), next)
+  const replacement = h.state().jobs[0]
+  assert.equal(replacement.write, false)
+  assert.equal(replacement.owner, actor)
+  assert.equal(replacement.goal, request.text)
+  assert.equal(replacement.dialogue, undefined)
+  assert.equal(h.org().count, 0)
+  h.reset()
+  assert.equal(nextJob(h.state()), next)
+  h.act({ type: 'cancel', id: next, rev: 0 })
+  assert.equal(h.state().jobs[0].status, 'canceled')
+})
+test('switching plans aborts all parallel roles and excludes late results from the new task', async (t) => {
+  const h = harness(t)
+  const p = h.project({ owner: 'auto' })
+  const old = h.enqueue(p)
+  const [, a, b] = h.org().roles
+  const waiting = [],
+    delivered = []
+  let release
+  const ready = new Promise((resolve) => {
+    release = resolve
+  })
+  const q = scheduler(
+    { read: h.state, update: h.update },
+    h.dir,
+    async (spec, signal) => {
+      if (spec.jobId === old) {
+        if (spec.phase === 'dispatch' && !spec.role.parent)
+          return { ...done, assignments: [a, b].map((r) => ({ role: r.id, task: '并行核验', after: [] })) }
+        return new Promise((resolve) => {
+          waiting.push(spec.role.id)
+          signal.addEventListener(
+            'abort',
+            () => {
+              delivered.push(spec.role.id)
+              resolve({ ...done, summary: '旧计划迟到' })
+            },
+            { once: true },
+          )
+          if (waiting.length === 2) release()
+        })
+      }
+      assert.ok(delivered.length === 2)
+      if (spec.phase === 'reflect') return { entries: [] }
+      assert.ok(spec.prompt.includes('优先核对交付日期'))
+      return spec.phase === 'dispatch'
+        ? { ...done, assignments: spec.role.parent ? [] : [{ role: a.id, task: '核对日期', after: [] }] }
+        : done
+    },
+    models,
+  )
+  try {
+    q.tick()
+    await Promise.race([
+      ready,
+      sleep(1500).then(() => {
+        throw Error('No parallel workers')
+      }),
+    ])
+    const { next } = decision(h, old, 'replace', '优先核对交付日期')
+    q.cancel(old)
+    q.tick()
+    for (let i = 0; i < 250 && h.state().jobs.some(pending); i++) await sleep(8)
+    const [current, prior] = h.state().jobs
+    assert.equal(current.id, next)
+    assert.equal(current.status, 'done', current.message)
+    assert.equal(prior.status, 'canceled')
+    assert.ok(prior.ended <= current.started)
+    assert.equal(JSON.stringify(h.state()).includes('旧计划迟到'), false)
+    assert.deepEqual(new Set(delivered), new Set([a.id, b.id]))
+  } finally {
+    await q.stop()
+  }
+})
+test('project batches roll back on a bad target and organization deletion never partially applies', (t) => {
+  const h = harness(t)
+  const directory = join(h.dir, 'other')
+  mkdirSync(directory)
+  const ids = [h.project({ interval: 60 }), h.project({ interval: 60, directory, name: 'another' })]
+  const batch = (op, targets = ids) => h.act({ type: 'batch', op, ids: targets })
+  assert.throws(() => batch('pause', [ids[0], 'missing']))
+  assert.ok(h.state().projects.every((p) => !p.paused))
+  batch('pause')
+  assert.ok(h.state().projects.every((p) => p.paused))
+  batch('resume')
+  assert.ok(h.state().projects.every((p) => !p.paused))
+  batch('run')
+  assert.equal(h.state().jobs.length, 2)
+  assert.throws(() => batch('archive'), /任务/)
+  h.act({ type: 'createOrg', name: '乙', template: 'blank' })
+  const keep = h.act({ type: 'createOrg', name: '丙', template: 'blank' })
+  const targets = () =>
+    h
+      .state()
+      .orgs.slice(0, 2)
+      .reverse()
+      .map(({ id, name, rev }) => ({ id, name, rev }))
+  const remove = (rows) => h.act({ type: 'removeOrgs', targets: rows })
+  const stale = targets()
+  assert.throws(() => remove(stale), /未结束/)
+  const jobs = h.state().jobs.map((j) => j.id)
+  assert.throws(() => batch('cancel', [jobs[0], 'missing']))
+  assert.ok(h.state().jobs.every((j) => j.status === 'queued'))
+  batch('cancel', jobs)
+  assert.ok(h.state().jobs.every((j) => j.status === 'canceled'))
+  batch('archive')
+  assert.equal(h.state().projects.length, 0)
+  assert.throws(() => remove(stale), /更新/)
+  assert.throws(() => remove(h.state().orgs), /保留/)
+  assert.equal(h.state().orgs.length, 3)
+  assert.equal(remove(targets()), keep)
+  h.reset()
+  assert.deepEqual(
+    h.state().orgs.map((o) => o.id),
+    [keep],
+  )
+})
+test('a batch of hierarchy edits has a single undo and promotes past every removed ancestor', (t) => {
+  const h = harness(t)
+  const root = h.org().roles[0].id
+  const add = (title, parent) => h.act({ type: 'role', parent, title, duty: title, model: '', effort: '' })
+  const a = add('A', root),
+    b = add('B', a),
+    c = add('C', b)
+  const batch = (op, ids, parent) => h.act({ type: 'batch', op, ids, parent })
+  const parent = (id) => h.org().roles.find((r) => r.id === id).parent
+  const undo = () => h.act({ type: 'undo', id: h.org().undo.event })
+  assert.throws(() => batch('removeRole', [a, root]), /最高负责人/)
+  assert.throws(() => batch('move', [c, a], b))
+  assert.equal(parent(c), b)
+  batch('move', [b, c], root)
+  assert.deepEqual([parent(b), parent(c)], [root, root])
+  undo()
+  assert.deepEqual([parent(b), parent(c)], [a, b])
+  batch('removeRole', [a, b])
+  assert.equal(parent(c), root)
+  undo()
+  assert.deepEqual([parent(b), parent(c)], [a, b])
+  const links = h.org().links.map((l) => l.id)
+  batch('unlink', links)
+  assert.equal(h.org().links.length, 0)
+  undo()
+  assert.deepEqual(
+    h.org().links.map((l) => l.id),
+    links,
+  )
+})
+test('batch handbook and proposal actions reject stale entries without consuming the rest', (t) => {
+  const h = harness(t),
+    r = h.org().roles[4]
+  const ids = ['first', 'second']
+  h.update((s) => {
+    s.orgs[0].books = { [r.id]: { duty: r.duty, methods: ids.map((id) => ({ id, when: id })) } }
+    s.events.push(...ids.map((id) => ({ id, org: h.org().id, proposal: 'pending' })))
+  })
+  const batch = (op) => h.act({ type: 'batch', op, ids, actor: r.id })
+  batch('disable')
+  assert.ok(h.org().books[r.id].methods.every((m) => m.disabled))
+  h.act({ type: 'method', id: r.id, method: ids[1], disabled: false })
+  assert.throws(() => batch('enable'), /更新/)
+  assert.ok(h.org().books[r.id].methods[0].disabled)
+  h.act({ type: 'method', id: r.id, method: ids[1], disabled: true })
+  batch('enable')
+  assert.ok(h.org().books[r.id].methods.every((m) => !m.disabled))
+  batch('decline')
+  assert.ok(
+    h
+      .state()
+      .events.filter((e) => ids.includes(e.id))
+      .every((e) => e.proposal === 'declined'),
+  )
+  assert.throws(() => batch('decline'), /处理/)
+})
 test('instructions cannot cross organizations or turns, stale messages never count as delivered', (t) => {
   const h = harness(t),
     j = h.enqueue(h.project()),
@@ -351,7 +824,7 @@ test('real scheduler keeps reviewer snapshot, learns from review, retires bad me
         if (pass <= 5) assert.ok(spec.prompt.includes('check a boundary'))
         if (pass === 6) assert.ok(!spec.prompt.includes('check a boundary'))
         if (pass === 5) assert.ok(spec.prompt.includes('failed independently'))
-        return { ...done, used: method }
+        return { ...done, used: method, tokens: 1200 }
       }
       if (spec.phase === 'review')
         return fail ? { status: 'blocked', summary: 'failed independently' } : { ...done, portable: true }
@@ -388,6 +861,8 @@ test('real scheduler keeps reviewer snapshot, learns from review, retires bad me
   h.enqueue(id)
   await h.drain()
   assert.equal(recall(h.org(), worker, { project: 'other' }, 'work').methods.length, 1)
+  assert.ok(h.state().jobs[0].reflections.some((x) => x.actor === worker.id && x.local))
+  assert.ok(!h.state().jobs[1].reflections.some((x) => x.local))
   assert.equal(recall(h.org(), peer, { project: id }, 'work').methods.length, 0)
   assert.equal(recall(h.org(), worker, { project: id }, 'review').methods.length, 0)
   fail = true
@@ -396,6 +871,7 @@ test('real scheduler keeps reviewer snapshot, learns from review, retires bad me
     await h.drain()
   }
   assert.equal(book().methods[0].disabled, true)
+  assert.ok(!h.state().jobs[0].reflections.some((x) => x.local))
   h.enqueue(id)
   await h.drain()
   assert.equal(h.state().events[0].message, '维持现有分工')
@@ -1381,6 +1857,8 @@ test('task-scoped role context supports one correction, keeps feedback, and rese
   assert.ok(attempts.every((x) => x.write))
   assert.match(attempts[1].prompt, /initial-proof/)
   assert.match(attempts[1].prompt, /add-specific-case/)
+  assert.match(attempts[1].prompt, /1 条退回意见/)
+  assert.doesNotMatch(attempts[0].prompt, /退回意见/)
   assert.deepEqual(j.reflections.find((x) => x.actor === j.steps[0].actor).steps, ['3'])
   assert.equal(h.org().books[h.org().roles[4].id].history[0].outcome, 'done')
   h.enqueue(b)

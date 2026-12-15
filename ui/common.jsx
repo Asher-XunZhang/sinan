@@ -13,6 +13,7 @@ export const level = {
 }
 export const modeName = { off: '已关闭', suggest: '仅提建议', auto: '自动执行' }
 export const phases = {
+  coordinate: '指令响应',
   dispatch: '拟定分工',
   reflect: '岗位复盘',
   negotiate: '提出方案',
