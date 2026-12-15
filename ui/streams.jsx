@@ -1,3 +1,4 @@
+import { Reply } from './reply'
 import React, { createContext, useContext, useState, useEffect } from 'react'
 import { request, headers } from './request'
 import { phases } from './common'
@@ -88,7 +89,7 @@ export function LiveSteps({ j, includes = () => true }) {
         <small>
           {x.role} · {x.phase === 'meeting' ? '会议发言' : phases[x.phase]} · 生成中
         </small>
-        <p>{x.text}</p>
+        <Reply streaming>{x.text}</Reply>
       </article>
     ))
 }

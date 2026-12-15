@@ -124,18 +124,28 @@ test('old company default and copies migrate once without merging records or ren
   const id = h.act({ type: 'importOrg', bundle })
   assert.equal(h.state().orgs.find((x) => x.id === id).name, 'Agent公司 · 副本 2')
 })
-test('only the executive model and effort can change, without rewriting active assignments', (t) => {
+test('the user can edit the executive title, model and effort without rewriting active assignments', (t) => {
   const h = harness(t),
     root = h.org().roles[0]
   assert.equal(h.org().name, 'Agent公司')
   const job = h.enqueue(h.project())
   h.update((s) => claim(s, job))
-  const config = { type: 'executiveModel', id: root.id, model: 'model-b', effort: 'medium' }
+  const config = {
+    type: 'executiveModel',
+    id: root.id,
+    title: '  总负责人  ',
+    model: 'model-b',
+    effort: 'medium',
+  }
   for (const extra of [
     { duty: 'new' },
     { parent: 'new' },
     { canManageOrg: false },
-    { title: 'new' },
+    { title: '   ' },
+    { title: h.org().roles[1].title },
+    { title: '名'.repeat(37) },
+    { pinned: false },
+    { voter: true },
     { id: h.org().roles[1].id },
     { effort: 'high' },
   ])
@@ -143,7 +153,12 @@ test('only the executive model and effort can change, without rewriting active a
   const rev = h.org().rev
   h.act(config)
   assert.equal(h.org().rev, rev + 1)
-  assert.deepEqual(h.org().roles[0], { ...root, model: 'model-b', effort: 'medium' })
+  const renamed = { ...root, title: '总负责人', model: 'model-b', effort: 'medium' }
+  assert.deepEqual(h.org().roles[0], renamed)
+  const { title, ...legacy } = config
+  h.act(legacy)
+  assert.deepEqual(h.org().roles[0], renamed)
+  assert.equal(h.org().rev, rev + 1)
   assert.deepEqual(h.state().jobs[0].snapshot[0], root)
   assert.throws(() => h.act({ ...config, rev }), /刷新/)
 })

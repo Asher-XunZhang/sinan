@@ -35,16 +35,22 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (p.outputSchema.properties.route) {
       const text = p.input[0].text.split('本次消息：').at(-1)
       const route = text === '新建检查任务' ? 'assign' : text === '先检查文档' ? 'direct' : 'answer'
-      const result = { route, answer: '正在核对清单', evidence: route === 'answer' ? '' : text }
+      const prefix = '正在核对清单\n\n1. **交付质量**：提前明确验收标准。\n2. **协作'
+      const answer =
+        prefix +
+        '效率**：核对 `README` 和 [说明](https://example.org/)。\n\n| 状态 |\n| --- |\n| 已核对 |\n\n```txt\n**原样保留**\n```\n\n<img src=x> ![插图](https://example.org/image.png) [不可执行](javascript:alert(1))'
+      const result = { route, answer, evidence: route === 'answer' ? '' : text }
       if (route === 'answer') {
         const delta = (delta) =>
           emit({
             method: 'item/agentMessage/delta',
             params: { threadId: p.threadId, turnId, itemId: turnId, delta },
           })
-        delta('{"route":"answer","answer":"正在核')
+        const json = JSON.stringify(result)
+        const split = json.indexOf('效率**')
+        delta(json.slice(0, split))
         setTimeout(() => {
-          delta('对清单","evidence":""}')
+          delta(json.slice(split))
           finish(p.threadId, result)
         }, 1300)
       } else finish(p.threadId, result)

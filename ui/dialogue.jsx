@@ -1,3 +1,4 @@
+import { Reply } from './reply'
 import React, { useState, useRef, useEffect } from 'react'
 import { MessagesSquare, Send, PanelLeft, Square, FileText, Users, ChevronRight } from 'lucide-react'
 import { Face, phases, statuses, fmt } from './common'
@@ -93,17 +94,17 @@ function Meeting({ entry }) {
       <b>
         {entry.topic} · {meetingStates[entry.status]}
       </b>
-      <p>{entry.final || entry.error || entry.names.join('、')}</p>
+      <Reply>{entry.final || entry.error || entry.names.join('、')}</Reply>
       {!!entry.lines.length && (
         <details open={entry.status === 'discussing'}>
           <summary>查看讨论 · {entry.lines.length} 条</summary>
           {entry.lines.map((x, i) => (
-            <p key={i}>
+            <div key={i}>
               <strong>
                 {x.role} · {x.phase}
               </strong>
-              　{x.text}
-            </p>
+              <Reply>{x.text}</Reply>
+            </div>
           ))}
         </details>
       )}
@@ -276,9 +277,10 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                     {j.direction.chief} · {j.direction.topic}
                   </b>
                   {j.direction.assignments.map((x) => (
-                    <p key={x.role}>
-                      {x.role}　{x.instruction}
-                    </p>
+                    <div key={x.role}>
+                      <strong>{x.role}</strong>
+                      <Reply>{x.instruction}</Reply>
+                    </div>
                   ))}
                 </div>
               )}
@@ -372,7 +374,7 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                 {m.status === 'thinking' && partial.find((x) => x.id === m.id)?.text && (
                   <article className="live-step">
                     <b>{m.role} · 生成中</b>
-                    <p>{partial.find((x) => x.id === m.id).text}</p>
+                    <Reply streaming>{partial.find((x) => x.id === m.id).text}</Reply>
                   </article>
                 )}
                 {m.reply && (
@@ -382,14 +384,15 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                         ? m.role + ' · ' + m.topic + ' · ' + results[m.decision]
                         : m.role || role.title}
                     </b>
-                    <p>{m.reply}</p>
+                    <Reply>{m.reply}</Reply>
                     {m.order && (
                       <div className="team-order">
-                        <p>{m.order}</p>
+                        <Reply>{m.order}</Reply>
                         {m.assignments.map((x) => (
-                          <p key={x.role}>
-                            <strong>{x.role}</strong>　{x.instruction}
-                          </p>
+                          <div key={x.role}>
+                            <strong>{x.role}</strong>
+                            <Reply>{x.instruction}</Reply>
+                          </div>
                         ))}
                         {j.dialogue.some((x) => x.broadcast === m.id) && (
                           <details>
@@ -425,11 +428,12 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                   {m.status ? ' · ' + statuses[m.status] : ''}
                 </small>
                 {m.task && <p className="task-note">{m.task}</p>}
-                <p>{m.summary || m.text}</p>
+                <Reply>{m.summary || m.text}</Reply>
                 {m.assignments?.map((x, k) => (
-                  <p key={k}>
-                    {x.title}　{x.task}
-                  </p>
+                  <div key={k}>
+                    <strong>{x.title}</strong>
+                    <Reply>{x.task}</Reply>
+                  </div>
                 ))}
               </article>
             ),

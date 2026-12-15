@@ -9,6 +9,7 @@ import { Briefs, Copy } from './briefs'
 import { Coordination, StudyResult, VoteResult, decisionState, methodsOnly } from './coordination'
 import { request, headers } from './request'
 import { ConfirmButton } from './common'
+import { Reply } from './reply'
 import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -73,15 +74,13 @@ function Job({ j, act, events, nav, o, projects, talk }) {
       {report && decision?.votes && !report.ballot ? (
         <details className="report">
           <summary>查看当时的 CEO 汇报</summary>
-          <p className="brief-copy">{report.summary}</p>
+          <Reply>{report.summary}</Reply>
         </details>
       ) : (
         report && (
           <div className="report">
             <b>{j.kind === 'audit' ? 'CEO 汇报（表决时）' : 'CEO 汇报'}</b>
-            <p>
-              <Copy>{report.summary}</Copy>
-            </p>
+            <Copy block>{report.summary}</Copy>
           </div>
         )
       )}
@@ -213,9 +212,7 @@ function Job({ j, act, events, nav, o, projects, talk }) {
                     {d.role} · <Copy>{d.summary}</Copy>
                   </p>
                 ))}
-              <p>
-                <Copy>{x.summary}</Copy>
-              </p>
+              <Copy block>{x.summary}</Copy>
             </div>
           ))}
         </details>
@@ -241,11 +238,7 @@ function Decision({ e, o, act }) {
       </div>
       <h3>{only ? '建议试用 ' + e.plan.methods.length + ' 条岗位方法' : e.message}</h3>
       <VoteResult e={e} />
-      {e.reason && (
-        <p>
-          <Copy>{e.reason}</Copy>
-        </p>
-      )}
+      {e.reason && <Copy block>{e.reason}</Copy>}
       {e.citations?.map((c) => (
         <small key={c.turn} className="route" title={c.turn}>
           依据 · {c.title} · {c.turn.slice(-8)}
@@ -279,13 +272,12 @@ function Decision({ e, o, act }) {
         <details>
           <summary>{e.administrator ? '查看调整和交接' : '查看表决和交接'}</summary>
           {e.votes?.map((v, i) => (
-            <p key={i}>
+            <div key={i}>
               <b>
                 {v.title} · {v.approve ? '赞成' : '反对'}
               </b>
-              <br />
-              <Copy>{v.summary}</Copy>
-            </p>
+              <Copy block>{v.summary}</Copy>
+            </div>
           ))}
           {e.plan?.departures.map((x) => (
             <p key={x.id}>

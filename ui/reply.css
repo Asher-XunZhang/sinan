@@ -1,0 +1,96 @@
+.reply-markdown {
+  min-width: 0;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  margin: 5px 0;
+}
+.reply-markdown p,
+.reply-markdown li {
+  white-space: pre-line;
+}
+.reply-markdown :is(p, ol, ul, blockquote, pre, .reply-table) {
+  margin-block: 0.5em;
+}
+.reply-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.8em 0 0.25em;
+  line-height: 1.5;
+  font-size: 1.05em;
+  color: var(--ink);
+}
+.reply-markdown :is(h1, h2) {
+  font-size: 1.16em;
+}
+.reply-markdown :is(ol, ul) {
+  padding-inline-start: 1.65em;
+}
+.reply-markdown li + li {
+  margin-top: 0.23em;
+}
+.reply-markdown li > :is(ol, ul) {
+  margin-block: 0.15em;
+}
+.reply-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.reply-markdown blockquote {
+  margin-inline: 0;
+  padding: 0.1em 0.9em;
+  border-left: 3px solid #9acac2;
+  color: var(--muted);
+}
+.reply-markdown code {
+  font-size: 0.92em;
+  white-space: pre-wrap;
+  background: #e8f1f2;
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.reply-markdown pre {
+  overflow: auto;
+  padding: 12px 14px;
+  background: #f0f5f7;
+  border-radius: 8px;
+}
+.reply-markdown pre code {
+  white-space: pre;
+  padding: 0;
+  background: transparent;
+}
+.reply-markdown .reply-table {
+  overflow-x: auto;
+}
+.reply-markdown table {
+  border-collapse: collapse;
+  font-size: inherit;
+}
+.reply-markdown :is(th, td) {
+  border: 1px solid var(--line);
+  padding: 0.3em 0.75em;
+  text-align: left;
+  min-width: 4em;
+}
+.reply-markdown th {
+  background: #eaf3f2;
+}
+.reply-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.reply-markdown > :first-child {
+  margin-top: 0;
+}
+.reply-markdown > :last-child {
+  margin-bottom: 0;
+}
+.live-step .reply-markdown > :is(p, blockquote, h1, h2, h3):last-child::after,
+.live-step .reply-markdown > :is(ol, ul):last-child > li:last-child::after {
+  content: '';
+  display: inline-block;
+  height: 1em;
+  vertical-align: -0.1em;
+  margin-left: 3px;
+  border-right: 2px solid var(--accent);
+}

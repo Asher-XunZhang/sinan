@@ -350,7 +350,7 @@ export function Forms({
     setBusy(true)
     try {
       const action = chief
-        ? { type: 'executiveModel', id: data.id, model: d.model, effort: d.effort }
+        ? { type: 'executiveModel', id: data.id, title: d.title, model: d.model, effort: d.effort }
         : {
             ...d,
             type: { edit: 'role', add: 'role', send: d.kind === 'work' ? 'run' : 'audit' }[type] || type,
@@ -371,13 +371,14 @@ export function Forms({
           field('name', '组织名称', { autoFocus: true, placeholder: '输入名称', maxLength: 80 })}
         {(edit || type === 'add') && (
           <>
+            {field('title', '角色名称', {
+              maxLength: 36,
+              placeholder: chief ? '例如总负责人' : '例如数据工程师 02',
+            })}
             {chief ? (
-              <p>「{data.title}」的新设置用于后续任务，保留当前岗位手册。</p>
+              <p>改名会保留岗位手册和汇报关系。新模型和推理档位用于后续任务。</p>
             ) : (
-              <>
-                {field('title', '角色名称', { maxLength: 36, placeholder: '例如数据工程师 02' })}
-                {area('duty', '职责', '角色负责什么，如何验收')}
-              </>
+              area('duty', '职责', '角色负责什么，如何验收')
             )}
             {edit && d.duty !== data.duty && (
               <p>职责变更后启用新的岗位手册。仅更换上级、模型或名称会保留当前手册。</p>

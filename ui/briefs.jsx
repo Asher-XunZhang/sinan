@@ -1,3 +1,4 @@
+import { Reply } from './reply'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { headers, request } from './request'
 
@@ -69,7 +70,7 @@ export function Briefs({ org, children }) {
   useEffect(() => () => view.stop(), [view])
   return <Context.Provider value={view}>{children}</Context.Provider>
 }
-export function Copy({ children: text }) {
+export function Copy({ children: text, block = false }) {
   const view = useContext(Context)
   const [value, set] = useState(null),
     [original, toggle] = useState(false)
@@ -95,9 +96,11 @@ export function Copy({ children: text }) {
   const valueNow = value?.text === text ? value?.copy : null
   const lead = valueNow?.lead
   const body = valueNow?.text || text
+  const Tag = block ? 'div' : 'span'
+  const display = original ? text : (!full && lead) || body
   return (
-    <span ref={slot} className="brief-copy">
-      {original ? text : (!full && lead) || body}
+    <Tag ref={slot} className="brief-copy">
+      {block ? <Reply>{display}</Reply> : display}
       {lead && !original && (
         <button type="button" className="read-source" aria-expanded={full} onClick={() => expand(!full)}>
           {full ? '收起说明' : '展开说明'}
@@ -116,6 +119,6 @@ export function Copy({ children: text }) {
           {original ? '看简报' : '看原文'}
         </button>
       )}
-    </span>
+    </Tag>
   )
 }

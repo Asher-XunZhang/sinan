@@ -438,16 +438,25 @@ export function change(s, a, models) {
       const r = role(a.id)
       check(
         !r.parent &&
-          Object.keys(a).every((k) => ['org', 'rev', 'type', 'id', 'model', 'effort'].includes(k)),
-        '最高负责人只允许更改模型和推理档位。',
+          Object.keys(a).every((k) => ['org', 'rev', 'type', 'id', 'title', 'model', 'effort'].includes(k)),
+        '最高负责人只允许更改名称、模型和推理档位。',
       )
-      const effort = str(a.effort, 24, true),
-        model = str(a.model, 100, true)
-      validateModel(model, effort, models)
-      if (model !== r.model || effort !== r.effort) {
-        Object.assign(r, { model, effort })
+      const title = a.title === undefined ? r.title : str(a.title, 36)
+      check(!o.roles.some((x) => x.id !== r.id && x.title === title), '该角色名称已存在。')
+      const effort = a.effort === undefined ? r.effort : str(a.effort, 24, true),
+        model = a.model === undefined ? r.model : str(a.model, 100, true)
+      const changedModel = model !== r.model || effort !== r.effort
+      if (changedModel) validateModel(model, effort, models)
+      if (title !== r.title || changedModel) {
+        const before = r.title
+        Object.assign(r, { title, model, effort })
         o.rev++
-        log(s, o, '更新「' + r.title + '」的模型和推理档位')
+        const renamed = title !== before ? '将「' + before + '」改名为「' + title + '」' : ''
+        log(
+          s,
+          o,
+          [renamed, changedModel ? '更新「' + title + '」的模型和推理档位' : ''].filter(Boolean).join('，'),
+        )
       }
       return r.id
     }

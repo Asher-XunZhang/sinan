@@ -32,6 +32,8 @@ const { metafile } = await build({
   minify: true,
   metafile: true,
   outdir: target + '/public',
+  // Escape embedded whitespace in the parser's lookup tables in the checked-in bundle.
+  supported: { 'template-literal': false },
   legalComments: 'inline',
   define: { 'process.env.NODE_ENV': '"production"' },
 })
