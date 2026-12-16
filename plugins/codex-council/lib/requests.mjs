@@ -6,6 +6,44 @@ const command = 'item/commandExecution/requestApproval'
 const files = 'item/fileChange/requestApproval'
 const grant = 'item/permissions/requestApproval'
 
+// A Codex async acknowledgement can be delivered outside this app-server.
+// Keep the question and its reply on the same RPC as the active Sinan turn.
+export const questionTool = {
+  type: 'function',
+  name: 'sinan_ask_user',
+  description:
+    '在司南显示问题并等待用户选择或填写答案。options 填 2 至 5 个简短选项，自由填写时传空数组。不得询问秘密或请求额外权限。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      question: { type: 'string' },
+      options: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['question', 'options'],
+    additionalProperties: false,
+  },
+}
+
+export async function askUser(message, signal, onRequest) {
+  const { question, options } = message.params.arguments || {}
+  check(
+    typeof question === 'string' &&
+      question.trim() &&
+      question.length <= 500 &&
+      Array.isArray(options) &&
+      options.length <= 5 &&
+      options.length !== 1 &&
+      options.every((x) => typeof x === 'string' && x.trim() && x.length <= 100) &&
+      new Set(options.map((x) => x.trim())).size === options.length,
+    '请核对问题和选项。',
+  )
+  const questions = [
+    { id: 'choice', question: question.trim(), options: options.map((label) => ({ label: label.trim() })) },
+  ]
+  const { answers } = await onRequest({ method: input, params: { ...message.params, questions } }, signal)
+  return { success: true, contentItems: [{ type: 'inputText', text: answers.choice.answers[0] }] }
+}
+
 // The transport callback lives only as long as the exact Codex turn. Persist
 // neither credentials nor RPC handles. A fresh seq invalidates polling clients.
 export function requestBroker(store) {
@@ -63,12 +101,18 @@ export function requestBroker(store) {
     const cancel = () => done.reject(Error('请求已失效。'))
     signal.addEventListener('abort', cancel, { once: true })
     const answer = (a) => {
+      const current = item(store.read().jobs, job)
       check(
         a.org === j.org &&
           a.job === job &&
-          item(store.read().jobs, job).status === 'running' &&
+          current.status === 'running' &&
+          !current.outcome &&
+          !signal.aborted &&
+          current.live?.some(
+            (x) => x.actor === actor && x.threadId === p.threadId && x.turnId === p.turnId,
+          ) &&
           typeof a.allow === 'boolean',
-        '请核对任务。',
+        '任务或执行轮次已变化，请核对当前请求。',
       )
       if (method === input) {
         const answers = Object.create(null)

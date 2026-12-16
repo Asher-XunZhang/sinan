@@ -9,11 +9,19 @@ import { randomUUID } from 'node:crypto'
 import { change, claim, finish, seed, nextJob } from '../plugins/codex-council/lib/domain.mjs'
 import { steering } from '../plugins/codex-council/lib/steering.mjs'
 import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
-import { requestBroker } from '../plugins/codex-council/lib/requests.mjs'
+import { requestBroker, askUser } from '../plugins/codex-council/lib/requests.mjs'
+import { assess, seats } from '../plugins/codex-council/lib/governance.mjs'
+import {
+  decisionAccess,
+  decisionContext,
+  decisionTrail,
+} from '../plugins/codex-council/lib/decision-trail.mjs'
+import { requestGroups } from '../plugins/codex-council/lib/request-groups.mjs'
+import { timeline } from '../ui/history.mjs'
 import { questions } from '../plugins/codex-council/lib/dialogue.mjs'
 import { applyRoleReply, roleRequest } from '../plugins/codex-council/lib/intent.mjs'
 import { readHistory, historyAccess } from '../plugins/codex-council/lib/history.mjs'
-import { previewYaml } from '../plugins/codex-council/lib/portable.mjs'
+import { previewYaml, pack, restore } from '../plugins/codex-council/lib/portable.mjs'
 import { accounts } from '../plugins/codex-council/lib/account.mjs'
 const models = []
 function setup() {
@@ -275,6 +283,9 @@ test('native requests are bound to their originating turn and expire on interrup
     s.jobs[0].live[0].interactive = true
   })
   const pending = ask(command)
+  const [approval] = broker.list()
+  h.update((s) => (s.jobs[0].live[0].turnId = 'new-turn'))
+  assert.throws(() => broker.answer({ org, job, id: approval.id, allow: true }), /轮次已变化/)
   controller.abort()
   await assert.rejects(pending)
   assert.equal(broker.list().length, 0)
@@ -1254,5 +1265,226 @@ test('one root row across a conversation, execution and recovery, with guarded w
   assert.deepEqual(
     h.read().jobs.map((x) => x.id),
     [other],
+  )
+})
+
+function setStructure(h, enabled) {
+  h.act({ type: 'autoStructure', enabled, version: h.org().structureVersion || 0 })
+}
+
+function propose(h, id) {
+  return h.update((s) => {
+    const o = s.orgs[0],
+      j = s.jobs.find((x) => x.id === id)
+    if (j.status === 'queued') claim(s, id)
+    if (!j.administrator)
+      j.steps = seats(o).map((r, i) => ({
+        actor: r.id,
+        role: r.title,
+        phase: i ? 'vote' : 'propose',
+        approve: true,
+        summary: '有交接依据',
+      }))
+    const roster = o.roles.slice(1).map((r) => (r.id === h.worker.id ? { ...r, title: '验收工程师' } : r))
+    const e = assess(s, j, { roster, reason: '交接', handoffs: [], relations: [] }, models)
+    finish(s, j.id, 'done')
+    return e
+  })
+}
+test('turning off structure preserves approvals in flight, role context, decision settings and the undo path', () => {
+  for (const mode of ['authorized', 'ballot', 'study']) {
+    const h = setup()
+    h.act({ type: 'policy', mode: 'auto', every: 8 })
+    const rev = h.org().rev
+    const id = h.act(
+      mode === 'authorized'
+        ? { type: 'reorganize', actor: h.chief.id, goal: '调整岗位' }
+        : mode === 'study'
+          ? { type: 'study', threads: [{ id: randomUUID(), title: '复盘' }], structure: true }
+          : { type: 'audit' },
+    )
+    if (mode !== 'study') h.update((s) => claim(s, id))
+    setStructure(h, false)
+    assert.equal(h.org().rev, rev)
+    const copy = pack(h.read(), h.org().id)
+    const other = seed([])
+    restore(other, copy)
+    assert.equal(other.orgs.at(-1).autoStructure, false)
+    assert.equal(other.orgs[0].autoStructure, undefined)
+    assert.throws(() => h.act({ type: 'autoStructure', enabled: true, version: 0 }), /已更新/)
+    if (mode === 'authorized') setStructure(h, true)
+    const e = propose(h, id)
+    assert.equal(e.proposal, 'pending')
+    assert.equal(h.org().rev, rev)
+    assert.equal(h.org().policy.mode, 'auto')
+    assert.equal(h.org().policy.every, 8)
+    if (mode === 'study') {
+      h.act({ type: 'decide', id: e.id, accept: false })
+      assert.equal(h.org().rev, rev)
+      continue
+    }
+    h.act({ type: 'decide', id: e.id, accept: true })
+    assert.equal(h.org().roles.find((x) => x.id === h.worker.id).title, '验收工程师')
+    setStructure(h, mode !== 'authorized')
+    h.act({ type: 'undo', id: e.id })
+    assert.equal(h.org().roles.find((x) => x.id === h.worker.id).title, h.worker.title)
+  }
+})
+test('an upstream permanent structure grant cannot bypass manual adoption or alter permissions', () => {
+  const h = setup()
+  setStructure(h, false)
+  const job = h.start(),
+    actor = h.worker.id,
+    goal = '调整分工'
+  h.update((s) => {
+    const j = s.jobs[0],
+      o = s.orgs[0]
+    j.organizationRequests = { [actor]: goal }
+    j.applications = {
+      [actor]: {
+        org: o.id,
+        rev: o.rev,
+        actor,
+        kind: 'structure',
+        subject: goal,
+        decision: 'permanent',
+        steps: [
+          { actor: h.tech.id, decision: 'forward' },
+          { actor: h.chief.id, decision: 'permanent' },
+        ],
+      },
+    }
+    finish(s, job, 'done')
+  })
+  assert.equal(h.job().administrator, actor)
+  assert.ok(!h.org().roles.find((r) => r.id === actor).canManageOrg)
+  assert.equal(propose(h, h.job().id).proposal, 'pending')
+  assert.ok(!h.org().roles.find((r) => r.id === actor).canManageOrg)
+})
+test('division review counts distinct jobs and verified routine work, keeps decisions scoped and respects off', () => {
+  const h = setup()
+  h.act({ type: 'policy', mode: 'auto', every: 12 })
+  setStructure(h, false)
+  const execute = (routine = '代跑例行回归', verified = '回归日志') => {
+    const id = h.start()
+    h.update((s) => {
+      const j = s.jobs[0]
+      for (let i = 0; i < 2; i++)
+        j.steps.push({
+          actor: h.tech.id,
+          role: h.tech.title,
+          phase: 'review',
+          status: 'done',
+          routine,
+          checks: { mode: 'full', verified },
+          summary: '复核',
+          attempt: i + 1,
+        })
+      finish(s, id, 'done')
+    })
+    return id
+  }
+  execute('')
+  execute('代跑', '')
+  const a = execute()
+  assert.equal(h.job().kind, 'work')
+  assert.equal(h.job().reviewCheck.routine.length, 1)
+  assert.match(h.job().reviewCheck.reason, /未达/)
+  const b = execute()
+  const review = h.job()
+  assert.equal(review.workload[0].前次, a)
+  assert.equal(review.workload[0].任务, b)
+  assert.equal(review.source, '自动复盘 · 分工')
+  assert.equal(timeline(h.org(), h.read().jobs).find((x) => x.job.id === review.id).automatic, true)
+  const e = propose(h, review.id)
+  assert.equal(e.proposal, 'pending')
+  const c = execute('')
+  h.update((s) => s.events.unshift({ ...e, org: 'foreign', id: 'foreign-secret' }))
+  const state = h.read()
+  const work = state.jobs.find((j) => j.id === a)
+  assert.deepEqual(
+    decisionTrail(state, h.org(), work).events.map((x) => x.id),
+    [e.id],
+  )
+  assert.equal(
+    decisionTrail(
+      state,
+      h.org(),
+      state.jobs.find((j) => j.id === c),
+    ).events.length,
+    0,
+  )
+  const trace = decisionContext(state, h.org(), work)
+  assert.equal(trace.本会话.关联决议[0].提案, '待采纳')
+  const access = decisionAccess(h, h.org().id)
+  const read = (job) =>
+    access.call(
+      { tool: access.tool.name, arguments: { job, offset: 0, query: '' } },
+      new AbortController().signal,
+    )
+  assert.ok(!read('foreign').success)
+  assert.match(read(a).contentItems[0].text, /表决通过/)
+  assert.doesNotMatch(read('').contentItems[0].text, /foreign-secret|roster|directory|dialogue/)
+  h.act({ type: 'policy', mode: 'off', every: 1 })
+  execute()
+  execute()
+  assert.equal(h.job().reviewCheck.reason, '自动复盘已关闭。')
+  assert.equal(h.read().jobs.filter((j) => j.kind === 'audit').length, 1)
+})
+test('parallel chat choices are read-only, grouped by conversation, and kept separate from running jobs', async () => {
+  const h = setup(),
+    actor = h.tech.id,
+    org = h.org().id
+  const first = randomUUID(),
+    second = randomUUID()
+  function question(conversation) {
+    const a = { type: 'roleMessage', org, actor, conversation, text: '请选择回执' }
+    const id = h.act(a)
+    h.update((s) =>
+      applyRoleReply(s, a, id, { route: 'clarify', answer: '选什么？', options: ['红色', '蓝色'] }),
+    )
+    return id
+  }
+  const a = question(first),
+    b = question(second),
+    c = question(first)
+  const job = h.start(),
+    signal = new AbortController().signal
+  h.update(
+    (s) => (s.jobs[0].live = [{ actor, role: h.tech.title, phase: 'review', threadId: 't', turnId: 'r' }]),
+  )
+  const broker = requestBroker(h)
+  const params = { threadId: 't', turnId: 'r', arguments: { question: '继续吗？', options: ['是', '否'] } }
+  const native = askUser({ params }, signal, (message, sig) => broker.request(job, actor, message, sig))
+  const [x] = broker.list()
+  const groups = requestGroups({ ...h.read(), requests: broker.list() })
+  assert.equal(groups.length, 3)
+  assert.deepEqual(
+    groups.find((g) => g.first.id === a).items.map((m) => m.id),
+    [a, c],
+  )
+  const respond = (id, text) =>
+    h.act({
+      type: 'confirmMessage',
+      id,
+      allow: true,
+      values: [text],
+      actor: h.chief.id,
+      project: h.project,
+    })
+  assert.throws(() => respond(a, '  '))
+  for (const id of [b, a, c]) {
+    const r = respond(id, '现在去改项目')
+    assert.equal(r.reply.type, 'askRole')
+    assert.equal(r.reply.actor, actor)
+    assert.equal(r.reply.conversation, id === b ? second : first)
+    assert.throws(() => respond(id, '重复'))
+  }
+  assert.equal(h.read().jobs.length, 1)
+  assert.throws(() => broker.answer({ org, job: 'other', id: x.id, allow: true, values: ['是'] }))
+  broker.answer({ org, job, id: x.id, allow: true, values: ['是'] })
+  assert.equal((await native).contentItems[0].text, '是')
+  await assert.rejects(
+    askUser({ params: { arguments: { question: '问题', options: ['重复', '重复'] } } }, signal, () => {}),
   )
 })

@@ -139,7 +139,7 @@ try {
   console.log('nodes', await card('首席执行官').boundingBox())
   await page.screenshot({ path: output + '/organization.png' })
   await btn('司南设置').click()
-  const switches = page.getByRole('switch')
+  const switches = page.getByRole('dialog').getByRole('switch')
   assert.equal(await switches.first().isChecked(), false)
   assert.equal(await btn('保存权限').count(), 0)
   await page.route(
@@ -553,8 +553,21 @@ try {
   await btn('保存').click()
   await wait(250)
   assert.equal((await state()).orgs[2].policy.mode, 'auto')
+  const gate = page.getByRole('switch', { name: '允许自动调整架构' })
+  await gate.press('Space')
+  await page.locator('.structure-toggle[aria-checked="false"]').waitFor()
+  await btn('组织决议').click()
+  await page.getByText(/架构变更需你采纳/).waitFor()
+  assert.equal(await gate.getAttribute('aria-checked'), 'false')
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.reload()
+  await page.goto(url + '/?tab=events')
+  await page.locator('.structure-toggle[aria-checked="false"]').waitFor()
+  assert.ok(await page.locator('.decision-intro').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.screenshot({ path: output + '/manual-structure.png' })
+  await gate.click()
+  await page.locator('.structure-toggle[aria-checked="true"]').waitFor()
+  assert.equal((await state()).orgs[2].policy.mode, 'auto')
+  await page.goto(url)
   await card('工部').waitFor()
   await wait(450)
   await page.screenshot({ path: output + '/mobile.png' })
@@ -749,6 +762,84 @@ try {
   await page.getByText(/因阻塞结束，无需中止/).click()
   await page.getByText('操作未通过验收').first().waitFor()
   assert.equal(await btn('立即终止').count(), 0)
+  const [head, lead, , , front, back] = sample.orgs[0].roles
+  const reviews = {
+    ...negotiated,
+    id: 'run-check',
+    status: 'running',
+    steps: [],
+    created: Date.now(),
+    owner: head.id,
+    live: [
+      { actor: lead.id, role: lead.title, phase: 'review', task: '检查交付' },
+      { actor: back.id, role: back.title, phase: 'work', task: '执行回归' },
+    ],
+    dialogue: [
+      {
+        id: 'reply',
+        actor: head.id,
+        role: head.title,
+        kind: 'message',
+        text: '进展',
+        reply: '见记录',
+        status: 'answered',
+        at: Date.now(),
+      },
+    ],
+  }
+  sample.jobs.unshift(reviews, {
+    ...office,
+    id: 'hidden',
+    source: '自动复盘 · 分工',
+    automatic: true,
+    shortTitle: '系统分工复盘',
+  })
+  sample.requests = [
+    {
+      id: 'q',
+      org,
+      job: reviews.id,
+      actor: front.id,
+      role: front.title,
+      kind: 'input',
+      questions: [{ question: '继续吗？' }],
+      at: Date.now(),
+    },
+  ]
+  sample.seq++
+  await page.goto(url + '/?tab=chat')
+  const roster = page.locator('.chat-roles')
+  const scan = roster.locator('[data-state="review"] svg').first()
+  await scan.waitFor()
+  await roster.getByText('执行中', { exact: true }).first().waitFor()
+  await roster.getByText('待确认', { exact: true }).first().waitFor()
+  await roster.getByText('已回复', { exact: true }).first().waitFor()
+  const radius = await scan.evaluate((svg) => {
+    const motion = svg.getAnimations()[0]
+    motion.pause()
+    motion.currentTime = 0
+    const start = svg.getBoundingClientRect().x
+    motion.currentTime = motion.effect.getTiming().duration / 2
+    const delta = start - svg.getBoundingClientRect().x
+    motion.play()
+    return delta
+  })
+  assert.equal(radius, 8)
+  await roster.screenshot({ path: output + '/role-status.png' })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await scan.evaluate((el) => el.getAnimations().length), 0)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await btn('查看全部').click()
+  const auto = page.getByLabel(/显示自动会话/)
+  assert.equal(await auto.isChecked(), false)
+  await auto.check()
+  assert.equal(await auto.isChecked(), true)
+  await auto.uncheck()
+  await page.keyboard.press('Escape')
+  await btn('组织决议').click()
+  await page.getByLabel('按任务查看决议').waitFor()
+  await choose(page.getByLabel('按任务查看决议'), 'run-check')
+  await page.getByText(/任务尚未结束/).waitFor()
   await page.unroute('**/api/state')
   await page.unroute('**/api/briefs')
   mkdirSync(join(projectPath, '资料'))
@@ -1252,6 +1343,70 @@ try {
   const after = await state()
   assert.ok(!after.jobs.some((j) => j.id === victimId || j.conversationRoot === victimId))
   assert.ok(!after.orgs[0].dialogue.some((m) => m.conversation === victimId))
+  await page.setViewportSize({ width: 1180, height: 840 })
+  const ask = page.locator('.question-dock .ask-panel')
+  for (const [i, label] of ['甲', '乙', '丙'].entries()) {
+    if (i < 2) await btn('新对话').click()
+    await composer.fill('回执选项测试' + label)
+    await btn('发送').click()
+    await page
+      .locator('nav .decision-count')
+      .getByText(String(i + 1), { exact: true })
+      .waitFor()
+    if (i < 2) await ask.getByText('回执选项测试' + label + '选哪个？').waitFor()
+  }
+  await ask.getByText(/还有 1 项/).waitFor()
+  const snapshot = await state()
+  const later = snapshot.orgs[0].dialogue.find((m) => m.text === '回执选项测试丙')
+  const stale = await ctx.request.post(url + '/api/action', {
+    headers: { 'x-council': '1' },
+    data: {
+      type: 'confirmMessage',
+      org: snapshot.orgs[0].id,
+      rev: snapshot.orgs[0].rev,
+      id: later.id,
+      allow: true,
+      values: ['提前提交'],
+    },
+  })
+  assert.match((await stale.json()).error, /更早的问题/)
+  await ask.getByText('星河', { exact: true }).click()
+  await btn('收起问题').click()
+  await page.locator('.question-resume').click()
+  assert.equal(await ask.locator('input').inputValue(), '星河')
+  await btn('CEO 办公室').click()
+  const inbox = page.locator('.inbox'),
+    detail = inbox.locator('.inbox-review')
+  assert.equal(await inbox.locator('.inbox-list button').count(), 2)
+  await detail.getByText('白鹭', { exact: true }).click()
+  await btn('稍后处理').click()
+  await detail.getByText('回执选项测试乙选哪个？').waitFor()
+  assert.equal(await detail.locator('input').inputValue(), '星河')
+  await inbox.screenshot({ path: output + '/office-inbox.png' })
+  const sendAnswer = async () => detail.getByRole('button', { name: '提交答案' }).click()
+  await sendAnswer()
+  await detail.getByText('回执选项测试丙选哪个？').waitFor()
+  assert.equal(await detail.locator('input').inputValue(), '')
+  await inbox.locator('.inbox-list button').filter({ hasText: '回执选项测试甲' }).click()
+  assert.equal(await detail.locator('input').inputValue(), '白鹭')
+  await sendAnswer()
+  await detail.getByText('回执选项测试丙选哪个？').waitFor()
+  await page.setViewportSize({ width: 390, height: 840 })
+  assert.ok(await inbox.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await detail.locator('input').fill('自由填写')
+  await sendAnswer()
+  await inbox.waitFor({ state: 'hidden' })
+  await page.locator('.office-compose').waitFor()
+  assert.equal(await page.locator('nav .decision-count').count(), 0)
+  const completed = await state()
+  const receipts = completed.orgs[0].dialogue.filter((x) => x.responseTo)
+  assert.deepEqual(
+    receipts.map((x) => x.text),
+    ['星河', '白鹭', '自由填写'],
+  )
+  for (const x of receipts)
+    assert.equal(x.conversation, completed.orgs[0].dialogue.find((m) => m.id === x.responseTo).conversation)
+  assert.equal(completed.jobs.length, after.jobs.length)
   assert.deepEqual(errors, [])
   console.log('UI passed')
 } catch (err) {

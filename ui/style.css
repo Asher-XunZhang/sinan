@@ -2116,3 +2116,46 @@ summary {
     gap: 6px;
   }
 }
+
+.audit-now {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.structure-toggle {
+  min-height: 32px;
+  color: var(--fg);
+  font-size: 13px;
+}
+.structure-toggle span {
+  display: inline-flex;
+  align-items: center;
+  width: 30px;
+  height: 18px;
+  background: #677989;
+  border-radius: 12px;
+  padding: 2px;
+}
+.structure-toggle span::after {
+  content: '';
+  width: 14px;
+  height: 14px;
+  background: white;
+  border-radius: 50%;
+}
+.structure-toggle[aria-checked='true'] span {
+  background: var(--accent);
+}
+.structure-toggle[aria-checked='true'] span::after {
+  transform: translateX(12px);
+}
+@media (max-width: 560px) {
+  .decision-tools .structure-toggle {
+    grid-row: 1;
+    grid-column: 1;
+    justify-self: start;
+  }
+  .decision-tools #audit-hint {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+  }
+}

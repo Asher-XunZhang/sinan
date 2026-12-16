@@ -3,7 +3,15 @@ import { ruleOutcome } from './permissions'
 import { DeleteRecord } from './history'
 import { Picker } from './picker'
 import { Usage } from './usage'
-import { Requests } from './requests'
+import { Requests, Inbox, DecisionCount } from './requests'
+import { requestGroups } from '../plugins/codex-council/lib/request-groups.mjs'
+import {
+  decisionTrail,
+  reviewReason,
+  reviewProgress,
+} from '../plugins/codex-council/lib/decision-trail.mjs'
+import { displayTitle } from '../plugins/codex-council/lib/titles.mjs'
+import { rootId } from '../plugins/codex-council/lib/lineage.mjs'
 import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
 import { Sessions } from './sessions'
 import { OrganizationList } from './batch'
@@ -313,7 +321,7 @@ function Decision({ e, o, act }) {
             ))}
           </details>
           {e.learned.map((m) => (
-            <div className="learning" key={m.id}>
+            <div className="learning" key={m.id || i}>
               <b>
                 {m.role} · {phases[m.phase]} · {m.previous ? '修订' : '新增'} · 第 {m.version} 版
               </b>
@@ -334,10 +342,11 @@ function Decision({ e, o, act }) {
           依据 · {c.title} · {String(c.turn).slice(-8)}
         </small>
       ))}
-      {e.plan?.methods?.map((m) => (
-        <div className="learning" key={m.id}>
+      {e.plan?.methods?.map((m, i) => (
+        <div className="learning" key={m.id || i}>
           <b>
-            {e.plan.roles.find((x) => x.id === m.actor)?.title} · {phases[m.phase]} · 待验证
+            {e.plan.roles?.find((x) => x.id === m.actor)?.title || m.role || '原岗位'} · {phases[m.phase]} ·
+            待验证
           </b>
           <p>
             <b>适用情况</b>　<Copy>{m.when}</Copy>
@@ -353,9 +362,11 @@ function Decision({ e, o, act }) {
           <p>
             <b>怎么验证</b>　<Copy>{m.verify}</Copy>
           </p>
-          <small title={m.reference.turn}>
-            来自「{m.reference.title}」 · {String(m.reference.turn).slice(-8)}
-          </small>
+          {m.reference && (
+            <small title={m.reference.turn}>
+              来自「{m.reference.title}」 · {String(m.reference.turn).slice(-8)}
+            </small>
+          )}
         </div>
       ))}
       {(e.votes || (e.administrator && e.plan)) && (
@@ -369,7 +380,7 @@ function Decision({ e, o, act }) {
               <Copy block>{v.summary}</Copy>
             </div>
           ))}
-          {e.plan?.departures.map((x) => (
+          {e.plan?.departures?.map((x) => (
             <p key={x.id}>
               <b>
                 {x.title} → {x.successor}
@@ -378,7 +389,7 @@ function Decision({ e, o, act }) {
               <Copy>{x.note}</Copy>
             </p>
           ))}
-          {e.plan?.roles.map((x) => (
+          {e.plan?.roles?.map((x) => (
             <p key={x.id}>
               <b>{x.title}</b> · {e.plan.roles.find((r) => r.id === x.parent)?.title || '用户'} · {x.model}{' '}
               / {level[x.effort]}
@@ -461,6 +472,7 @@ function LearningSummary({ org, jobs, filtered }) {
   )
 }
 function Pages({
+  inbox,
   officeDrafts,
   sendKey,
   network,
@@ -478,11 +490,20 @@ function Pages({
   const office = tab === 'office',
     decisions = tab === 'events'
   const [selectedProjects, choose] = useState([])
+  const [task, chooseTask] = useState('')
+  const roots = new Map()
+  if (decisions)
+    for (const j of jobs)
+      if (j.kind === 'work') {
+        const id = rootId(jobs, j)
+        if (!roots.has(id)) roots.set(id, j)
+      }
+  const trail = roots.has(task) ? decisionTrail({ jobs, events }, o, roots.get(task)) : null
   const filter = selectedProjects.filter((id) => projects.some((p) => p.id === id))
   const list = office
     ? jobs.filter((j) => !filter.length || filter.includes(j.project))
     : decisions
-      ? events
+      ? trail?.events || events
       : projects
   return (
     <main className="page">
@@ -523,7 +544,7 @@ function Pages({
               </button>
               <button className="btn" onClick={() => open('policy')}>
                 <Settings2 />
-                {modeName[o.policy.mode]}
+                {o.autoStructure === false ? '复盘设置' : modeName[o.policy.mode]}
               </button>
             </div>
           ) : (
@@ -533,6 +554,17 @@ function Pages({
             </button>
           )}
         </div>
+        {office && inbox && (
+          <Inbox
+            {...{ o, projects, act }}
+            {...inbox}
+            renderDecision={(e) => (
+              <AttachmentScope org={o.id} job={e.job}>
+                <Decision {...{ e, o, act }} />
+              </AttachmentScope>
+            )}
+          />
+        )}
         {office && (
           <OfficeComposer
             key={o.id}
@@ -545,7 +577,12 @@ function Pages({
           <div className="between intro decision-intro">
             <div>
               <h3>{o.roles.filter((r) => r.voter).length} 位决策者</h3>
-              <p>岗位方法直接进入试用。组织调整需至少两人赞成且获得过半数支持。</p>
+              <p>
+                {o.autoStructure === false
+                  ? '架构变更需你采纳。复盘、表决和岗位学习照常进行。'
+                  : '授权角色可直接调整架构。集体方案须至少两票赞成且过半，' +
+                    (o.policy.mode === 'auto' ? '通过后自动执行。' : '通过后由你采纳。')}
+              </p>
             </div>
             <div className="between decision-tools">
               <button className="btn" onClick={() => open('send', { kind: 'audit' })}>
@@ -555,7 +592,42 @@ function Pages({
             </div>
           </div>
         )}
-        {!list.length && (
+        {decisions && !!roots.size && (
+          <section className="entry task-decisions">
+            <Picker
+              label="按任务查看决议"
+              value={trail ? task : ''}
+              onChange={chooseTask}
+              options={[
+                ['', '全部组织决议'],
+                ...[...roots].map(([id, j]) => [
+                  id,
+                  displayTitle(j),
+                  j.projectName + ' · ' + fmt(j.created),
+                ]),
+              ]}
+            />
+            {trail && (
+              <>
+                {trail.work.map((j) => (
+                  <p key={j.id}>
+                    <small>
+                      {fmt(j.created)} · {j.id}
+                    </small>{' '}
+                    {reviewReason(j)}
+                  </p>
+                ))}
+                {trail.audits.map((a) => (
+                  <p key={a.id}>
+                    <b>{reviewProgress(a)}</b> · {a.source} · {a.id}
+                  </p>
+                ))}
+                {!list.length && <small>此任务暂无关联决议。</small>}
+              </>
+            )}
+          </section>
+        )}
+        {!list.length && !trail && (
           <div className="empty">
             {office ? <BriefcaseBusiness /> : decisions ? <History /> : <FolderOpen />}
             <h2>{office ? '还没有任务' : decisions ? '暂无调整记录' : '接入第一个项目'}</h2>
@@ -660,7 +732,9 @@ function Pages({
 }
 function App() {
   const officeDrafts = useRef(new Map())
+  const drafts = useRef(new Map()).current
   const [conversation, focusChat] = useState(null)
+  const [dock, setDock] = useState(null)
   const [state, set] = useState(null),
     [tab, nav] = useState(() => {
       const requested = new URLSearchParams(window.location.search).get('tab')
@@ -728,6 +802,13 @@ function App() {
   const projects = filter(state.projects),
     jobs = filter(state.jobs),
     events = filter(state.events)
+  const groups = requestGroups(state)
+  const inbox = {
+    groups: groups.filter((g) => g.first.org === o.id),
+    proposals: events.filter((e) => decisionState(e, o) === '待采纳'),
+    drafts,
+  }
+  const count = inbox.groups.reduce((n, g) => n + g.items.length, inbox.proposals.length)
   function selectOrg(id) {
     focusChat(null)
     pick(id)
@@ -877,6 +958,8 @@ function App() {
             <button
               key={key}
               className={tab === key ? 'on' : ''}
+              aria-label={t}
+              aria-description={key === 'office' && count ? count + ' 项待决策' : undefined}
               onClick={() => {
                 if (key === 'chat' && tab !== key) focusChat(null)
                 nav(key)
@@ -884,6 +967,7 @@ function App() {
             >
               <Icon />
               {t}
+              {key === 'office' && <DecisionCount count={count} />}
               {key === 'events' && events.some((e) => e.proposal === 'pending' && e.revision === o.rev) && (
                 <b />
               )}
@@ -895,7 +979,15 @@ function App() {
             <i />
             {online ? '服务在线' : '离线'}
           </span>
-          <Requests state={state} act={act} />
+          <Requests
+            state={state}
+            act={act}
+            dock={tab === 'chat' ? dock : null}
+            inChat={tab === 'chat'}
+            groups={groups}
+            drafts={drafts}
+            office={tab === 'office'}
+          />
           <IconBtn title="司南设置" onClick={() => open('settings')}>
             <Settings />
           </IconBtn>
@@ -915,6 +1007,7 @@ function App() {
             <Graph key={o.id} {...props} />
           ) : tab === 'chat' ? (
             <Dialogue
+              setDock={setDock}
               requests={state.requests}
               config={state.settings}
               key={o.id}
@@ -924,6 +1017,7 @@ function App() {
           ) : (
             <Pages
               key={o.id + tab}
+              inbox={inbox}
               {...props}
               officeDrafts={officeDrafts}
               sendKey={state.settings?.sendKey}

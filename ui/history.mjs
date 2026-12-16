@@ -46,6 +46,17 @@ export function timeline(o, jobs) {
       return {
         ...topic,
         ...group,
+        automatic:
+          !chat.length &&
+          !!executions.length &&
+          executions.every(
+            (j) =>
+              !j.originMessage &&
+              (j.automatic ||
+                j.source === '周期' ||
+                j.source?.startsWith('自动复盘 · ') ||
+                (j.kind === 'audit' && j.administrator && j.origin)),
+          ),
         job: current,
         items,
         messages: items.flatMap((x) => x.messages),

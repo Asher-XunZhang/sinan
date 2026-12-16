@@ -1,4 +1,5 @@
 import { rootId, linkExecution } from './lineage.mjs'
+import { routineWork } from './decision-trail.mjs'
 import { incoming } from './uploads.mjs'
 import {
   contextKey,
@@ -110,6 +111,7 @@ function addJob(s, o, fields) {
     '队列已满，请先处理存量任务。',
   )
   const job = { id: uid(), org: o.id, status: 'queued', created: Date.now(), steps: [], ...fields }
+  if (o.autoStructure === false) job.manualStructure = true
   s.jobs.unshift(job)
   return job
 }
@@ -128,6 +130,7 @@ function dispatch(s, o, p, goal, owner, source, opts = {}) {
     goal: str(goal, 4000),
     owner,
     source,
+    automatic: source === '周期',
     write: p.write,
     ...permissions(s, p),
     review: p.review,
@@ -136,11 +139,16 @@ function dispatch(s, o, p, goal, owner, source, opts = {}) {
     blocking: !!opts.blocking,
   })
 }
-export function organize(s, o, actor, goal, origin, approval) {
+export function organize(s, o, actor, goal, origin, approval, manualStructure = false) {
+  manualStructure ||= o.autoStructure === false
+  if (approval) {
+    validateRequest(o, approval, actor, 'structure', goal)
+    if (!grant(s, o, approval, manualStructure)) return
+    if (approval.decision === 'permanent' && !manualStructure) approval = undefined
+  }
   const manager = item(o.roles, actor)
   check(
-    manager.canManageOrg === true ||
-      (approval?.decision === 'once' && validateRequest(o, approval, actor, 'structure', goal)),
+    manager.canManageOrg === true || (approval && (approval.decision === 'once' || manualStructure)),
     '该角色没有管理组织架构的权限。',
   )
   const job = addJob(s, o, {
@@ -152,7 +160,9 @@ export function organize(s, o, actor, goal, origin, approval) {
     goal: str(goal, 4000),
     revision: o.rev,
     origin,
+    automatic: !!origin,
   })
+  if (manualStructure) job.manualStructure = true
   if (approval) job.mandate = { job: job.id, approval }
   return job
 }
@@ -166,6 +176,7 @@ function audit(s, o, manual, goal) {
     owner: executive(o).id,
     write: false,
     source: manual ? '手动' : '周期',
+    automatic: !manual,
     mode: o.policy.mode === 'off' ? 'suggest' : o.policy.mode,
     revision: o.rev,
   })
@@ -717,6 +728,30 @@ export function change(s, a, models) {
       if (!method.disabled) method.streak = 0
       break
     }
+    case 'autoStructure': {
+      check(typeof a.enabled === 'boolean', '请选择是否允许自动调整组织架构。')
+      check(a.version === (o.structureVersion || 0), '架构开关已更新，请核对当前状态。')
+      if (a.enabled === (o.autoStructure !== false)) break
+      // Changing this gate must not invalidate role sessions, ballots or the undo record.
+      o.autoStructure = a.enabled
+      o.structureVersion = a.version + 1
+      if (!a.enabled) {
+        // Never promote in-flight work back to automatic approval when the switch reopens.
+        for (const scope of [o, ...s.jobs.filter((j) => j.org === o.id)]) {
+          if (scope !== o && pending(scope)) scope.manualStructure = true
+          for (const m of scope.dialogue || [])
+            if (['thinking', 'confirming'].includes(m.status)) m.manualStructure = true
+        }
+      }
+      log(
+        s,
+        o,
+        a.enabled
+          ? '允许后续架构调整按现有授权和复盘设置执行。'
+          : '已关闭自动调整组织架构。变更方案需手动采纳。',
+      )
+      break
+    }
     case 'policy': {
       check(['off', 'suggest', 'auto'].includes(a.mode), '请选择调整方式。')
       o.policy = {
@@ -913,8 +948,9 @@ export function finish(s, id, status, message) {
   delete j.pid
   recordCollaboration(j)
   learn(s, j)
-  delete j.snapshot
   const o = item(s.orgs, j.org)
+  const routine = j.kind === 'work' ? routineWork(s, o, j) : []
+  delete j.snapshot
   if (j.study && (j.status === 'done' || j.learned)) indexStudy(o, j)
   if (j.kind === 'work' && ['done', 'blocked', 'failed'].includes(j.status)) finishHandoffs(s, o, j)
   if (j.kind === 'work' && ['done', 'blocked'].includes(j.status)) {
@@ -926,12 +962,8 @@ export function finish(s, id, status, message) {
           '组织配置已变化或任务队列已满，本次架构调整未排队。',
         )
         const auth = j.applications?.[actor]
-        if (auth) {
-          validateRequest(o, auth, actor, 'structure', goal)
-          if (!grant(s, o, auth)) continue
-        }
-        const next = organize(s, o, actor, goal, j.id, auth?.decision === 'once' ? auth : undefined)
-        if (auth) auth.job = next.id
+        const next = organize(s, o, actor, goal, j.id, auth, j.manualStructure)
+        if (auth && next) auth.job = next.id
       } catch (e) {
         log(s, o, e.message, { job: j.id })
       }
@@ -945,17 +977,64 @@ export function finish(s, id, status, message) {
       timing.target = interval
       if (!current) timing.stale = true
     }
-    if (
-      o.policy.mode !== 'off' &&
-      progress >= interval &&
-      !s.jobs.some((x) => x.org === o.id && x.kind === 'audit' && pending(x)) &&
-      s.jobs.filter(pending).length < 200
-    ) {
-      const review = audit(s, o, false)
+    const repeated = j.revision === o.rev && routine.filter((r) => r.previous)
+    const pressure = repeated?.length > 0
+    const entry = (j.reviewCheck = { position: o.count, revision: j.revision, routine, progress, interval })
+    const reason =
+      (pressure ? '同项目管理者在多次执行中承担常规工作。' : '') +
+      (current && timing.reason ? timing.reason : '按组织复盘间隔判断。')
+    const scheduled = s.jobs.find((x) => x.org === o.id && x.kind === 'audit' && pending(x))
+    if (o.policy.mode === 'off') entry.reason = '自动复盘已关闭。'
+    else if (!pressure && progress < interval)
+      entry.reason = '未达复盘间隔（' + progress + '/' + interval + '）。' + reason
+    else if (
+      scheduled &&
+      !(
+        scheduled.automatic &&
+        !scheduled.administrator &&
+        scheduled.status === 'queued' &&
+        scheduled.revision === o.rev
+      )
+    )
+      entry.reason = '已有组织审议 ' + scheduled.id + ' 在处理，未重复发起。' + reason
+    else if (!scheduled && s.jobs.filter(pending).length >= 200)
+      entry.reason = '任务队列已满，未发起复盘。' + reason
+    else if (seats(o).length < 2) entry.reason = '决策者不足两位，未发起复盘。' + reason
+    else {
+      const review = scheduled || audit(s, o, false)
+      if (j.manualStructure) review.manualStructure = true
+      review.reviewOf = [
+        ...new Set([
+          ...s.jobs
+            .filter((x) => x.org === o.id && x.reviewCheck?.position > o.count - progress)
+            .map((x) => x.id),
+          ...(review.reviewOf || []),
+        ]),
+      ].slice(0, 200)
+      o.lastCheck = o.count
+      entry.audit = review.id
+      entry.reason = (scheduled ? '已并入排队中的复盘。' : '已发起复盘。') + reason
+      if (pressure) {
+        review.workload = [
+          ...(review.workload || []),
+          ...repeated.map((r) => ({
+            岗位: r.role,
+            任务: j.id,
+            证据: r.evidence,
+            前次: r.previous,
+            前次证据: s.jobs
+              .find((x) => x.id === r.previous)
+              ?.reviewCheck.routine.find((x) => x.actor === r.actor)?.evidence,
+          })),
+        ].slice(-10)
+        review.goal =
+          '复盘管理者反复承担常规执行工作的原因。区分独立验收与替代执行，优先改进派工、交付证据或自动化。只有确有持续能力缺口时才提议增岗，保留独立复核。'
+      }
       if (current) {
         timing.triggered = review.id
         review.source = '自动复盘 · ' + (timing.interval ? timing.role : '备用间隔')
       }
+      if (review.workload) review.source = '自动复盘 · 分工'
     }
   }
 }

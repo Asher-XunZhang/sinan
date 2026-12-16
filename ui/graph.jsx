@@ -682,8 +682,10 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
                 {o.policy.mode === 'off'
                   ? '按需召开决策会议'
                   : o.policy.timing
-                    ? timingNames[o.policy.timing] + ' · ' + modeName[o.policy.mode]
-                    : `每完成 ${o.policy.every} 项任务复盘一次 · ${modeName[o.policy.mode]}`}
+                    ? timingNames[o.policy.timing] +
+                      ' · ' +
+                      (o.autoStructure === false ? '手动采纳' : modeName[o.policy.mode])
+                    : `每完成 ${o.policy.every} 项任务复盘一次 · ${o.autoStructure === false ? '手动采纳' : modeName[o.policy.mode]}`}
               </p>
               <button className="btn full" onClick={() => open('send', { kind: 'audit' })}>
                 <UsersRound />

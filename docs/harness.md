@@ -155,3 +155,15 @@
 - [DSPy 的 GEPA 实践](https://github.com/stanfordnlp/dspy/blob/main/docs/docs/getting-started/gepa-optimization.md)使用文字反馈改进后续指令。司南保留返工理由和下一轮具体做法，再根据实际结果判断是否保留。
 
 运行 `node --test tests/learning.test.mjs tests/council.test.mjs` 检查缺失复核、返工、回退、权限和用量统计。运行 `node tests/live-learning.mjs` 会调用真实 Codex，连续核对三份不同订单，检查复用和用量，再进行组织复盘。测试在临时组织内运行，模型输出及实际节省幅度可能变化。
+
+## 回执、分工复盘与组织调整
+
+**问题跟随原对话。** 参考 [Codex App Server](https://developers.openai.com/codex/app-server/) 的工具调用和用户输入请求。实测异步提问返回的 `accepted` 只说明请求已被接收。司南用 `sinan_ask_user` 在调用所在轮次等待答案，旧线程可继续使用同步用户输入。执行请求绑定组织、任务、岗位、线程和轮次，中断后失效。普通对话的澄清只送回原角色。参考 [Apple 列表与表格](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)，办公室将列表和审阅区并排放置，窄屏上下排列。任务间可任选先后，同一组的顺序由服务端再次检查。回答问题和授予权限分别处理。
+
+**辨认状态和查找历史。** 参考 [Apple 反馈](https://developer.apple.com/design/human-interface-guidelines/feedback)和[动效](https://developer.apple.com/design/human-interface-guidelines/motion)指南，动态提示只移动小图标，选中行保留状态文字和形状，开启减少动态效果时不移动。借鉴 [Thunderbird 的会话分组](https://support.mozilla.org/en-US/kb/message-threading-thunderbird)，按明确的会话关系归并记录，不按相似标题合并。独立的自动记录默认隐藏，仍可以查看。桌面布局原型沿用网页的组织图和全局导航，[React Flow 的视口模型](https://reactflow.dev/learn/concepts/the-viewport)让画布独立平移和缩放，不挤占会话目录。
+
+**识别反复代做的工作。** 参考 Google SRE 对[重复劳动](https://sre.google/sre-book/eliminating-toil/)和[复盘条件](https://sre.google/sre-book/postmortem-culture/)的区分。独立复核可能需要重跑测试，单凭命令条数无法判断职责错位。司南复用已有执行或复核轮次提供的常规工作说明与验证证据，按不同执行计数，沿用组织的复盘周期、席位和队列限制。判断本身不增加模型轮次，提前启动复盘会产生模型调用。缺少证据的旧记录无法补判。角色可用 `sinan_read_decisions` 分页查询本组织的决议摘要，按任务查看时只沿已记录的关联追溯。
+
+**保留人工决定权。** 参考 [Apple 开关](https://developer.apple.com/design/human-interface-guidelines/toggles)和[设置](https://developer.apple.com/design/human-interface-guidelines/settings)指南，以及 [Argo CD 的自动同步开关](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)。将是否自动生效与复盘频率分开。组织图和组织决议共用一份设置，关闭时标记在途调整，生效前复查。重新开启不会追认旧提案，也不会自动扩大角色权限。
+
+用 `npm test` 检查跨组织隔离、轮次失效、权限、旧记录、分工复盘和提案撤销。用 `npm run test:ui` 检查动效位移、减少动态效果、分组顺序、暂缓、草稿和手机宽度。界面测试使用隔离服务和模拟角色。另用真实 Codex 在独立组织中验证两个新对话反序答复、原会话接收及按编号核对决议。测试组织中的调整不应用到用户组织。

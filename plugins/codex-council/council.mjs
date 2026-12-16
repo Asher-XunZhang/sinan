@@ -14,6 +14,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { requestBroker } from './lib/requests.mjs'
+import { nextRequest } from './lib/request-groups.mjs'
 import { accounts } from './lib/account.mjs'
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync } from 'node:fs'
 import { spawn } from 'node:child_process'
@@ -177,6 +178,12 @@ async function serve() {
           return send(200, { path: await savePackage(db.read(), action, models) })
         if (req.url === '/api/yaml') return send(200, { source: await previewYaml(db.read(), action) })
         if (req.url === '/api/directories') return send(200, await directories(action))
+        if (action.type === 'respond' || action.type === 'confirmMessage') {
+          check(
+            nextRequest({ ...db.read(), requests: requests.list() }, action.id),
+            '该请求已失效，或需要先处理同一任务或对话中更早的问题。请刷新待决策列表。',
+          )
+        }
         if (action.type === 'respond') {
           requests.answer(action)
           return send(200, { state: snapshot() })
@@ -199,6 +206,8 @@ async function serve() {
           cleanUploads(db.read())
         if (['askRole', 'roleMessage', 'teamRequest'].includes(action.type)) messages.ask(action, result)
         if (action.type === 'confirmMessage' && result?.actor) queue.deliver(action.job, result.actor)
+        if (action.type === 'confirmMessage' && result?.reply?.type === 'askRole')
+          messages.ask(result.reply, result.id)
         if (action.type === 'withdraw') messages.cancel(action.id)
         if (action.type === 'directRole') queue.deliver(action.job, action.actor)
         const stopJob = (id) => {

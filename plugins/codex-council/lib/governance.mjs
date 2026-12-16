@@ -423,6 +423,7 @@ export function ballotFor(j) {
 }
 export function assess(s, j, plan, models) {
   const o = item(s.orgs, j.org)
+  const manual = o.autoStructure === false || j.manualStructure
   if (j.administrator) {
     const manager = item(o.roles, j.administrator)
     check(
@@ -439,12 +440,14 @@ export function assess(s, j, plan, models) {
     const prepared = plan.keep ? null : prepare(s, o, plan, models, manager.id, j)
     if (!prepared?.changes.length) return log(s, o, '维持现有分工', meta)
     const event = log(s, o, prepared.changes.join(' · '), { ...meta, revision: o.rev, plan: prepared })
-    applyPlan(s, o, event)
+    if (manual) event.proposal = 'pending'
+    else applyPlan(s, o, event)
     return event
   }
   const votes = ballotFor(j)
   const extra = {
     job: j.id,
+    reviewOf: j.reviewOf,
     reason: plan.reason,
     source: j.study ? '对话复盘' : '集体决策',
     citations: plan.citations,
@@ -461,6 +464,6 @@ export function assess(s, j, plan, models) {
     proposal: 'pending',
     plan: prepared,
   })
-  if (j.mode === 'auto' && o.policy.mode === 'auto') applyPlan(s, o, event)
+  if (!manual && j.mode === 'auto' && o.policy.mode === 'auto') applyPlan(s, o, event)
   return event
 }

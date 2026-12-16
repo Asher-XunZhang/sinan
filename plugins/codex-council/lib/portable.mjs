@@ -118,6 +118,7 @@ export function pack(s, id) {
     name: o.name,
     template: o.template,
     policy: portablePolicy(o),
+    ...(o.autoStructure === false ? { autoStructure: false } : {}),
     roles,
     projects,
     links: o.links,
@@ -297,6 +298,7 @@ export function restore(s, b) {
     retired: [],
     books: {},
     policy: { mode: b.policy.mode, every: count(b.policy.every, 100) },
+    ...(b.autoStructure === false ? { autoStructure: false } : {}),
   }
   check(o.policy.every > 0, '复盘周期无效。')
   o.roles = b.roles.map((r) => {

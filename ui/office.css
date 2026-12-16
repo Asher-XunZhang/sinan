@@ -131,3 +131,124 @@
     padding: 8px;
   }
 }
+.decision-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: #b34328;
+  color: white;
+  border-radius: 14px;
+  min-width: 19px;
+  height: 19px;
+  padding-inline: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.inbox .between {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inbox h3 {
+  margin: 0;
+}
+.inbox-body {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: minmax(210px, 32%) minmax(0, 1fr);
+  gap: 20px;
+}
+.inbox-list,
+.inbox-review {
+  max-height: 56dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.inbox-list button {
+  text-align: left;
+  display: grid;
+  gap: 6px;
+  flex: none;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+}
+.inbox-list button:hover {
+  background: #f1f7f6;
+}
+.inbox-list button[aria-pressed='true'] {
+  color: #095e52;
+  background: #e5f5f1;
+  border-color: #a7d9cf;
+}
+.inbox-list small {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+}
+.inbox-list strong,
+.inbox-list span:not(.decision-count) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.inbox-list span:not(.decision-count) {
+  font-size: 13px;
+}
+.inbox-review {
+  padding: 3px 6px;
+}
+.inbox-review .entry {
+  box-shadow: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.inbox-review .ask-panel legend {
+  font-weight: 600;
+}
+.inbox-review .ask-panel input {
+  width: 100%;
+}
+.inbox-review .ask-panel .actions {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding: 10px 0 2px;
+  flex-wrap: wrap;
+}
+.inbox-review .ask-option {
+  display: flex;
+  justify-content: flex-start;
+  gap: 12px;
+  align-items: center;
+}
+.task-decisions .picker {
+  width: 100%;
+}
+@media (max-width: 760px) {
+  .inbox-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .inbox-list {
+    max-height: 160px;
+  }
+  .inbox-review {
+    max-height: none;
+  }
+  nav button:has(.decision-count) {
+    gap: 3px;
+  }
+}

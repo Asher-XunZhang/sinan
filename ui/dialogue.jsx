@@ -8,7 +8,7 @@ import { SendKey } from './settings'
 import { AnnotationDrafts, Annotations } from './annotations'
 import { Reply } from './reply'
 import { AttachmentScope, Picture } from './attachment'
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import {
   ListFilter,
   MessageSquarePlus,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { Face, phases, statuses, fmt } from './common'
 import { rosterRows } from './roster'
+import { RoleStatus } from './role-status'
 import { request, headers } from './request'
 import { Picker } from './picker'
 import { continuationProject } from '../plugins/codex-council/lib/relations.mjs'
@@ -247,6 +248,7 @@ function RoutingFeedback({ j, act, select, jobs }) {
   )
 }
 function Conversation({
+  setDock,
   titles,
   fileDrafts,
   panel,
@@ -318,6 +320,15 @@ function Conversation({
   const canDirect = all ? active && !current.outcome : canReceive(current, actor)
   const follow = !all && continuationProject(o, current, actor, projects)
   const composer = useRef()
+  const dock = useRef()
+  const questions = messages
+    .filter((m) => m.status === 'confirming')
+    .map((m) => m.id)
+    .join(',')
+  useLayoutEffect(() => {
+    setDock({ node: dock.current, org: o.id, actor, job, ids: questions.split(',') })
+    return () => setDock(null)
+  }, [setDock, o.id, actor, job, questions])
   const uploads = useUploads(fileDrafts, draftKey, busy || (all && !canDirect), composer)
   const hint =
     group && active
@@ -710,12 +721,14 @@ function Conversation({
                       ·{' '}
                       {m.status === 'thinking'
                         ? '等待' + m.authorization.waiting + '审批'
-                        : m.authorization.applied === false &&
-                            ['once', 'permanent'].includes(m.authorization.decision)
-                          ? '已批准，未执行'
-                          : { once: '批准本次', permanent: '长期授权', deny: '未获授权' }[
-                              m.authorization.decision
-                            ] || '审批中止'}
+                        : m.authorization.limited
+                          ? '仅限本次提案，未授予长期权限'
+                          : m.authorization.applied === false &&
+                              ['once', 'permanent'].includes(m.authorization.decision)
+                            ? '已批准，未执行'
+                            : { once: '批准本次', permanent: '长期授权', deny: '未获授权' }[
+                                m.authorization.decision
+                              ] || '审批中止'}
                     </summary>
                     {m.authorization.steps.map((x) => (
                       <p key={x.actor}>
@@ -903,6 +916,7 @@ function Conversation({
         </div>
       </div>
       <div className="chat-bottom">
+        <div className="chat-width question-dock" ref={dock} />
         <form className="chat-width" onSubmit={send} {...uploads.handlers}>
           {uploads.chips}
           <AnnotationDrafts {...{ feed, notes, edit }} />
@@ -999,24 +1013,46 @@ function Conversation({
   )
 }
 
-export function Dialogue({ requests = [], config, o, jobs, projects, act, online, initial, open }) {
+export function Dialogue({
+  requests = [],
+  config,
+  o,
+  jobs,
+  projects,
+  act,
+  online,
+  initial,
+  open,
+  setDock,
+}) {
   const [panel, setPanel] = useState(null)
   const fileDrafts = useRef(new Map())
+  const rowsByTime = timeline(o, jobs)
+  const autoKey = 'sinan:auto-conversations:' + o.id
+  const [showAuto, setAuto] = useState(() => {
+    try {
+      return localStorage.getItem(autoKey) === '1'
+    } catch {
+      return false
+    }
+  })
+  const shown = (row) => showAuto || !row.automatic
+  const choices = rowsByTime.filter(shown)
+  const last =
+    choices.find((x) => x.job?.status === 'running' && !x.job.outcome) ||
+    choices.find((x) => x.job?.status === 'queued') ||
+    choices[0]
   const [scope, setScope] = useState(
-    () =>
-      (initial?.job ??
-        jobs.find((x) => x.status === 'running' && !x.outcome)?.id ??
-        jobs.find((x) => x.status === 'queued')?.id ??
-        jobs[0]?.id) ||
-      crypto.randomUUID(),
+    () => (initial?.job ?? last?.job?.id ?? last?.id) || crypto.randomUUID(),
   )
-  const [actor, pick] = useState(initial?.actor),
+  const [actor, pick] = useState(
+      initial?.actor ?? (!initial?.job && !last?.job ? last?.messages.at(-1)?.actor : undefined),
+    ),
     [query, search] = useState('')
   const [show, expand] = useState(() => innerWidth > 720)
   const selectedJob = jobs.find((x) => x.id === scope)
   const [browser, browse] = useState(false)
   const [hit, locate] = useState(null)
-  const rowsByTime = timeline(o, jobs)
   const groupId = rowsByTime.find((row) => row.items.some((part) => part.id === scope))?.id || scope
   const { records, observe } = useRecordTitles(o.id, rowsByTime, groupId)
   const titles = new Map(
@@ -1077,15 +1113,23 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
   function status(id) {
     const live = j?.live?.find((r) => r.actor === id)
     const last = dialogue.findLast((m) => m.actor === id)
-    return live
-      ? stage(live)
-      : last
-        ? labels[last.status]
-        : participants.has(id)
-          ? '已参与'
-          : j
-            ? '未参与'
-            : '可对话'
+    return (
+      <RoleStatus
+        live={live}
+        last={last}
+        label={labels[last?.status]}
+        job={j}
+        actor={id}
+        step={j?.steps.findLast(
+          (x) => x.actor === id && ['work', 'review', 'accept', 'report'].includes(x.phase),
+        )}
+        pending={
+          requests.some((x) => x.org === o.id && x.actor === id && path.some((t) => t.id === x.job)) ||
+          dialogue.some((m) => m.actor === id && m.status === 'confirming')
+        }
+        participant={participants.has(id)}
+      />
+    )
   }
   const [folded, fold] = useState(new Set())
   const rows = rosterRows(o, roles, j, projects, query, folded)
@@ -1156,14 +1200,27 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
             </button>
           </div>
           <div className="history-picker">
-            <HistoryPicker rows={records} org={o.id} {...{ scope, selected, observe, act, done, select }} />
+            <HistoryPicker
+              rows={records.filter(shown)}
+              org={o.id}
+              {...{ scope, selected, observe, act, done, select }}
+            />
           </div>
           {browser && (
             <HistoryBrowser
               scope={groupId}
               {...{ select, act, done }}
               org={o.id}
-              rows={records}
+              rows={records.filter(shown)}
+              automatic={records.filter((r) => r.automatic).length}
+              showAuto={showAuto}
+              toggleAuto={(value) => {
+                setAuto(value)
+                try {
+                  localStorage.setItem(autoKey, value ? '1' : '0')
+                } catch {}
+                if (!value && selected?.automatic) clearScope()
+              }}
               observe={observe}
               close={() => browse(false)}
             />
@@ -1229,6 +1286,7 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
                   aria-pressed={group ? group.includes(r.id) : current.id === r.id}
                   disabled={!!group && !canReceive(j, r.id)}
                   title={r.title}
+                  aria-describedby={'state-' + (via || 'direct') + '-' + r.id}
                   onClick={() => choose(r.id)}
                 >
                   {group ? (
@@ -1242,12 +1300,12 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
                   ) : (
                     <Face r={r} size={31} />
                   )}
-                  <span>
+                  <span className="role-name">
                     {r.title}
-                    <small>
-                      {via ? '项目管理 · ' : r.rank ? r.rank + ' 级 · ' : '历史角色 · '}
-                      {status(r.id)}
-                    </small>
+                    <small>{via ? '项目管理' : r.rank ? r.rank + ' 级' : '历史角色'}</small>
+                  </span>
+                  <span className="role-indicator" id={'state-' + (via || 'direct') + '-' + r.id}>
+                    {status(r.id)}
                   </span>
                 </button>
               </div>
@@ -1258,6 +1316,7 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
       )}
       <AttachmentScope org={o.id} job={j?.id}>
         <Conversation
+          setDock={setDock}
           titles={titles}
           fileDrafts={fileDrafts}
           key={JSON.stringify([scope, current.id, current.members])}

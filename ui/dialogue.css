@@ -6,7 +6,7 @@
   background: white;
 }
 .chat-side {
-  width: 282px;
+  width: 312px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -89,6 +89,8 @@
   margin-right: 5px;
 }
 .chat-row .face {
+  width: 31px;
+  height: 31px;
   flex: none;
 }
 .chat-row span {
@@ -468,4 +470,189 @@
 .chat-edit-role:is(:hover, :focus-visible),
 .chat-edit-role:is(:hover, :focus-visible) svg {
   color: var(--accent);
+}
+.question-dock:not(:empty) {
+  position: relative;
+  z-index: 3;
+}
+.question-dock .ask-panel {
+  position: absolute;
+  inset: auto 0 8px;
+  border: 1px solid var(--line);
+  padding: 12px 16px 14px;
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 6px 28px #152c3c17;
+  max-height: min(52dvh, 480px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ask-heading,
+.question-dock .ask-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ask-heading {
+  justify-content: space-between;
+}
+.question-dock .ask-panel fieldset {
+  margin: 3px 0 10px;
+}
+.question-dock .ask-panel legend {
+  font-weight: 600;
+}
+.question-dock .ask-option {
+  border-color: transparent;
+  min-height: 36px;
+  margin-bottom: 3px;
+  padding: 6px 8px;
+}
+.question-dock .ask-option:hover {
+  background: var(--hover, #f4f7f8);
+}
+.ask-marker {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  height: 21px;
+  flex: 0 0 21px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+[aria-pressed='true'] .ask-marker {
+  background: var(--accent);
+  color: white;
+}
+.ask-marker svg {
+  width: 15px;
+  height: 15px;
+}
+.question-dock .ask-panel input {
+  margin-top: 5px;
+  width: 100%;
+}
+.question-dock .ask-panel .actions {
+  margin-top: 10px;
+}
+.question-dock .ask-panel p {
+  max-height: 10dvh;
+  overflow: auto;
+}
+@media (max-height: 530px) {
+  .question-dock .ask-panel {
+    max-height: 42dvh;
+  }
+}
+.question-dock .ask-option {
+  justify-content: flex-start;
+}
+.history-controls {
+  flex-wrap: wrap;
+}
+.history-controls input[type='checkbox'] {
+  width: auto;
+}
+
+/* Keep the icon and label aligned even for deep branches and long job titles. */
+.chat-row .role-name {
+  flex: 1;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.35;
+}
+.chat-row .role-indicator {
+  display: flex;
+  flex: none;
+  max-width: 47%;
+  overflow: visible;
+}
+.chat-row .role-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #526779;
+  background: #e8eff3;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  border-radius: 7px;
+  padding: 5px 7px;
+  overflow: visible;
+}
+.role-status svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+.chat-row [data-state='idle'].role-status {
+  background: transparent;
+}
+.chat-row .role-status:is([data-state='running'], [data-state='assigned']) {
+  color: #105ba6;
+  background: #e2eeff;
+}
+.chat-row .role-status[data-state='review'] {
+  color: #6741b3;
+  background: #eee8ff;
+}
+.chat-row .role-status:is([data-state='pending'], [data-state='waiting']) {
+  color: #934b01;
+  background: #ffefd5;
+}
+.chat-row .role-status[data-state='blocked'] {
+  color: #af2e2f;
+  background: #ffe6e5;
+}
+.chat-row .role-status:is([data-state='answered'], [data-state='done']) {
+  color: #076557;
+  background: #dcf2eb;
+}
+.chat-row [aria-pressed='true'] .role-status:not([data-state='idle']) {
+  box-shadow: inset 0 0 0 1px #14262d12;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .role-status[data-state='review'] svg {
+    animation: role-scan 1.45s linear infinite;
+  }
+  .role-status[data-state='running'] path {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: role-wave 1.15s ease-in-out infinite;
+  }
+  .role-status[data-state='running'] path:nth-child(2) {
+    animation-delay: -0.25s;
+  }
+  .role-status[data-state='running'] path:nth-child(3) {
+    animation-delay: -0.52s;
+  }
+  .role-status[data-state='pending'] svg {
+    animation: role-nudge 2s ease-in-out infinite;
+  }
+  .role-status[data-state='blocked'] svg {
+    animation: role-nudge 0.55s ease-in-out;
+  }
+  @keyframes role-scan {
+    from {
+      transform: rotate(0deg) translateX(4px) rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg) translateX(4px) rotate(-360deg);
+    }
+  }
+  @keyframes role-wave {
+    0%,
+    100% {
+      transform: scaleY(0.45);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+  @keyframes role-nudge {
+    40% {
+      transform: scale(1.18);
+    }
+  }
 }

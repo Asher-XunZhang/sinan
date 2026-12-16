@@ -264,3 +264,27 @@
 .rule-form textarea {
   resize: vertical;
 }
+.question-groups {
+  display: grid;
+  gap: 6px;
+}
+.question-groups button {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.question-groups button:hover,
+.question-resume {
+  background: #eff9f7;
+  color: var(--accent);
+}
+.question-resume {
+  position: absolute;
+  bottom: 8px;
+  padding: 6px 12px;
+  border-radius: 10px;
+}

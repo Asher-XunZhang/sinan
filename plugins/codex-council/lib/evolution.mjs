@@ -220,10 +220,12 @@ export function commitConversation(s, a, id, result, shortTitle) {
       '「' + o.name + '」的组织规则已生效。\n\n' + p.text + '\n\n可在「司南设置 → 组织规则」中修改或停用。'
     extra = { route: 'rule', ruleId: entry.id }
   } else if (p.kind === 'structure') {
-    if (request) grant(s, o, request)
-    const job = organize(s, o, m.actor, m.text, j?.id, request?.decision === 'once' ? request : undefined)
+    const job = organize(s, o, m.actor, m.text, j?.id, request, m.manualStructure)
     if (title) job.shortTitle = title
-    message = '已提交架构调整，实际结果请查看组织决议。'
+    message = job.manualStructure
+      ? '已提交架构提案请求。生成方案后，请在 CEO 办公室决定是否采纳。'
+      : '已提交架构调整，实际结果请查看组织决议。'
+    if (request && job.manualStructure) m.authorization.limited = true
     extra = { next: job.id, route: 'structure' }
   } else {
     message = remember(o, r, m, j, p)

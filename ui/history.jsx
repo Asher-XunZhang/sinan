@@ -192,7 +192,19 @@ export function DeleteRecord({ row, org, act, done, compact }) {
 }
 
 const size = 8
-export function HistoryBrowser({ rows, observe, scope, org, act, select, done, close }) {
+export function HistoryBrowser({
+  rows,
+  observe,
+  scope,
+  org,
+  act,
+  select,
+  done,
+  close,
+  automatic,
+  showAuto,
+  toggleAuto,
+}) {
   const [filter, setFilter] = useState('全部'),
     [q, setQ] = useState(''),
     [page, to] = useState(1)
@@ -279,7 +291,21 @@ export function HistoryBrowser({ rows, observe, scope, org, act, select, done, c
             </button>
           ))}
         </div>
-        <span>最近活跃优先</span>
+        {automatic ? (
+          <label className="inline">
+            <input
+              type="checkbox"
+              checked={showAuto}
+              onChange={(e) => {
+                toggleAuto(e.target.checked)
+                to(1)
+              }}
+            />
+            显示自动会话（{automatic}）
+          </label>
+        ) : (
+          <span>最近活跃优先</span>
+        )}
       </div>
       <div className="history-results" ref={list}>
         {!results.length && <p>{q ? '没有找到匹配记录，试试其他关键词。' : '暂无记录'}</p>}

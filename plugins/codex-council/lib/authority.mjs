@@ -110,16 +110,18 @@ export function validateRequest(o, request, actor, kind, subject) {
 }
 
 // Called in the same atomic update as the requested operation, after validating the full chain.
-export function grant(s, o, request) {
+export function grant(s, o, request, manualStructure = false) {
   const actor = item(o.roles, request.actor)
   const [field, name] = rights[request.kind]
   const allowed = validateRequest(o, request, actor.id, request.kind, request.subject)
-  if (allowed && request.decision === 'permanent') {
+  const limited = request.kind === 'structure' && (manualStructure || o.autoStructure === false)
+  if (allowed && request.decision === 'permanent' && !limited) {
     actor[field] = true
     o.rev++
     delete o.undo
   }
-  log(s, o, actor.title + ' · ' + name + ' · ' + choiceText(request.decision), {
+  const choice = limited && allowed ? '仅允许提出本次方案，未授予长期权限' : choiceText(request.decision)
+  log(s, o, actor.title + ' · ' + name + ' · ' + choice, {
     source: '逐级审批',
     authorization: request,
   })
@@ -136,7 +138,7 @@ export function mayOrganize(o, j) {
     j.org === o.id &&
     j.owner === role.id &&
     j.status === 'running' &&
-    approval.decision === 'once' &&
+    (approval.decision === 'once' || (j.manualStructure && approval.decision === 'permanent')) &&
     validateRequest(o, approval, role.id, 'structure', j.goal)
   )
 }

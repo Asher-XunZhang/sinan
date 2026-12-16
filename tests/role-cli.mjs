@@ -122,6 +122,15 @@ for await (const line of createInterface({ input: process.stdin })) {
         })
         continue
       }
+      if (text.startsWith('回执选项测试')) {
+        finish(p.threadId, {
+          route: 'clarify',
+          answer: text + '选哪个？',
+          options: ['白鹭', '星河'],
+          questions: [],
+        })
+        continue
+      }
       if (text.includes('先向我确认')) {
         finish(p.threadId, {
           route: 'confirm',

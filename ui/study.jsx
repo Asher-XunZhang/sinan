@@ -256,7 +256,11 @@ export function Study({ projects, act, close, navigate, o, initial }) {
             onChange={(e) => setStructure(e.target.checked)}
           />
           同时审议组织调整（
-          {!enough ? '需要两位决策者' : o.policy.mode === 'auto' ? '表决通过后自动执行' : '通过后由你确认'}
+          {!enough
+            ? '需要两位决策者'
+            : o.autoStructure !== false && o.policy.mode === 'auto'
+              ? '表决通过后自动执行'
+              : '通过后由你确认'}
           ）
         </label>
         <div className="actions">

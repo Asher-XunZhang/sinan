@@ -5,8 +5,9 @@ import { post } from './dialogue.mjs'
 import { executive } from './governance.mjs'
 
 export const choices = { answer: '答复', adjust: '调整方案', append: '追加任务', replace: '更换方案' }
-export function executiveRequest(j, role, question, roster, memory = {}, rules = '') {
+export function executiveRequest(j, role, question, roster, memory = {}, rules = '', decisions) {
   const task = {
+    组织决议: decisions,
     负责人: role.title,
     职责: role.duty,
     任务: j.goal,
@@ -29,7 +30,7 @@ export function executiveRequest(j, role, question, roster, memory = {}, rules =
   return {
     prompt: [
       rules +
-        '你是本组织唯一最高负责人。由你判断用户本次对整个任务团队的意图并拟定一条全员命令，司南会据此自动调度。禁止调用工具。只输出 JSON。',
+        '你是本组织唯一最高负责人。由你判断用户本次对整个任务团队的意图并拟定一条全员命令，司南会据此自动调度。只允许按需用 sinan_read_decisions 核对组织决议。只输出 JSON。',
       '你在主持一次紧急团队会议。根据实时分工快速组织所有相关岗位。topic 用自由文本概括本次决定，例如优先排障、同步风险、集中复核、重排交付顺序、协调资源、统一验收标准，不局限于这些情况。order 给全体统一说明，assignments 逐项列出需要特别指挥的岗位名称 role 和具体要求 instruction。保留仍有效的要求。全部用简体中文。不要给无关岗位派工，不能假定未参与的岗位已经执行。必要时要求派工人调动所需岗位。无需单独分工时填空数组。',
       'decision 仅决定调度方式。answer 用于询问、讨论、假设、表达不清或无法执行的要求，直接答复或追问，不改变安排。仅要求终止时提示用户点「立即终止」。',
       'adjust 表示沿用当前任务、局部修改做法或补充验收要求，保留有效的既有决定。append 表示新增一项独立工作，保留原任务，在相同项目和权限下另行排队。复盘只允许追加同类复盘。',
