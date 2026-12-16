@@ -174,11 +174,11 @@ export function ActionForm({ children, onSave }) {
   )
 }
 
-export function ConfirmButton({ className, question, children, onConfirm }) {
+export function ConfirmButton({ className, question, children, onConfirm, disabled }) {
   const [asking, setAsking] = React.useState(false)
-  if (!asking)
+  if (!asking || disabled)
     return (
-      <button type="button" className={className} onClick={() => setAsking(true)}>
+      <button type="button" disabled={disabled} className={className} onClick={() => setAsking(true)}>
         {children}
       </button>
     )

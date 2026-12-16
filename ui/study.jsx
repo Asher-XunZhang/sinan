@@ -1,3 +1,4 @@
+import { Picker } from './picker'
 import React, { useEffect, useState } from 'react'
 import { Search, MessageSquareText, History } from 'lucide-react'
 import { Modal, fmt } from './common'
@@ -223,14 +224,12 @@ export function Study({ projects, act, close, navigate, o, initial }) {
           ))}
         <label>
           候选方法优先在哪个项目试用（可选）
-          <select value={project} onChange={(e) => scope(e.target.value)}>
-            <option value="">暂不绑定，首次试用时确定项目</option>
-            {projects.map((p) => (
-              <option value={p.id} key={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <Picker
+            label="候选方法优先在哪个项目试用（可选）"
+            value={project}
+            onChange={scope}
+            options={[['', '暂不绑定，首次试用时确定项目'], ...projects.map((p) => [p.id, p.name])]}
+          />
         </label>
         <label>
           重点关注（可选）

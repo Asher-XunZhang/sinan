@@ -58,15 +58,71 @@ function locate(note) {
 export function Selection({ feed, add }) {
   const [target, show] = useState()
   useEffect(() => {
-    const read = () => show(selected(feed.current))
-    const hide = () => show(null)
-    document.addEventListener('selectionchange', read)
-    document.addEventListener('scroll', hide, true)
-    window.addEventListener('resize', hide)
+    let dragging = false,
+      frame
+    const events = new AbortController()
+    const options = { capture: true, signal: events.signal }
+    const hide = () => {
+      cancelAnimationFrame(frame)
+      show(null)
+    }
+    const read = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => show(selected(feed.current)))
+    }
+    document.addEventListener(
+      'mousedown',
+      (e) => {
+        if (e.target.closest('.quote-pop')) return
+        dragging = e.button === 0 && feed.current?.contains(e.target)
+        hide()
+      },
+      options,
+    )
+    document.addEventListener(
+      'mouseup',
+      (e) => {
+        if (e.button !== 0 || !dragging) return
+        dragging = false
+        read()
+      },
+      options,
+    )
+    document.addEventListener(
+      'selectionchange',
+      () => {
+        if (window.getSelection()?.isCollapsed) hide()
+      },
+      options,
+    )
+    document.addEventListener(
+      'keyup',
+      (e) => {
+        if (e.key === 'Escape') {
+          dragging = false
+          hide()
+        } else if (
+          !dragging &&
+          (e.shiftKey || e.key === 'Shift' || ((e.metaKey || e.ctrlKey) && e.key === 'a'))
+        )
+          read()
+      },
+      options,
+    )
+    document.addEventListener('touchend', read, options)
+    document.addEventListener('scroll', hide, options)
+    window.addEventListener('resize', hide, options)
+    window.addEventListener(
+      'blur',
+      () => {
+        dragging = false
+        hide()
+      },
+      options,
+    )
     return () => {
-      document.removeEventListener('selectionchange', read)
-      document.removeEventListener('scroll', hide, true)
-      window.removeEventListener('resize', hide)
+      events.abort()
+      cancelAnimationFrame(frame)
     }
   }, [])
   if (!target) return null

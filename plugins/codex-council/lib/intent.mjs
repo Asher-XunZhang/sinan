@@ -1,14 +1,59 @@
 import { annotated, needsConfirmation } from './annotations.mjs'
 import { change, check, item } from './domain.mjs'
-import { teamFor } from './relations.mjs'
+import { executors } from './relations.mjs'
 
-function destination(s, o, role, project) {
-  const p = project && s.projects.find((x) => x.org === o.id && x.id === project)
-  return p &&
-    p.review !== role.id &&
-    (!p.manager || (p.manager !== role.id && teamFor(o.links, p).includes(role.id)))
-    ? p
-    : null
+function candidates(s, o, m) {
+  if (m.active || m.targets || m.rev !== o.rev || !o.roles.some((r) => r.id === m.actor)) return []
+  if (m.project)
+    return executors(
+      o,
+      s.projects.find((p) => p.id === m.project),
+    )
+  // A confirmation may collect the project later. Show only runnable projects for the chosen role.
+  const allowed = new Set(s.projects.flatMap((p) => executors(o, p).map((r) => r.id)))
+  return allowed.size ? o.roles.filter((r) => allowed.has(r.id)) : o.roles
+}
+
+function assignment(s, o, m, output) {
+  const target = candidates(s, o, m).find((r) => r.id === output.assignee)
+  check(target, '没有选出符合项目权限的执行岗位，未创建任务。请核对项目与分工。')
+  check(typeof output.reason === 'string' && output.reason.trim(), '缺少分工理由，未创建任务。')
+  return {
+    from: m.actor,
+    fromTitle: m.role,
+    to: target.id,
+    toTitle: target.title,
+    reason: output.reason.trim().slice(0, 300),
+  }
+}
+
+function assign(s, o, m, project, text, choice) {
+  check(
+    executors(
+      o,
+      s.projects.find((p) => p.id === project),
+    ).some((r) => r.id === choice.to),
+    '请指定该岗位可以执行的项目。',
+  )
+  const next = change(s, {
+    org: o.id,
+    rev: o.rev,
+    type: 'run',
+    id: project,
+    owner: choice.to,
+    goal: annotated({ ...m, text }),
+  })
+  item(s.jobs, next).assignment = choice
+  Object.assign(m, {
+    status: 'answered',
+    route: 'assign',
+    next,
+    assignment: choice,
+    reply:
+      (choice.from === choice.to ? '已创建任务，由我执行。' : '已将任务交给「' + choice.toTitle + '」。') +
+      choice.reason,
+  })
+  return { next }
 }
 
 function available(s, o, j, m) {
@@ -22,13 +67,20 @@ function available(s, o, j, m) {
     (!j.snapshot || j.snapshot.some((r) => r.id === m.actor))
   )
     actions.push('direct')
-  else if (!m.targets && destination(s, o, role, m.project)) actions.push('assign')
+  else if (m.project && candidates(s, o, m).length) actions.push('assign')
   if (!m.targets && role.canManageOrg) actions.push('structure')
   return actions
 }
 
 export function roleRequest(s, o, j, m, context) {
   const routes = available(s, o, j, m)
+  const choices = candidates(s, o, m)
+  const routing = choices.length
+    ? {
+        assignee: { type: 'string', enum: ['', ...choices.map((r) => r.id)] },
+        reason: { type: 'string' },
+      }
+    : {}
   const project = m.project && s.projects.find((x) => x.id === m.project && x.org === o.id)
   return {
     prompt: [
@@ -37,11 +89,20 @@ export function roleRequest(s, o, j, m, context) {
       'route 默认 answer。咨询、讨论、假设、否定、意图不清、权限不足或缺少项目时，直接回答或追问，绝不能执行。answer 写简明答复，不声称已改变任何内容。',
       '仅用户明确要求你执行时才选择动作。direct 仅调整你在当前任务中的工作。assign 只在用户明确要求你做一项新工作且已选定项目时使用。structure 仅限用户明确要求对本组织实际增减、合并、调整岗位或授权，讨论方案一律 answer。不得转用其他动作绕过权限。整体换方案请用户选全体成员。',
       '用户要求先确认再行动，或行动缺必要信息时，必须选 confirm。answer 简述待确认事项，questions 逐条列出缺少的参数（最多 4 项），仅需同意时用空数组。其他路由 questions 留空。不要自行猜测。',
+      ...(choices.length
+        ? [
+            '新任务的收件人只负责判断归属。assign 或新任务 confirm 必须在 candidates 中按交付内容和岗位职责选择一位执行人，assignee 填岗位 id，reason 简述职责依据。用户明确指定合适人选时尊重其选择。属于自己职责时选择自己，否则直接交给最匹配的专业岗位，不必逐级转交。不能因自己收到消息就亲自做，也不要让只负责统筹的主管代做专业工作。没有匹配人选时用 answer 说明原因。其他动作这两项留空。',
+          ]
+        : []),
       '执行时 evidence 原样完整复制本次消息正文（不含选文），仅有批注时复制批注。答复时 evidence 留空。可选动作 ' +
         routes.join('、'),
       '资料 ' +
         JSON.stringify({
           ...context,
+          recipient: m.actor,
+          candidates: choices.length
+            ? choices.map(({ id, title, duty }) => ({ id, title, duty: duty.slice(0, 320) }))
+            : undefined,
           project: project ? { name: project.name, write: project.write } : undefined,
           roster: routes.includes('structure') ? o.roles.map((r) => r.title) : undefined,
         }),
@@ -50,12 +111,13 @@ export function roleRequest(s, o, j, m, context) {
     outputSchema: {
       type: 'object',
       properties: {
+        ...routing,
         route: { type: 'string', enum: routes },
         answer: { type: 'string' },
         evidence: { type: 'string' },
         questions: { type: 'array', items: { type: 'string' } },
       },
-      required: ['route', 'answer', 'evidence', 'questions'],
+      required: ['route', 'answer', 'evidence', 'questions', ...Object.keys(routing)],
       additionalProperties: false,
     },
   }
@@ -81,6 +143,7 @@ export function applyRoleReply(s, a, id, output) {
           .map((q) => q.slice(0, 500))
       : []
     if (route !== 'confirm' && !questions.length) questions.push('请补充必要信息并确认具体要求。')
+    if (!m.active) m.assignment = assignment(s, o, m, output)
     Object.assign(m, {
       status: 'confirming',
       route: 'confirm',
@@ -123,21 +186,13 @@ export function applyRoleReply(s, a, id, output) {
     j.routing.push({ tokens: output.tokens })
     return { direct: true }
   }
-  const base = { org: o.id, rev: o.rev, goal: annotated(m) }
-  const next = change(
-    s,
-    route === 'structure'
-      ? { ...base, type: 'reorganize', actor: m.actor }
-      : { ...base, type: 'run', id: m.project, owner: m.actor },
-  )
+  if (route === 'assign') return assign(s, o, m, m.project, m.text, assignment(s, o, m, output))
+  const next = change(s, { org: o.id, rev: o.rev, goal: annotated(m), type: 'reorganize', actor: m.actor })
   Object.assign(m, {
     route,
     status: 'answered',
     next,
-    reply:
-      route === 'structure'
-        ? '已提交架构调整，实际结果请查看组织决议。'
-        : '已在所选项目中创建任务并指派给我。',
+    reply: '已提交架构调整，实际结果请查看组织决议。',
   })
   return { next }
 }
@@ -175,22 +230,15 @@ export function confirmMessage(s, o, a) {
     })
     return { actor: m.actor }
   }
-  const p = destination(s, o, role, m.project || a.project)
-  check(p, '请指定该岗位可以执行的项目。')
-  const next = change(s, {
-    org: o.id,
-    rev: o.rev,
-    type: 'run',
-    id: p.id,
-    owner: role.id,
-    goal: annotated({ ...m, text }),
-  })
-  Object.assign(m, {
-    status: 'answered',
-    route: 'assign',
-    next,
-    reply: '已确认，已创建任务。',
-    responses: replies,
-  })
-  return { next }
+  // Before assignment choices were recorded, pending confirmations named the original recipient.
+  const choice = m.assignment ?? {
+    from: role.id,
+    fromTitle: role.title,
+    to: role.id,
+    toTitle: role.title,
+    reason: '',
+  }
+  const result = assign(s, o, m, m.project || a.project, text, choice)
+  m.responses = replies
+  return result
 }

@@ -52,6 +52,11 @@ export function post(s, a) {
     '请填写 1 至 4000 个字符。',
   )
   const messages = (scope.dialogue ??= [])
+  if (a.conversation !== undefined)
+    check(
+      !j && typeof a.conversation === 'string' && /^[0-9a-f-]{36}$/i.test(a.conversation),
+      '请重新选择对话。',
+    )
   const order = a.type === 'directRole',
     team = a.type === 'teamRequest'
   if (team) check(j && ['queued', 'running'].includes(j.status), '请选择排队或运行中的任务。')
@@ -61,6 +66,7 @@ export function post(s, a) {
     role: role.title,
     text: a.text.trim(),
     annotations: refs,
+    conversation: a.conversation,
     sequence: (scope.messageSeq = (scope.messageSeq || 0) + 1),
     at: Date.now(),
     kind: team ? 'team' : order ? 'order' : a.type === 'roleMessage' ? 'message' : 'ask',
@@ -174,8 +180,12 @@ export function questions(store, root, open = taskSessions, queue) {
     if (team) a = { ...a, actor: executive(item(store.read().orgs, a.org)).id }
     const state = store.read()
     const { o, j, scope, role } = recipient(state, a)
-    const thread = scope.dialogue.filter((m) => m.actor === role.id && (m.kind === 'team') === team)
-    const question = item(thread, id)
+    const question = item(scope.dialogue, id)
+    const thread = scope.dialogue.filter(
+      (m) =>
+        m.actor === role.id && (m.kind === 'team') === team && m.conversation === question.conversation,
+    )
+    check(thread.includes(question), '消息与收件岗位不匹配。')
     if (question.status !== 'thinking' || controller.signal.aborted) return
     const context = {
       organization: o.name,

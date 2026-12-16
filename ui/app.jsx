@@ -1,10 +1,11 @@
+import { Picker } from './picker'
 import { Usage } from './usage'
 import { Requests } from './requests'
 import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
 import { Sessions } from './sessions'
 import { OrganizationList } from './batch'
 import { readTemplate, readYaml } from './yaml'
-import { Dialogue } from './dialogue'
+import { Dialogue, Assignment } from './dialogue'
 import { workLabel } from './activity'
 import { AuditNow } from './audit'
 import { Briefs, Copy } from './briefs'
@@ -53,6 +54,7 @@ const tabs = [
 function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
   const report = j.steps.find((x) => x.phase === 'report')
   const decision = events.find((e) => e.job === j.id)
+  const canReplay = j.study && !['running', 'queued', 'stopping'].includes(j.status)
   return (
     <article className="entry">
       <div className="between">
@@ -67,6 +69,7 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
           ? '团队分工和工作方法有哪些可以改进？'
           : j.goal}
       </h3>
+      {j.assignment && <Assignment choice={j.assignment} />}
       {j.study ? <StudyResult {...{ j, e: decision, o, projects }} /> : <VoteResult e={decision} />}
       {j.administrator && decision && <p>{decision.undone ? '组织调整已撤销' : decision.message}</p>}
       {j.kind === 'work' && (
@@ -91,18 +94,6 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
       <LiveSteps j={j} />
       <Coordination cases={j.conflicts} />
       <Usage job={j} jobs={jobs} />
-      {j.study && !['running', 'queued', 'stopping'].includes(j.status) && (
-        <button className="textlink" onClick={() => open('study', { previous: j })}>
-          <History />
-          重新复盘
-        </button>
-      )}
-      {j.learned && (
-        <button className="textlink" onClick={() => nav('events')}>
-          查看岗位学习记录
-          <ArrowUpRight />
-        </button>
-      )}
       {j.kind === 'work' &&
         events
           .filter((e) => e.origin === j.id && e.administrator)
@@ -132,21 +123,37 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
           </p>
         </details>
       )}
-      {decision && (
-        <button className="textlink" onClick={() => nav('events')}>
-          {j.study
-            ? '查看组织决议'
-            : decision.undone
-              ? '决议已撤销'
-              : decision.proposal === 'accepted'
-                ? methodsOnly(decision)
-                  ? '候选方法已加入手册'
-                  : '组织调整已生效'
-                : decisionState(decision, o) === '待采纳'
-                  ? '待采纳的组织方案'
-                  : '查看决议'}{' '}
-          <ArrowUpRight />
-        </button>
+      {(canReplay || j.learned || decision) && (
+        <div className="job-actions" role="group" aria-label="复盘与决议">
+          {canReplay && (
+            <button className="textlink" onClick={() => open('study', { previous: j })}>
+              <History />
+              重新复盘
+            </button>
+          )}
+          {j.learned && (
+            <button className="textlink" onClick={() => nav('events')}>
+              查看岗位学习记录
+              <ArrowUpRight />
+            </button>
+          )}
+          {decision && (
+            <button className="textlink" onClick={() => nav('events')}>
+              {j.study
+                ? '查看组织决议'
+                : decision.undone
+                  ? '决议已撤销'
+                  : decision.proposal === 'accepted'
+                    ? methodsOnly(decision)
+                      ? '候选方法已加入手册'
+                      : '组织调整已生效'
+                    : decisionState(decision, o) === '待采纳'
+                      ? '待采纳的组织方案'
+                      : '查看决议'}{' '}
+              <ArrowUpRight />
+            </button>
+          )}
+        </div>
       )}
       {j.message && <p className="issue">{j.message}</p>}
       {['running', 'queued'].includes(j.status) && (
@@ -366,13 +373,13 @@ function Decision({ e, o, act }) {
     </article>
   )
 }
-function LearningSummary({ org, jobs, project }) {
-  const { current, previous } = learningWindows(jobs, org, project)
+function LearningSummary({ org, jobs, filtered }) {
+  const { current, previous } = learningWindows(jobs, org)
   if (!current) return null
   return (
     <details className="learning-summary">
       <summary>
-        {project ? '项目' : '组织'}学习记录 · 最近 {current.tasks} 项任务中，{current.reuse} 项复用方法，
+        {filtered ? '项目' : '组织'}学习记录 · 最近 {current.tasks} 项任务中，{current.reuse} 项复用方法，
         {current.rework} 项返工
       </summary>
       <table>
@@ -415,8 +422,13 @@ function LearningSummary({ org, jobs, project }) {
 function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online, talk }) {
   const office = tab === 'office',
     decisions = tab === 'events'
-  const [filter, choose] = useState('')
-  const list = office ? jobs.filter((j) => !filter || j.project === filter) : decisions ? events : projects
+  const [selectedProjects, choose] = useState([])
+  const filter = selectedProjects.filter((id) => projects.some((p) => p.id === id))
+  const list = office
+    ? jobs.filter((j) => !filter.length || filter.includes(j.project))
+    : decisions
+      ? events
+      : projects
   return (
     <main className="page">
       <section className="content">
@@ -432,7 +444,7 @@ function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online
               onClick={() =>
                 open('batch', {
                   group: office ? 'office' : decisions ? 'events' : 'projects',
-                  project: filter,
+                  projectIds: filter,
                 })
               }
             >
@@ -440,14 +452,14 @@ function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online
             </button>
           )}
           {office ? (
-            <select aria-label="筛选项目" value={filter} onChange={(e) => choose(e.target.value)}>
-              <option value="">全部任务</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <Picker
+              multiple
+              label="筛选项目"
+              value={filter.length ? filter : ['']}
+              onChange={(ids) => choose(filter.length && ids.includes('') ? [] : ids.filter(Boolean))}
+              options={[['', '全部任务'], ...projects.map((p) => [p.id, p.name])]}
+              placeholder="全部任务"
+            />
           ) : decisions ? (
             <div className="group decisions-actions">
               <button className="btn" onClick={() => open('study')}>
@@ -475,7 +487,7 @@ function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online
             </div>
           </div>
         )}
-        {office && <LearningSummary jobs={jobs} org={o.id} project={filter} />}
+        {office && <LearningSummary jobs={list} org={o.id} filtered={filter.length > 0} />}
         {decisions && (
           <div className="between intro decision-intro">
             <div>
@@ -685,10 +697,12 @@ function App() {
       const result = await response.json()
       if (!response.ok) throw Error(result.error)
       accept(result.state)
-      if (action.type === 'settings' && action.section === 'permissions')
-        modal((d) =>
-          d?.type === 'settings' ? { ...d, rev: result.state.orgs.find((r) => r.id === d.org)?.rev } : d,
-        )
+      if (action.type === 'settings' && action.section === 'permissions') {
+        const org = dialog?.org ?? o.id
+        const rev = result.state.orgs.find((r) => r.id === org).rev
+        modal((d) => (d?.type === 'settings' && d.org === org ? { ...d, rev } : d))
+        return { rev, revision: result.state.settings.revision }
+      }
       if (msg) notify(msg)
       return result.result ?? true
     } catch (e) {
@@ -761,7 +775,7 @@ function App() {
           <i />
           <div className="menu" onClick={(e) => e.stopPropagation()}>
             <button className="orgname" onClick={() => expand(!menu)}>
-              {o.name}
+              <span>{o.name}</span>
               <ChevronDown />
             </button>
             <input

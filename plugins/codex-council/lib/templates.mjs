@@ -155,7 +155,7 @@ export function organization(name, template, models, definition = example(templa
     rev: 1,
     count: 0,
     lastCheck: 0,
-    policy: policy.timing === 'named' ? { ...policy, decider: ids.get(policy.decider) } : policy,
+    policy: policy.timing === 'named' ? { ...policy, decider: ids.get(policy.decider) } : { ...policy },
     retired: [],
   }
 }

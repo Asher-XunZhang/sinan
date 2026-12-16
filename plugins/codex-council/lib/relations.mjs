@@ -112,6 +112,22 @@ export const inScope = (l, p, now = Date.now()) =>
 export function teamFor(links, p, now = Date.now()) {
   return [...new Set(links.filter((l) => l.kind === 'manage' && inScope(l, p, now)).map((l) => l.target))]
 }
+// A new project task is assigned on the user's behalf. Existing work keeps its own delegation rules.
+export function executors(o, p, now = Date.now()) {
+  if (!p || p.org !== o.id) return []
+  const members = p.manager && new Set(teamFor(o.links, p, now))
+  return o.roles.filter(
+    (r) =>
+      r.id !== p.review &&
+      (!members ||
+        (members.has(r.id) &&
+          p.manager !== r.id &&
+          !(p.review === 'parent' && r.parent === p.manager) &&
+          !o.links.some(
+            (l) => l.kind === 'review' && l.source === p.manager && l.target === r.id && inScope(l, p, now),
+          ))),
+  )
+}
 export function related(links, actor, kind) {
   const result = new Set()
   for (const l of links)

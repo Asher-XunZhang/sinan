@@ -233,6 +233,8 @@ export async function execute(store, id, stage, broker, signal) {
   for (const part of plan) {
     if (!eligible.some((r) => r.id === part.role) || !part.task?.trim())
       return close('派工超出本项目授权或任务内容为空，未执行项目操作。')
+    // The recipient already chose this executor, possibly with explicit user confirmation.
+    if (j.assignment) continue
   }
   for (const part of plan) {
     const choices = options.filter(

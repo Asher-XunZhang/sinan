@@ -1,11 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { example, organization } from '../plugins/codex-council/lib/templates.mjs'
 import { randomUUID } from 'node:crypto'
 import { change, claim, finish, seed } from '../plugins/codex-council/lib/domain.mjs'
 import { steering } from '../plugins/codex-council/lib/steering.mjs'
 import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
 import { requestBroker } from '../plugins/codex-council/lib/requests.mjs'
-import { applyRoleReply } from '../plugins/codex-council/lib/intent.mjs'
+import { questions } from '../plugins/codex-council/lib/dialogue.mjs'
+import { applyRoleReply, roleRequest } from '../plugins/codex-council/lib/intent.mjs'
 import { readHistory, historyAccess } from '../plugins/codex-council/lib/history.mjs'
 import { previewYaml } from '../plugins/codex-council/lib/portable.mjs'
 import { accounts } from '../plugins/codex-council/lib/account.mjs'
@@ -158,21 +161,56 @@ test('network and approval preferences are independent, frozen at dispatch, and 
     'readOnly',
   )
 })
-test('saved templates are validated and reset without changing existing organizations', async () => {
-  const h = setup(),
-    get = () => previewYaml(h.read(), { template: 'company' }),
-    builtin = await get()
-  const update = (revision, source, reset) =>
-    h.act({ type: 'settings', section: 'template', id: 'company', revision, source, reset })
-  assert.throws(() => update(0, 'version: 2'))
-  const custom = builtin.replaceAll('研发总监', '架构总监')
-  update(0, custom)
-  assert.equal(await get(), custom)
-  h.act({ type: 'createOrg', name: '第二家公司', template: 'company' })
-  assert.equal(h.read().orgs[1].roles[1].title, '架构总监')
-  assert.equal(h.org().roles[1].title, '研发总监')
-  update(1, null, true)
-  assert.equal(await get(), builtin)
+test('every template resets to the shipped YAML and newly created instances have independent state', async () => {
+  const h = setup()
+  const names = ['company', 'government', 'dynasty', 'military']
+  const get = (template) => previewYaml(h.read(), { template })
+  const update = (id, change) =>
+    h.act({
+      type: 'settings',
+      section: 'template',
+      id,
+      revision: h.read().settings?.revision || 0,
+      ...change,
+    })
+  assert.throws(() => update('company', { source: 'version: 2' }))
+  const copies = []
+  for (const template of names) {
+    const builtin = await readFile(
+      new URL('../plugins/codex-council/templates/' + template + '.yaml', import.meta.url),
+      'utf8',
+    )
+    const definition = example(template)
+    const first = organization('甲', template, [], definition)
+    const second = organization('乙', template, [], definition)
+    first.policy.every = 21
+    first.roles[0].title = '只修改甲'
+    assert.notEqual(second.policy.every, 21)
+    assert.notEqual(definition.policy.every, 21)
+    assert.notEqual(first.roles[0].id, second.roles[0].id)
+    assert.equal(second.roles[0].title, definition.roles[0].title)
+    const title = definition.roles[0].title
+    const source = builtin.replaceAll(title, '定制负责人')
+    update(template, { source })
+    assert.equal(await get(template), source)
+    const id = h.act({ type: 'createOrg', name: '定制' + template, template })
+    assert.equal(h.read().orgs.find((o) => o.id === id).roles[0].title, '定制负责人')
+    copies.push({ template, id, builtin, title, source })
+  }
+  const originals = structuredClone(h.read().orgs)
+  for (const { template, builtin, title } of copies) {
+    update(template, { reset: true })
+    assert.equal(await get(template), builtin)
+    const id = h.act({ type: 'createOrg', name: '恢复' + template, template })
+    assert.equal(h.read().orgs.find((o) => o.id === id).roles[0].title, title)
+    for (const other of copies.filter((c) => h.read().settings.templates[c.template]))
+      assert.equal(await get(other.template), other.source)
+  }
+  for (const o of originals)
+    assert.deepEqual(
+      h.read().orgs.find((x) => x.id === o.id),
+      o,
+    )
 })
 test('a confirmation-required message cannot dispatch until required fields are explicitly submitted', () => {
   const h = setup(),
@@ -185,7 +223,13 @@ test('a confirmation-required message cannot dispatch until required fields are 
     }
   const id = h.act(a)
   h.update((s) =>
-    applyRoleReply(s, a, id, { route: 'assign', evidence: a.text, questions: ['开始时间', '结束时间'] }),
+    applyRoleReply(s, a, id, {
+      route: 'assign',
+      evidence: a.text,
+      assignee: h.ops.id,
+      reason: '运营负责预约。',
+      questions: ['开始时间', '结束时间'],
+    }),
   )
   assert.equal(h.org().dialogue[0].status, 'confirming')
   const submit = (values) => h.act({ type: 'confirmMessage', id, allow: true, values })
@@ -193,6 +237,7 @@ test('a confirmation-required message cannot dispatch until required fields are 
   assert.equal(h.read().jobs.length, 0)
   submit(['明早八点', '中午十二点'])
   assert.match(h.job().goal, /中午十二点/)
+  assert.equal(h.job().owner, h.ops.id)
   assert.throws(() => submit(['明早八点', '中午十二点']))
   assert.equal(h.read().jobs.length, 1)
 })
@@ -330,4 +375,101 @@ test('a blocked job is terminal and a stop request cannot become a new assignmen
   assert.equal(h.read().jobs.length, 1)
   assert.match(h.job().dialogue.at(-1).reply, /已因阻塞结束/)
   assert.equal(h.job().status, 'blocked')
+})
+
+test('a fresh conversation isolates model history even while the same recipient has another chat', async () => {
+  const h = setup(),
+    prompts = []
+  const replies = questions(h, process.cwd(), () => ({
+    run: async ({ prompt }) => {
+      prompts.push(prompt)
+      return { route: 'answer', answer: '收到' }
+    },
+    close: async () => {},
+  }))
+  const chat = randomUUID(),
+    other = randomUUID()
+  for (const [conversation, text] of [
+    [undefined, '仅旧版可见'],
+    [chat, '原话题'],
+    [other, '新话题'],
+    [chat, '接着说'],
+  ]) {
+    const a = { type: 'roleMessage', org: h.org().id, actor: h.chief.id, conversation, text }
+    await replies.ask(a, h.act(a))
+  }
+  assert.equal(prompts.length, 4)
+  assert.doesNotMatch(prompts[1], /仅旧版可见/)
+  assert.doesNotMatch(prompts[2], /原话题|仅旧版可见/)
+  assert.match(prompts[3], /原话题/)
+  assert.doesNotMatch(prompts[3], /新话题/)
+  assert.equal(h.read().jobs.length, 0)
+})
+
+test('a recipient can select itself or a qualified specialist in one decision, including across departments', () => {
+  const h = setup()
+  for (const actor of [h.chief.id, h.ops.id, h.worker.id]) {
+    const a = {
+      type: 'roleMessage',
+      org: h.org().id,
+      actor,
+      text: '请查验两个远程分支的提交',
+      project: h.project,
+    }
+    const id = h.act(a)
+    const request = roleRequest(h.read(), h.org(), null, h.org().dialogue.at(-1), {})
+    assert.ok(request.outputSchema.properties.assignee.enum.includes(h.worker.id))
+    assert.ok(request.prompt.includes(h.worker.duty.slice(0, 50)))
+    const output = {
+      route: 'assign',
+      evidence: a.text,
+      assignee: h.worker.id,
+      reason: '后端负责源码核查。',
+    }
+    const { next } = h.update((s) => applyRoleReply(s, a, id, output))
+    assert.equal(h.job().id, next)
+    assert.equal(h.job().owner, h.worker.id)
+    assert.equal(h.job().assignment.from, actor)
+    assert.equal(h.job().goal, a.text)
+    assert.equal(h.job().review, 'parent')
+    assert.equal(h.job().write, true)
+    assert.equal(
+      h.update((s) => applyRoleReply(s, a, id, output)),
+      undefined,
+    )
+  }
+  assert.equal(h.read().jobs.length, 3)
+})
+
+test('invalid or expired handoffs never fall back to the sender or grant the reviewer execution', () => {
+  const h = setup()
+  h.act({
+    ...h.read().projects[0],
+    type: 'project',
+    manager: h.ops.id,
+    members: [h.worker.id],
+    review: h.tech.id,
+    write: false,
+  })
+  const a = {
+    type: 'roleMessage',
+    org: h.org().id,
+    actor: h.tech.id,
+    text: '核对提交记录',
+    project: h.project,
+  }
+  const id = h.act(a)
+  const request = roleRequest(h.read(), h.org(), null, h.org().dialogue.at(-1), {})
+  assert.deepEqual(request.outputSchema.properties.assignee.enum, ['', h.worker.id])
+  const run = (assignee, route = 'assign') =>
+    h.update((s) => applyRoleReply(s, a, id, { route, assignee, evidence: a.text, reason: '交付核验' }))
+  for (const bad of ['', h.chief.id, h.tech.id, h.ops.id, 'unknown'])
+    assert.throws(() => run(bad), /执行岗位/)
+  run(h.worker.id, 'confirm')
+  h.update((s) => {
+    s.orgs[0].links.find((l) => l.project === h.project).until = Date.now() - 1
+  })
+  assert.throws(() => h.act({ type: 'confirmMessage', id, allow: true, assignee: h.chief.id }), /可以执行/)
+  assert.equal(h.read().jobs.length, 0)
+  assert.equal(h.org().dialogue.at(-1).status, 'confirming')
 })

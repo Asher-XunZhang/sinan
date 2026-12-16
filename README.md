@@ -70,6 +70,7 @@ node plugins/codex-council/council.mjs start
 
 - **设置司南**　点右上角齿轮管理项目联网和写入权限、对话偏好、模板、岗位资料、会话检索和 Codex 登录。[司南设置](docs/guide.md#司南设置)
 - **从模板开始**　在「新建组织」里直接查看和编辑 [公司](plugins/codex-council/templates/company.yaml)、[政府](plugins/codex-council/templates/government.yaml)、[王朝](plugins/codex-council/templates/dynasty.yaml)或[军队](plugins/codex-council/templates/military.yaml)的 YAML。也能从空白组织搭建自己的角色、层级和职责。[自定义组织](docs/guide.md#自定义组织)
+- **问问题或交付工作**　在「角色对话」里点「新对话」开始独立问答。要交付工作，点「新建任务」并选项目。收件人会按职责自己执行或直接交给合适的岗位，同时说明理由。
 - **随时找人沟通**　点选一人或多人，直接问进展、改安排，回复边生成边显示。选「全体成员」让最高负责人协调。想马上叫停整项任务，点「立即终止」。[角色对话](docs/guide.md#角色对话)
 - **从对话中学习**　在「组织决议 → 从对话复盘」选中会话。所有岗位分别学习，有依据的方法自动加入本人手册试用。「已复盘会话」可搜索、查看结果和重新复盘。[复盘指南](docs/guide.md#从已有对话复盘)
 - **安排组织复盘**　选择固定间隔、最高负责人判断、决策者轮值判断或指定决策者判断。关闭定期组织复盘后，日常岗位学习继续运行。[设置说明](docs/guide.md#调整组织结构)

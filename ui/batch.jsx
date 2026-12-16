@@ -1,3 +1,4 @@
+import { Picker } from './picker'
 import React, { useState } from 'react'
 import { Trash2, Check, Download } from 'lucide-react'
 import { RoleOptions } from './permissions'
@@ -176,7 +177,8 @@ export function Batch({ o, projects, jobs, events, act, close, data }) {
         jobs
           .filter(
             (j) =>
-              (!data.project || j.project === data.project) && ['running', 'queued'].includes(j.status),
+              (!data.projectIds?.length || data.projectIds.includes(j.project)) &&
+              ['running', 'queued'].includes(j.status),
           )
           .map((j) => ({
             ...j,
@@ -221,20 +223,16 @@ export function Batch({ o, projects, jobs, events, act, close, data }) {
       <div className="batch">
         <label>
           操作
-          <select
+          <Picker
+            label="操作"
             value={op || ''}
-            onChange={(e) => {
-              choose(e.target.value)
+            onChange={(v) => {
+              choose(v)
               update({})
               set([])
             }}
-          >
-            {options.map(([key, title]) => (
-              <option key={key} value={key}>
-                {title}
-              </option>
-            ))}
-          </select>
+            options={options.map(([key, title]) => [key, title])}
+          />
         </label>
         {access && (
           <RoleOptions
@@ -246,20 +244,15 @@ export function Batch({ o, projects, jobs, events, act, close, data }) {
         {op === 'move' && (
           <label>
             新直属上级
-            <select
+            <Picker
+              label="新直属上级"
               value={parent}
-              onChange={(e) => {
-                to(e.target.value)
+              onChange={(id) => {
+                to(id)
                 set([])
               }}
-            >
-              <option value="">选择上级</option>
-              {o.roles.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.title}
-                </option>
-              ))}
-            </select>
+              options={[['', '选择上级'], ...o.roles.map((r) => [r.id, r.title])]}
+            />
           </label>
         )}
         {list.length ? (

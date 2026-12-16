@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react'
+import { Picker } from './picker'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   ShieldCheck,
   BookOpen,
@@ -14,17 +15,52 @@ import { readTemplate, readYaml } from './yaml'
 import './settings.css'
 
 function Permissions({ config, projects, save, o, jobs }) {
-  const [network, setNetwork] = useState(config.network === true),
-    [ask, setAsk] = useState(config.ask === true)
-  const [writes, write] = useState({})
-  const [modes, edit] = useState(() =>
-    Object.fromEntries(projects.map((p) => [p.id, p.network || 'inherit'])),
-  )
-  const [revision, sync] = useState(config.revision)
+  const saved = {
+    network: !!config.network,
+    ask: !!config.ask,
+    projects: projects.map((p) => ({ id: p.id, mode: p.network || 'inherit', write: p.write })),
+  }
+  const queue = useRef(null)
+  const [draft, show] = useState(null)
+  const [status, feedback] = useState('')
+  const { network, ask, projects: access } = draft || saved
+  // Serialize writes and coalesce rapid changes. A settings panel may close mid-request.
+  async function update(change, id) {
+    const current = queue.current || saved
+    const next = id
+      ? { ...current, projects: current.projects.map((p) => (p.id === id ? { ...p, ...change } : p)) }
+      : { ...current, ...change }
+    const running = !!queue.current
+    queue.current = next
+    show(next)
+    if (running) return
+    feedback('正在保存…')
+    let version = { rev: o.rev, revision: config.revision }
+    let previous = saved
+    try {
+      while (previous !== queue.current) {
+        const snapshot = queue.current
+        const changed = snapshot.projects.filter((p) => !previous.projects.includes(p))
+        version = await save({ section: 'permissions', ...version, ...snapshot, projects: changed })
+        if (!version) {
+          feedback('未保存，已恢复上次的设置')
+          return
+        }
+        previous = snapshot
+      }
+      feedback('已自动保存')
+    } finally {
+      queue.current = null
+      show(null)
+    }
+  }
   return (
     <>
-      <h3>执行权限</h3>
-      <p>默认设置适用于本机所有组织，新建任务时生效。已排队或正在执行的任务沿用原权限。</p>
+      <div className="between">
+        <h3>执行权限</h3>
+        <small role="status">{status}</small>
+      </div>
+      <p>更改自动保存。默认设置适用于本机所有组织，新建任务时生效。已排队或正在执行的任务沿用原权限。</p>
       <label className="pref-line">
         <span>
           <b>允许项目任务联网</b>
@@ -34,7 +70,7 @@ function Permissions({ config, projects, save, o, jobs }) {
           role="switch"
           type="checkbox"
           checked={network}
-          onChange={(e) => setNetwork(e.target.checked)}
+          onChange={(e) => update({ network: e.target.checked })}
         />
       </label>
       <label className="pref-line">
@@ -42,11 +78,17 @@ function Permissions({ config, projects, save, o, jobs }) {
           <b>允许 Codex 请求额外权限</b>
           <small>执行时弹出审批。可逐项批准命令、文件或网络请求。关闭时不提权。</small>
         </span>
-        <input role="switch" type="checkbox" checked={ask} onChange={(e) => setAsk(e.target.checked)} />
+        <input
+          role="switch"
+          type="checkbox"
+          checked={ask}
+          onChange={(e) => update({ ask: e.target.checked })}
+        />
       </label>
       <h4>{o.name} · 项目权限</h4>
       {!projects.length && <p>接入项目后可单独设置联网和文件写入权限。</p>}
       {projects.map((p) => {
+        const value = access.find((x) => x.id === p.id) || p
         const locked = jobs.some(
           (j) => j.project === p.id && ['queued', 'running', 'stopping', 'interrupted'].includes(j.status),
         )
@@ -57,22 +99,23 @@ function Permissions({ config, projects, save, o, jobs }) {
                 <b>{p.name}</b>
                 <small>{p.directory}</small>
               </span>
-              <select
-                aria-label={p.name + ' · 联网'}
-                value={modes[p.id] ?? 'inherit'}
-                onChange={(e) => edit({ ...modes, [p.id]: e.target.value })}
-              >
-                <option value="inherit">联网跟随默认 · {network ? '开启' : '关闭'}</option>
-                <option value="on">开启联网</option>
-                <option value="off">关闭联网</option>
-              </select>
+              <Picker
+                label={p.name + ' · 联网'}
+                value={value.mode ?? 'inherit'}
+                onChange={(mode) => update({ mode }, p.id)}
+                options={[
+                  ['inherit', '联网跟随默认 · ' + (network ? '开启' : '关闭')],
+                  ['on', '开启联网'],
+                  ['off', '关闭联网'],
+                ]}
+              />
             </div>
             <label className="check">
               <input
                 type="checkbox"
                 disabled={locked}
-                checked={locked ? p.write : (writes[p.id] ?? p.write)}
-                onChange={(e) => write({ ...writes, [p.id]: e.target.checked })}
+                checked={locked ? p.write : value.write}
+                onChange={(e) => update({ write: e.target.checked }, p.id)}
               />
               允许执行角色修改项目文件
             </label>
@@ -80,29 +123,6 @@ function Permissions({ config, projects, save, o, jobs }) {
           </div>
         )
       })}
-      <div className="actions">
-        <button
-          className="btn primary"
-          onClick={async () => {
-            if (
-              await save({
-                section: 'permissions',
-                revision,
-                network,
-                ask,
-                projects: projects.map((p) => ({
-                  id: p.id,
-                  mode: modes[p.id] || p.network || 'inherit',
-                  write: writes[p.id],
-                })),
-              })
-            )
-              sync(revision + 1)
-          }}
-        >
-          保存权限
-        </button>
-      </div>
     </>
   )
 }
@@ -110,11 +130,14 @@ function Permissions({ config, projects, save, o, jobs }) {
 function Templates({ config, save, o, state, notify }) {
   const [id, select] = useState('company'),
     [source, edit] = useState(''),
+    [original, remember] = useState(null),
+    [saving, wait] = useState(false),
     [revision, sync] = useState(config.revision)
   const [error, fail] = useState(''),
     [version, reload] = useState(0)
   useEffect(() => {
     let active = true
+    remember(null)
     edit('')
     fail('')
     request('/api/yaml', {
@@ -125,7 +148,10 @@ function Templates({ config, save, o, state, notify }) {
       .then(async (r) => {
         const data = await r.json()
         if (!r.ok) throw Error(data.error)
-        if (active) edit(data.source)
+        if (active) {
+          edit(data.source)
+          remember(data.source)
+        }
       })
       .catch((e) => {
         if (active) fail(e.message)
@@ -134,17 +160,28 @@ function Templates({ config, save, o, state, notify }) {
       active = false
     }
   }, [id, version])
+  const custom = !!config.templates?.[id]
+  const dirty = original !== null && original !== source
   async function submit(reset = false) {
+    if (reset && !custom) {
+      edit(original)
+      fail('')
+      return
+    }
+    wait(true)
     try {
       if (!reset) readTemplate(readYaml(source), state.models)
       if (await save({ section: 'template', id, revision, ...(reset ? { reset } : { source }) })) {
         sync(revision + 1)
         fail('')
         if (reset) reload(version + 1)
+        else remember(source)
       }
     } catch (e) {
       fail(e.message)
       notify(e.message)
+    } finally {
+      wait(false)
     }
   }
   return (
@@ -152,22 +189,26 @@ function Templates({ config, save, o, state, notify }) {
       <h3>组织模板</h3>
       <p>修改保存在本机，供新建组织和导出模板使用。现有组织保持不变。</p>
       <div className="between">
-        <select aria-label="选择组织模板" value={id} onChange={(e) => select(e.target.value)}>
-          {Object.entries({ company: '公司', government: '政府', dynasty: '王朝', military: '军队' }).map(
-            ([k, v]) => (
-              <option key={k} value={k}>
-                {v} · {k}.yaml
-              </option>
-            ),
-          )}
-        </select>
-        <small>{config.templates?.[id] ? '已自定义' : '内置模板'}</small>
+        <Picker
+          label="选择组织模板"
+          disabled={saving}
+          value={id}
+          onChange={select}
+          options={Object.entries({
+            company: '公司',
+            government: '政府',
+            dynasty: '王朝',
+            military: '军队',
+          }).map(([k, v]) => [k, v + ' · ' + k + '.yaml'])}
+        />
+        <small>{dirty ? '未保存' : custom ? '已自定义' : '内置模板'}</small>
       </div>
       <textarea
         className="pref-code"
         spellCheck={false}
         value={source}
         aria-label="模板 YAML"
+        disabled={saving || original === null}
         onChange={(e) => edit(e.target.value)}
       />
       {error && (
@@ -176,12 +217,20 @@ function Templates({ config, save, o, state, notify }) {
         </small>
       )}
       <div className="actions">
-        {config.templates?.[id] && (
-          <ConfirmButton key={id} className="btn" question="移除本机修改？" onConfirm={() => submit(true)}>
-            恢复默认
-          </ConfirmButton>
-        )}
-        <button className="btn primary" disabled={!source.trim()} onClick={() => submit()}>
+        <ConfirmButton
+          key={id}
+          className="btn"
+          disabled={saving || (!custom && !dirty)}
+          question={custom ? '移除当前模板的本机修改？' : '放弃当前编辑？'}
+          onConfirm={() => submit(true)}
+        >
+          恢复默认
+        </ConfirmButton>
+        <button
+          className="btn primary"
+          disabled={saving || !dirty || !source.trim()}
+          onClick={() => submit()}
+        >
           保存模板
         </button>
       </div>
@@ -330,22 +379,18 @@ function Account({ act }) {
 }
 export function SendKey({ config, act }) {
   return (
-    <select
+    <Picker
       className="send-key"
-      aria-label="发送快捷键"
+      label="发送快捷键"
       value={config?.sendKey || 'modifier'}
-      onChange={(e) =>
-        act({
-          type: 'settings',
-          revision: config?.revision ?? 0,
-          section: 'composer',
-          sendKey: e.target.value,
-        })
+      onChange={(sendKey) =>
+        act({ type: 'settings', revision: config.revision, section: 'composer', sendKey })
       }
-    >
-      <option value="modifier">Ctrl / ⌘ + Enter 发送</option>
-      <option value="enter">Enter 发送 · Shift + Enter 换行</option>
-    </select>
+      options={[
+        ['modifier', 'Ctrl / ⌘ + Enter 发送'],
+        ['enter', 'Enter 发送 · Shift + Enter 换行'],
+      ]}
+    />
   )
 }
 function Composer({ config, act }) {
@@ -380,7 +425,7 @@ export function Settings(props) {
   const save = (a) =>
     props.act(
       { type: 'settings', revision: config.revision, ...a },
-      a.section === 'remove' ? '已移除' : '设置已保存',
+      a.section === 'permissions' ? undefined : a.section === 'remove' ? '已移除' : '设置已保存',
     )
   return (
     <Modal name="司南设置" close={props.close}>

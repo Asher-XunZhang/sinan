@@ -4,11 +4,22 @@ import { Selection, Annotations } from './annotations'
 import { Reply } from './reply'
 import { AttachmentScope, Picture } from './attachment'
 import React, { useState, useRef, useEffect } from 'react'
-import { MessagesSquare, Send, PanelLeft, Square, FileText, Users, ChevronRight } from 'lucide-react'
+import {
+  MessageSquarePlus,
+  Plus,
+  MessagesSquare,
+  Send,
+  PanelLeft,
+  Square,
+  FileText,
+  Users,
+  ChevronRight,
+} from 'lucide-react'
 import { Face, phases, statuses, fmt } from './common'
 import { rosterRows } from './roster'
 import { request, headers } from './request'
-import { teamFor } from '../plugins/codex-council/lib/relations.mjs'
+import { Picker } from './picker'
+import { executors } from '../plugins/codex-council/lib/relations.mjs'
 import { LiveSteps, useStreams } from './streams'
 import './dialogue.css'
 
@@ -117,19 +128,47 @@ function Meeting({ entry }) {
     </article>
   )
 }
-function Conversation({ config, o, j, jobs, projects, role, act, online, toggle, select, open }) {
+export function Assignment({ choice }) {
+  return (
+    <p className="assignment">
+      <strong>
+        {choice.from === choice.to
+          ? choice.toTitle + ' · 自行执行'
+          : choice.fromTitle + ' → ' + choice.toTitle}
+      </strong>{' '}
+      {choice.reason}
+    </p>
+  )
+}
+function Conversation({
+  config,
+  o,
+  j,
+  jobs,
+  role,
+  act,
+  online,
+  toggle,
+  select,
+  dialogue,
+  conversation,
+  creating,
+  cancel,
+  eligible,
+  sent,
+}) {
   const group = role.members
   const all = role === team || !!group
   const chief = o.roles.find((r) => !r.parent)
   const [requestId, track] = useState(null)
   const partial = useStreams()
-  const request = (j || o).dialogue?.find((x) => x.id === requestId)
+  const request = dialogue.find((x) => x.id === requestId)
   useEffect(() => {
     if ((request?.decision === 'replace' || request?.route === 'assign') && request.next)
       select(request.next)
   }, [request?.next])
   const includes = (x) => (group ? group.includes(x.actor) : all || x.actor === role.id)
-  const draftKey = 'sinan:compose:' + JSON.stringify([o.id, j?.id, role.id, group])
+  const draftKey = 'sinan:compose:' + JSON.stringify([o.id, j?.id || conversation, role.id, group])
   const [draft] = useState(() => {
     try {
       return JSON.parse(sessionStorage.getItem(draftKey))
@@ -153,20 +192,12 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
   const active = j && ['running', 'queued'].includes(j.status)
   const manager = o.roles.find((r) => r.id === actor)?.canManageOrg
   const canDirect = all ? active : canReceive(j, actor)
-  const otherJobs = jobs.filter((x) =>
-    all ? ['running', 'queued'].includes(x.status) : canReceive(x, actor),
-  )
-  const eligible =
-    !all && !active && o.roles.some((r) => r.id === actor)
-      ? projects.filter(
-          (p) =>
-            p.review !== actor &&
-            (!p.manager || (p.manager !== actor && teamFor(o.links, p).includes(actor))),
-        )
-      : []
-  const newProject = eligible.find((p) => p.id === assignment)
-  const hint =
-    group && active
+  const newProject = creating && eligible.find((p) => p.id === assignment)
+  const hint = creating
+    ? newProject
+      ? '由' + role.title + '按职责确定执行人。项目' + (newProject.write ? '允许写入。' : '只读。')
+      : '请先选择执行项目。'
+    : group && active
       ? group.length
         ? role.names.join('、') + ' · 分别判断并回复。'
         : '在左侧选择收件人。'
@@ -176,20 +207,12 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
           : manager
             ? '可询问、调整当前工作或明确要求调整架构。'
             : '直接提问或说明你希望调整的工作。'
-        : newProject
-          ? '明确要求执行时由「' +
-            role.title +
-            '」另建任务，项目' +
-            (newProject.write ? '允许写入。' : '只读。')
-          : (j ? (active ? '执行阶段已结束。' : '此任务' + statuses[j.status] + '。') : '') +
-            (otherJobs.length
-              ? '请选择正在执行或排队的任务。'
-              : eligible.length
-                ? '可选择项目另派新任务。'
-                : manager
-                  ? '可提问或明确要求调整架构。'
-                  : '可以直接提问。')
-  const messages = ((j || o).dialogue || []).filter((m) =>
+        : j
+          ? active
+            ? '执行阶段已结束。'
+            : '此任务' + statuses[j.status] + '。'
+          : ''
+  const messages = dialogue.filter((m) =>
     group
       ? includes(m) && (m.kind === 'order' || m.kind === 'message')
       : all
@@ -218,6 +241,7 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
     busy ||
     (thinking && all && !group) ||
     !online ||
+    (creating && !newProject) ||
     (!text.trim() && !notes.length) ||
     (all && !canDirect) ||
     (group && (!group.length || group.some((id) => !canReceive(j, id))))
@@ -244,6 +268,7 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
               job,
               text,
               annotations: notes,
+              conversation,
               project: newProject?.id,
               turnId: live?.turnId,
             },
@@ -253,6 +278,7 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
       edit([])
       pinned.current = true
       if (!group) track(ok)
+      if (creating) sent()
     }
     wait(false)
   }
@@ -281,7 +307,9 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
                 ? '可接收指令'
                 : j
                   ? statuses[j.status]
-                  : '未选择任务'}{' '}
+                  : creating
+                    ? '新建任务'
+                    : '独立对话'}{' '}
             · {all ? '当前任务团队' : role.model || 'Codex 默认'}
           </small>
         </div>
@@ -332,6 +360,7 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
                 {j.projectName || '组织复盘'} · {fmt(j.created)} · {j.id}
               </small>
               <p>{j.goal}</p>
+              {j.assignment && <Assignment choice={j.assignment} />}
               <Usage job={j} jobs={jobs} />
               {j.direction && (
                 <div className="team-order">
@@ -374,7 +403,11 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
             ))}
           {!all && !entries.length && !live && (
             <p className="chat-welcome">
-              {j ? '该角色还没有任务记录。可以直接询问进展。' : '向' + role.title + '直接提问或说明要求。'}
+              {j
+                ? '该角色还没有任务记录。可以直接询问进展。'
+                : creating
+                  ? '请说明任务目标。' + role.title + '会按职责选择执行岗位。'
+                  : '向' + role.title + '直接提问或说明要求。'}
             </p>
           )}
           {entries.map((m, i) =>
@@ -529,39 +562,26 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
       </div>
       <div className="chat-bottom">
         <form className="chat-width" onSubmit={send}>
-          <div className="chat-mode">
-            {all && <strong>{group ? '多人沟通' : '团队沟通'}</strong>}
-            <small>{!online ? '服务离线' : hint}</small>
-          </div>
-          {!canDirect && (
+          {(!online || hint) && (
+            <div className="chat-mode">
+              {all && <strong>{group ? '多人沟通' : '团队沟通'}</strong>}
+              <small>{!online ? '服务离线' : hint}</small>
+            </div>
+          )}
+          {creating && (
             <div className="order-routing">
-              {otherJobs.map((x) => (
-                <button key={x.id} type="button" className="textlink" onClick={() => select(x.id)}>
-                  切换到{statuses[x.status]}的任务 · {x.projectName || '组织复盘'} · {x.goal.slice(0, 18)}
-                </button>
-              ))}
-              {eligible.length > 0 && (
-                <label>
-                  另派新任务
-                  <select
-                    aria-label="另派新任务"
-                    value={newProject?.id || ''}
-                    onChange={(e) => target(e.target.value)}
-                  >
-                    <option value="">选择项目</option>
-                    {eligible.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} · {p.write ? '可写' : '只读'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {!all && !projects.length && (
-                <button type="button" className="textlink" onClick={() => open('project')}>
-                  接入项目
-                </button>
-              )}
+              <Picker
+                label="执行项目"
+                value={newProject?.id || ''}
+                onChange={target}
+                options={[
+                  ['', '选择项目'],
+                  ...eligible.map((p) => [p.id, p.name + ' · ' + (p.write ? '可写' : '只读')]),
+                ]}
+              />
+              <button type="button" className="textlink" disabled={busy} onClick={cancel}>
+                取消新建
+              </button>
             </div>
           )}
           <Annotations notes={notes} edit={edit} />
@@ -570,11 +590,13 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
             maxLength={4000}
             aria-label="消息内容"
             placeholder={
-              group
-                ? '向所选成员提问或说明要求…'
-                : all
-                  ? '向' + chief.title + '说明你的要求、问题或最新决定…'
-                  : '发消息给' + role.title + '…'
+              creating
+                ? '说明任务目标和交付要求…'
+                : group
+                  ? '向所选成员提问或说明要求…'
+                  : all
+                    ? '向' + chief.title + '说明你的要求、问题或最新决定…'
+                    : '发消息给' + role.title + '…'
             }
             value={text}
             disabled={busy || (all && !canDirect)}
@@ -608,7 +630,9 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
                     ? thinking
                       ? '正在研判…'
                       : '发给' + chief.title
-                    : '发送'}
+                    : creating
+                      ? '提交任务'
+                      : '发送'}
               </button>
             </div>
           </div>
@@ -619,25 +643,51 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
 }
 
 export function Dialogue({ config, o, jobs, projects, act, online, initial, open }) {
-  const [scope, select] = useState(
-    initial?.job ??
-      jobs.find((x) => x.status === 'running' && !x.outcome)?.id ??
-      jobs.find((x) => x.status === 'queued')?.id ??
-      jobs[0]?.id ??
-      '',
+  const [scope, setScope] = useState(
+    () =>
+      (initial?.job ??
+        jobs.find((x) => x.status === 'running' && !x.outcome)?.id ??
+        jobs.find((x) => x.status === 'queued')?.id ??
+        jobs[0]?.id) ||
+      crypto.randomUUID(),
   )
   const [actor, pick] = useState(initial?.actor),
     [query, search] = useState('')
   const [show, expand] = useState(() => innerWidth > 720)
   const j = jobs.find((x) => x.id === scope)
+  const [origin, setOrigin] = useState(null)
+  const creating = !!origin
+  const eligible = projects.filter((p) => executors(o, p).length)
+  // Messages from older versions have no conversation id. They stay in one explicit history entry.
+  const history = new Map()
+  for (const m of o.dialogue || []) {
+    const key = m.conversation || 'legacy'
+    if (!history.has(key)) history.set(key, m)
+  }
+  const conversation = j || scope === 'legacy' ? undefined : scope
+  const dialogue = j ? j.dialogue || [] : (o.dialogue || []).filter((m) => m.conversation === conversation)
+  function select(id, actorId) {
+    const task = jobs.find((x) => x.id === id)
+    setOrigin(null)
+    setScope(id)
+    setBatch(null)
+    search('')
+    pick(
+      actorId ||
+        task?.assignment?.to ||
+        history.get(id)?.actor ||
+        (actor === team.id && !task ? undefined : actor),
+    )
+    if (innerWidth <= 720) expand(false)
+  }
+  function start(task) {
+    const id = crypto.randomUUID()
+    select(id)
+    if (task) setOrigin({ scope, actor })
+  }
   const roles = new Map((j?.snapshot || o.roles).map((r) => [r.id, r]))
   const participants = new Set()
-  for (const entry of [
-    ...(j?.live || []),
-    ...(j?.sessions || []),
-    ...(j?.steps || []),
-    ...((j || o).dialogue || []),
-  ]) {
+  for (const entry of [...(j?.live || []), ...(j?.sessions || []), ...(j?.steps || []), ...dialogue]) {
     if (!entry.actor) continue
     participants.add(entry.actor)
     if (!roles.has(entry.actor) && j)
@@ -645,7 +695,7 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
   }
   function status(id) {
     const live = j?.live?.find((r) => r.actor === id)
-    const last = (j || o).dialogue?.findLast((m) => m.actor === id)
+    const last = dialogue.findLast((m) => m.actor === id)
     return live
       ? stage(live)
       : last
@@ -667,7 +717,7 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
         members: group,
         names: group.map((id) => roles.get(id)?.title),
       }
-    : actor === team.id
+    : j && actor === team.id
       ? team
       : roles.get(actor) || roles.get(j?.live?.[0]?.actor) || roles.values().next().value
   function choose(id) {
@@ -695,25 +745,42 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
               <PanelLeft />
             </button>
           </div>
-          <label>
-            当前任务
-            <select
-              aria-label="当前任务"
-              value={j?.id || ''}
-              onChange={(e) => {
-                select(e.target.value)
-                setBatch(null)
-                search('')
-              }}
+          <div className="chat-start">
+            <button className="btn" onClick={() => start(false)}>
+              <MessageSquarePlus />
+              新对话
+            </button>
+            <button
+              className="btn"
+              disabled={creating || (!!projects.length && !eligible.length)}
+              title={projects.length && !eligible.length ? '没有可执行的项目，请核对项目分工。' : undefined}
+              onClick={() => (projects.length ? start(true) : open('project'))}
             >
-              <option value="">不关联任务</option>
-              {jobs.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {statuses[x.status]} · {x.projectName || '复盘'} · {x.goal.slice(0, 60)} ·{' '}
-                  {fmt(x.created)}
-                </option>
-              ))}
-            </select>
+              <Plus />
+              新建任务
+            </button>
+          </div>
+          <label>
+            任务与对话
+            <Picker
+              label="当前任务"
+              wide
+              value={scope}
+              onChange={(id) => select(id)}
+              placeholder={creating ? '新建任务' : '新对话'}
+              options={[
+                ...jobs.map((x) => [
+                  x.id,
+                  x.goal,
+                  statuses[x.status] + ' · ' + (x.projectName || '复盘') + ' · ' + fmt(x.created),
+                ]),
+                ...Array.from(history, ([id, m]) => [
+                  id,
+                  id === 'legacy' ? '早期独立对话' : m.text || '选文批注',
+                  '对话 · ' + m.role + ' · ' + fmt(m.at),
+                ]).reverse(),
+              ]}
+            />
           </label>
           <input
             aria-label="搜索对话角色"
@@ -721,24 +788,29 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
             value={query}
             onChange={(e) => search(e.target.value)}
           />
-          <div className="chat-target">
-            <button
-              className="chat-team"
-              aria-pressed={current === team}
-              aria-label="全体成员"
-              onClick={() => choose(team.id)}
-            >
-              <Users />
-              <span>
-                全体成员<small>负责人指挥 · 团队讨论</small>
-              </span>
-            </button>
-            {(group || canReceive(j, current === team ? o.roles[0].id : current.id)) && (
-              <button className="textlink" onClick={() => setBatch(group ? null : { job: j.id, ids: [] })}>
-                {group ? '退出多选' : '多选'}
+          {j && (
+            <div className="chat-target">
+              <button
+                className="chat-team"
+                aria-pressed={current === team}
+                aria-label="全体成员"
+                onClick={() => choose(team.id)}
+              >
+                <Users />
+                <span>
+                  全体成员<small>负责人指挥 · 团队讨论</small>
+                </span>
               </button>
-            )}
-          </div>
+              {(group || canReceive(j, current === team ? o.roles[0].id : current.id)) && (
+                <button
+                  className="textlink"
+                  onClick={() => setBatch(group ? null : { job: j.id, ids: [] })}
+                >
+                  {group ? '退出多选' : '多选'}
+                </button>
+              )}
+            </div>
+          )}
           <div className="chat-roles">
             {rows.map(({ role: r, depth, via, expandable, expanded }) => (
               <div
@@ -800,13 +872,17 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
       )}
       <AttachmentScope org={o.id} job={j?.id}>
         <Conversation
-          key={(j?.id || '') + current.id + (current.members?.join(',') || '')}
+          key={JSON.stringify([scope, current.id, current.members])}
           {...{
             o,
             j,
             jobs,
-            projects,
-            open,
+            dialogue,
+            conversation,
+            creating,
+            eligible,
+            cancel: () => select(origin.scope, origin.actor),
+            sent: () => setOrigin(null),
             config,
             role: current,
             act,

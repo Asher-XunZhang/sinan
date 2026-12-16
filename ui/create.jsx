@@ -1,3 +1,4 @@
+import { Picker, ModelInput } from './picker'
 import React, { useRef, useState } from 'react'
 import { timingNames } from '../plugins/codex-council/lib/cadence.mjs'
 import { stringify } from 'yaml'
@@ -234,20 +235,19 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
             </div>
             <label>
               编辑角色
-              <select
+              <Picker
+                label="编辑角色"
                 value={index}
-                onChange={(e) => {
-                  pick(+e.target.value)
+                onChange={(v) => {
+                  pick(+v)
                   fail('')
                 }}
-              >
-                {roles.map((r, i) => (
-                  <option value={i} key={i}>
-                    {label(r, i)} ·{' '}
-                    {r.parent === null ? '最高负责人' : '上级 ' + label(roles[r.parent], r.parent)}
-                  </option>
-                ))}
-              </select>
+                options={roles.map((r, i) => [
+                  i,
+                  label(r, i),
+                  r.parent === null ? '最高负责人' : '上级 ' + label(roles[r.parent], r.parent),
+                ])}
+              />
             </label>
             <div className={role.parent === null ? '' : 'twocol'}>
               <label>
@@ -262,16 +262,12 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
               {role.parent !== null && (
                 <label>
                   直属上级
-                  <select value={role.parent} onChange={(e) => edit({ parent: +e.target.value })}>
-                    {roles.map(
-                      (r, i) =>
-                        i !== index && (
-                          <option value={i} key={i}>
-                            {label(r, i)}
-                          </option>
-                        ),
-                    )}
-                  </select>
+                  <Picker
+                    label="直属上级"
+                    value={role.parent}
+                    onChange={(v) => edit({ parent: +v })}
+                    options={roles.map((r, i) => [i, label(r, i)]).filter(([i]) => i !== index)}
+                  />
                 </label>
               )}
             </div>
@@ -297,34 +293,22 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
               <div className="twocol">
                 <label>
                   模型 ID
-                  <input
-                    list="custom-models"
+                  <ModelInput
+                    models={models}
                     maxLength={100}
                     placeholder="自动选择"
                     value={role.model ?? ''}
-                    onChange={(e) => edit({ model: e.target.value || undefined, effort: undefined })}
+                    onChange={(model) => edit({ model: model || undefined, effort: undefined })}
                   />
                 </label>
-                <datalist id="custom-models">
-                  {models.map((m) => (
-                    <option key={m.name} value={m.name} />
-                  ))}
-                </datalist>
                 <label>
                   推理档位
-                  <select
+                  <Picker
+                    label="推理档位"
                     value={role.effort ?? 'auto'}
-                    onChange={(e) =>
-                      edit({ effort: e.target.value === 'auto' ? undefined : e.target.value })
-                    }
-                  >
-                    <option value="auto">自动选择</option>
-                    {['', ...levels].map((v) => (
-                      <option key={v} value={v}>
-                        {level[v] || v}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(v) => edit({ effort: v === 'auto' ? undefined : v })}
+                    options={[['auto', '自动选择'], ...['', ...levels].map((v) => [v, level[v] || v])]}
+                  />
                 </label>
               </div>
             </details>

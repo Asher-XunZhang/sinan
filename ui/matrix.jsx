@@ -1,3 +1,4 @@
+import { Picker } from './picker'
 import React, { useState } from 'react'
 import { BaseEdge, EdgeLabelRenderer } from '@xyflow/react'
 import { GitBranch, Plus, ArrowRight, ChevronRight, SlidersHorizontal } from 'lucide-react'
@@ -52,17 +53,13 @@ export function RelationshipForm({ o, projects, act, close, data }) {
   const select = (key, label, options) => (
     <label>
       {label}
-      <select
+      <Picker
+        label={label}
         required={key !== 'project'}
         value={v[key] || ''}
-        onChange={(e) => field(key, e.target.value)}
-      >
-        {options.map(([id, name]) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </select>
+        onChange={(id) => field(key, id)}
+        options={options}
+      />
     </label>
   )
   const roles = o.roles.map((r) => [r.id, r.title + ' · ' + r.rank + ' 级'])
@@ -164,34 +161,34 @@ export function LayerBar({ o, projects, layer, setLayer, project, setProject, de
   return (
     <div className="layers">
       <SlidersHorizontal size={15} />
-      <select aria-label="关系筛选" value={layer} onChange={(e) => setLayer(e.target.value)}>
-        <option value="">全部关系</option>
-        <option value="parent">直属管理</option>
-        {Object.entries(types).map(([k, t]) => (
-          <option key={k} value={k}>
-            {t.name}
-          </option>
-        ))}
-        <option value="voter">决策席位</option>
-      </select>
-      <select aria-label="项目筛选" value={project} onChange={(e) => setProject(e.target.value)}>
-        <option value="">全部项目</option>
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <select aria-label="部门筛选" value={dept} onChange={(e) => setDept(e.target.value)}>
-        <option value="">全部部门</option>
-        {o.roles
-          .filter((r) => r.parent && o.roles.some((c) => c.parent === r.id))
-          .map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.title}
-            </option>
-          ))}
-      </select>
+      <Picker
+        label="关系筛选"
+        value={layer}
+        onChange={setLayer}
+        options={[
+          ['', '全部关系'],
+          ['parent', '直属管理'],
+          ...Object.entries(types).map(([k, t]) => [k, t.name]),
+          ['voter', '决策席位'],
+        ]}
+      />
+      <Picker
+        label="项目筛选"
+        value={project}
+        onChange={setProject}
+        options={[['', '全部项目'], ...projects.map((p) => [p.id, p.name])]}
+      />
+      <Picker
+        label="部门筛选"
+        value={dept}
+        onChange={setDept}
+        options={[
+          ['', '全部部门'],
+          ...o.roles
+            .filter((r) => r.parent && o.roles.some((c) => c.parent === r.id))
+            .map((r) => [r.id, r.title]),
+        ]}
+      />
     </div>
   )
 }

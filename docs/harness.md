@@ -2,6 +2,16 @@
 
 交给司南一个目标，首先要能核实交付结果。团队可以自己选择分工、沟通方式和岗位方法。节省时间和 token 的前提是完成用户要求、保留必要核验。
 
+## 新对话与新任务如何分开
+
+在角色对话里向主管提交技术核验任务，过去会把主管直接写成执行人。参考 [OpenAI Agents SDK 的交接设计](https://openai.github.io/openai-agents-python/handoffs/)，司南先根据项目成员、复核分工和有效管理关系列出候选岗位。收件人根据职责，在原有的意图判断中一并给出执行岗位和理由。候选信息增加输入长度，但不为选人单独调用模型。创建任务或确认执行时重新检查授权。判断结果可能受岗位描述影响，可从任务记录核对实际分工。
+
+[React 的聊天示例](https://react.dev/learn/preserving-and-resetting-state#resetting-a-form-with-a-key)用不同的键隔离输入状态。司南还按组织、会话和角色筛选传给模型的消息。新任务只接收本次提交的正文、批注和确认内容，仍可使用已有项目汇报和岗位手册。旧消息缺少会话编号，保留在单独的历史入口。
+
+界面遵循 Apple 对[弹出式按钮](https://developer.apple.com/design/human-interface-guidelines/pop-up-buttons)、[开关](https://developer.apple.com/design/human-interface-guidelines/toggles)和[布局](https://developer.apple.com/design/human-interface-guidelines/layout)的建议。选择前能看清用途，选择后能读出当前值。权限开关即时保存，编辑多行 YAML 则保留校验和保存步骤。复盘相关按钮对齐并允许换行。长任务需要同时显示标题和状态，项目筛选还要支持多选，因此使用 [Base UI Select](https://base-ui.com/react/components/select) 和 [Autocomplete](https://base-ui.com/react/components/autocomplete)统一弹层，保留键盘操作和自由输入模型名的能力。
+
+[交互测试](../tests/interaction.test.mjs)核对消息隔离、自己执行、跨岗位交接、过期授权和确认。[界面验收](../tests/ui.mjs)使用模拟的 Codex 服务，检查切换和取消、权限保存失败与连续修改、模板恢复和任务打开后的执行人。模拟测试能验证路由和权限，无法保证模型每次都选中最合适的岗位。
+
 ## 执行中怎样接收新指令
 
 假设最高负责人已经分工，研发总监正等工程师交付。这时用户发来“用最新的远程提交核对”。等待工程师交付后才发送这句话，会让本次核验失去意义。

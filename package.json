@@ -15,6 +15,7 @@
     "demo": "SINAN_DEMO=1 node tests/ui.mjs"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@xyflow/react": "^13.1.0",
     "lucide-react": "^1.92.0",

@@ -24,7 +24,7 @@ dd {
   margin: 0;
 }
 button,
-select,
+.picker,
 input,
 textarea {
   font: inherit;
@@ -65,7 +65,7 @@ summary:focus-visible {
 }
 input,
 textarea,
-select {
+.picker {
   border: 1px solid #d5dfe4;
   outline: none;
   background: #fff;
@@ -75,7 +75,7 @@ select {
 }
 input:focus,
 textarea:focus,
-select:focus {
+.picker:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px #08796714;
 }
@@ -227,6 +227,11 @@ header {
   max-width: 175px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.orgname span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .orgname svg {
   width: 15px;
@@ -1110,7 +1115,7 @@ textarea {
 .title {
   margin-bottom: 22px;
 }
-.title select {
+.title .picker {
   font-size: 13px;
 }
 .entry,
@@ -1138,8 +1143,22 @@ textarea {
 .entry .group,
 .entry details,
 .entry > .btn,
-.textlink {
+.entry > .textlink,
+.learning > .textlink,
+.inspector > .textlink {
   margin-top: 15px;
+}
+.textlink {
+  min-height: 32px;
+  gap: 5px;
+  line-height: 1.5;
+}
+.job-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 12px;
 }
 .vote-result {
   flex-wrap: wrap;
@@ -1369,11 +1388,19 @@ summary {
     margin: 0 1px;
   }
   .orgname {
-    max-width: 119px;
     gap: 2px;
     font-size: 13px;
   }
+  header > .left,
+  .left > .menu {
+    min-width: 0;
+  }
+  .left .orgname {
+    max-width: min(119px, 100%);
+    padding-inline: 3px;
+  }
   .left strong {
+    white-space: nowrap;
     font-size: 17px;
   }
   .left img {
@@ -1481,9 +1508,6 @@ summary {
   border-top: 1px solid var(--line);
   padding: 13px 0;
 }
-.journal .textlink {
-  margin: 0;
-}
 .journal p {
   font-size: 13px;
   margin: 7px 0;
@@ -1556,7 +1580,7 @@ summary {
   margin-left: 12px;
   flex-shrink: 0;
 }
-.layers select {
+.layers .picker {
   border: 0;
   padding: 7px 6px;
   border-radius: 6px;
@@ -1564,7 +1588,7 @@ summary {
   background: transparent;
   max-width: 145px;
 }
-.layers select + select {
+.layers .picker + .picker {
   border-left: 1px solid var(--line);
   border-radius: 0;
 }
@@ -1660,7 +1684,7 @@ summary {
   .tools .group {
     gap: 6px;
   }
-  .layers select {
+  .layers .picker {
     max-width: 31%;
   }
   .layers {
@@ -1951,7 +1975,8 @@ summary {
 }
 @media (max-width: 620px) {
   .entry .inline,
-  .entry > .between {
+  .entry:not(.project) > .between,
+  .entry > .project-stop {
     flex-wrap: wrap;
   }
   .entry .between {
@@ -1971,6 +1996,11 @@ summary {
   padding: 12px 0;
   border-top: 1px solid var(--line);
   line-height: 1.6;
+}
+.session-row .between,
+.study > .between {
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 .session-row p {
   margin: 4px 0;
@@ -2079,7 +2109,6 @@ summary {
     grid-row: 1;
   }
   .study-history .textlink {
-    margin: 0;
     padding: 6px;
   }
   .study .actions {

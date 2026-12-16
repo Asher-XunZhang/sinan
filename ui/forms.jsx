@@ -1,3 +1,4 @@
+import { Picker, ModelInput } from './picker'
 import { Settings } from './settings'
 import { Copy } from './briefs'
 import { portablePolicy, timingNames } from '../plugins/codex-council/lib/cadence.mjs'
@@ -327,13 +328,12 @@ export function Forms({
     return (
       <label>
         {caption}
-        <select value={d[key]} onChange={(e) => setOne(key, converter(e.target.value))}>
-          {options.map(([id, title]) => (
-            <option key={id} value={id}>
-              {title}
-            </option>
-          ))}
-        </select>
+        <Picker
+          label={caption}
+          value={d[key]}
+          options={options}
+          onChange={(v) => setOne(key, converter(v))}
+        />
       </label>
     )
   }
@@ -405,21 +405,15 @@ export function Forms({
             <div className="twocol">
               <label>
                 模型 ID
-                <input
-                  list="models"
+                <ModelInput
+                  models={models}
                   placeholder="Codex 默认"
                   value={d.model}
-                  onChange={(e) => {
-                    const model = e.target.value
+                  onChange={(model) => {
                     const info = models.find((x) => x.name === model)
                     set({ ...d, model, effort: info && !info.levels.includes(d.effort) ? '' : d.effort })
                   }}
                 />
-                <datalist id="models">
-                  {models.map((m) => (
-                    <option key={m.name} value={m.name} />
-                  ))}
-                </datalist>
               </label>
               {select(
                 'effort',
@@ -435,10 +429,12 @@ export function Forms({
             {!d.id && o.bindings?.length > 0 && (
               <label>
                 沿用导入的项目分工
-                <select
+                <Picker
+                  label="沿用导入的项目分工"
                   value={d.binding || ''}
-                  onChange={(e) => {
-                    const binding = o.bindings.find((x) => x.id === e.target.value)
+                  options={[['', '新项目'], ...o.bindings.map((p) => [p.id, p.name])]}
+                  onChange={(id) => {
+                    const binding = o.bindings.find((x) => x.id === id)
                     set({
                       ...d,
                       binding: binding?.id,
@@ -451,14 +447,7 @@ export function Forms({
                       members: undefined,
                     })
                   }}
-                >
-                  <option value="">新项目</option>
-                  {o.bindings.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                />
                 <small>绑定后才会使用该项目的专属方法。请重新确认目标和权限。</small>
               </label>
             )}

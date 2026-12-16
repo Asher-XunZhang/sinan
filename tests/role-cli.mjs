@@ -83,9 +83,17 @@ for await (const line of createInterface({ input: process.stdin })) {
       finish(p.threadId, { receipt: '指令已收到，正在协调', handoffs: [] })
     else if (p.outputSchema.properties.route) {
       const text = p.input[0].text.split('本次消息：').at(-1)
+      const context = JSON.parse(
+        p.input[0].text
+          .split('\n')
+          .find((x) => x.startsWith('资料 '))
+          .slice(3),
+      )
       if (text.includes('先向我确认')) {
         finish(p.threadId, {
           route: 'confirm',
+          assignee: context.candidates[0].id,
+          reason: '核对预约要求。',
           questions: ['起止时间是什么？'],
           answer: '确认操作前请补充时间。',
           evidence: '',
@@ -119,6 +127,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         prefix +
         '效率**：核对 `README` 和 [说明](https://example.org/)。\n\n| 状态 |\n| --- |\n| 已核对 |\n\n```txt\n**原样保留**\n```\n\n<img src=x> ![插图](<资料/进展 图.png>) [检查文件](<资料/检查 记录.txt>) [网页](资料/页面.html) [说明文档](资料/说明.md) [缺少的文件](不存在.txt) [不可执行](javascript:alert(1))'
       const result = { route, answer, evidence: route === 'answer' ? '' : text }
+      if (route === 'assign') {
+        result.assignee = context.candidates.find((r) => r.title === '运营总监').id
+        result.reason = '由运营岗位核对交付清单。'
+      }
       if (route === 'answer') {
         const delta = (delta) =>
           emit({

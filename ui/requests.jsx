@@ -1,5 +1,7 @@
+import { Picker } from './picker'
 import { createPortal } from 'react-dom'
 import React, { useState } from 'react'
+import { executors } from '../plugins/codex-council/lib/relations.mjs'
 import { Modal } from './common'
 import { MessageSquareWarning } from 'lucide-react'
 const titles = {
@@ -16,7 +18,9 @@ function Card({ entry: x, act, projects, close }) {
     [busy, wait] = useState(false)
   const business = x.kind === 'business'
   const input = business || x.kind === 'input'
-  const ok = (!business || x.active || project) && !x.questions?.some((q, i) => !values[i]?.trim())
+  const ok =
+    (!business || x.active || projects.some((p) => p.id === project)) &&
+    !x.questions?.some((q, i) => !values[i]?.trim())
   async function submit(allow) {
     wait(true)
     await act(
@@ -42,6 +46,11 @@ function Card({ entry: x, act, projects, close }) {
         </small>
         <p>{x.goal}</p>
         {x.reason && <strong>{x.reason}</strong>}
+        {business && !x.active && (
+          <p>
+            拟由「{x.assignment?.toTitle || x.role}」执行。{x.assignment?.reason}
+          </p>
+        )}
         {x.network && (
           <pre>
             {x.network.protocol}://{x.network.host}
@@ -91,22 +100,19 @@ function Card({ entry: x, act, projects, close }) {
         })}
         {business && !x.active && (
           <label>
-            执行项目
-            <select
-              aria-label="执行项目"
+            {!projects.length || (x.projectId && !projects.some((p) => p.id === x.projectId))
+              ? '暂无获授权的项目，请核对分工或取消。'
+              : '执行项目'}
+            <Picker
+              label="执行项目"
               value={project}
-              onChange={(e) => pick(e.target.value)}
+              onChange={pick}
               disabled={!!x.projectId}
-            >
-              <option value="">选择项目</option>
-              {projects
-                .filter((p) => p.org === x.org && p.review !== x.actor && p.manager !== x.actor)
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} · {p.write ? '可写' : '只读'}
-                  </option>
-                ))}
-            </select>
+              options={[
+                ['', '选择项目'],
+                ...projects.map((p) => [p.id, p.name, p.write ? '可写' : '只读']),
+              ]}
+            />
           </label>
         )}
         {!input && (
@@ -147,6 +153,7 @@ export function Requests({ state, act }) {
           job: scope.org ? scope.id : undefined,
           role: m.role,
           actor: m.actor,
+          assignment: m.assignment,
           active: m.active,
           goal: [m.text, ...(m.annotations || []).map((x) => x.annotation)].join('\n'),
           reason: m.reply,
@@ -173,7 +180,13 @@ export function Requests({ state, act }) {
         createPortal(
           <Card
             key={x.id}
-            projects={state.projects}
+            projects={
+              x.kind === 'business' && !x.active
+                ? state.projects.filter((p) =>
+                    executors(o, p).some((r) => r.id === (x.assignment?.to || x.actor)),
+                  )
+                : []
+            }
             entry={{ ...x, orgName: o.name, rev: o.rev }}
             act={act}
             close={() => defer([...later, x.id])}

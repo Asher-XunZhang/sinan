@@ -1,3 +1,4 @@
+import { choose } from './picker.mjs'
 import assert from 'node:assert/strict'
 import { change, nextJob } from '../plugins/codex-council/lib/domain.mjs'
 
@@ -41,10 +42,10 @@ export async function activity(ctx, url, state) {
     assert.equal(await page.locator('.work-role').count(), 2)
     assert.equal(await page.locator('.work-item').count(), 3)
     assert.equal(await page.locator('.work-item time').count(), 1)
-    await page.getByLabel('项目筛选').selectOption('p')
+    await choose(page.getByLabel('项目筛选'), 'p')
     assert.equal(await page.locator('.work-item').count(), 2)
     assert.equal(await card.getByText('+1').count(), 0)
-    await page.getByLabel('项目筛选').selectOption('')
+    await choose(page.getByLabel('项目筛选'), '')
     await page.locator('[data-role="' + lead.title + '"] .fold').click()
     await card.waitFor({ state: 'hidden' })
     await page.locator('.work-role').filter({ hasText: worker.title }).click()
