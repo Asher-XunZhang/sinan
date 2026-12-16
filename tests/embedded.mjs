@@ -63,6 +63,14 @@ export async function embedded(page, home, port, state) {
       href: join(project.directory, '资料', '检查 记录.txt'),
     })
     assert.equal(attachment._meta.response.data.text, '项目文件内容')
+    const workspace = await call('council_workspace', {
+      org: project.org,
+      project: project.id,
+      view: 'folder',
+      path: '资料',
+    })
+    assert.ok(workspace._meta.response.data.rows.some((row) => row.name === '检查 记录.txt'))
+    assert.deepEqual(tools.find((t) => t.name === 'council_workspace')._meta.ui.visibility, ['app'])
     assert.match(result.content[0].text, /司南/)
     const { contents } = await request('resources/read', { uri: tool._meta.ui.resourceUri })
     assert.equal(contents[0].mimeType, 'text/html;profile=mcp-app')

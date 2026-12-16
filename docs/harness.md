@@ -4,15 +4,33 @@
 
 ## 如何从对话发起和跟进工作
 
-[Telegram 的置顶栏](https://telegram.org/blog/pinned-messages-locations-playlists)把检索入口放在聊天顶部，[Slack 的会话标签](https://slack.com/help/articles/32562841868307-Add-and-manage-tabs-in-channels-and-direct-messages)把消息和相关资料分开呈现。司南在聊天标题下单列当前任务，点开才显示分工和结果。输入框只处理消息。按照 [Apple 的反馈指南](https://developer.apple.com/design/human-interface-guidelines/feedback)，回执区分待确认、已派工和已完成。界面验收覆盖原对话续办、回复后重新编辑、宽窄窗口展开和再次发消息的实际收件任务。
+[Apple 的侧栏指南](https://developer.apple.com/design/human-interface-guidelines/sidebars)提醒设计者考虑侧栏占用的空间。[VS Code 的辅助侧栏](https://code.visualstudio.com/docs/configure/custom-layout#_secondary-side-bar)允许在主内容两侧同时查看不同资料。司南左边保留角色列表，右边按需展开任务、文件和终端。考虑到用户常常只需要发消息，工作区默认收起，窄窗口一次显示一块内容。停止操作留在对话标题栏，无需先打开工作区。
 
-同一段对话可以先讨论再执行。明确要求执行且未选项目时由用户在确认框选项目。已结束的项目工作只沿用同组织、同项目、同目录的目标，派工和确认时按照当前授权检查。新任务首次向岗位提供有限的原目标和汇报作为背景，旧指令没有执行效力。不会自动重放旧消息。撤回授权不会删除已经产生的回复。
+任务状态沿用调度器快照。运行期间，司南在匹配的角色会话和轮次内接收 [Codex App Server 事件](https://developers.openai.com/codex/app-server/)，按命令编号合并输出。已有归档按任务记录的会话编号读取。只接受命令与文件补丁事件，不返回推理内容，不把命令输出加入任务快照或模型上下文。每个运行任务最多暂存 50 条命令和 100 个变更路径，任务结束时随调度记录释放。查看文件要重新核对组织、项目和目录。预览展示磁盘现状，补丁记录不等于完整的 Git 差异。
+
+[工作区测试](../tests/workspace.test.mjs)覆盖跨组织、路径越界、交错输出、截断和部分归档失败。[界面测试](../tests/ui.mjs)用临时项目和可控的角色事件验证宽窄窗口、草稿、文件刷新、续办和归档切换。另用真实 Codex 在临时只读目录执行短命令，检查开始、完成、输出和退出码，并用本机历史任务核对归档读取。
+
+同一段对话可以先讨论再执行。明确要求执行且未选项目时由用户在确认框选项目。已结束的项目工作只沿用同组织、同项目、同目录的目标，派工和确认时按照当前授权检查。续办时以最新要求为准，旧指令没有执行效力。不会自动重放旧消息。撤回授权不会删除已经产生的回复。
 
 历史检索按相关度排序，同分时优先较新的轮次。参考 [Claude 的引用设计](https://platform.claude.com/docs/en/build-with-claude/citations)，角色返回检索编号，由司南核对本次检索命中和当前授权，再展示会话标题、时间和轮次。来源存在不保证推断正确。预约回执、实测记录和当前可用性要分别核对。
 
 在角色对话里向主管提交技术核验任务，过去会把主管直接写成执行人。参考 [OpenAI Agents SDK 的交接设计](https://openai.github.io/openai-agents-python/handoffs/)，司南先根据项目成员、复核分工和有效管理关系列出候选岗位。收件人根据职责，在原有的意图判断中一并给出执行岗位和理由。候选信息增加输入长度，但不为选人单独调用模型。创建任务或确认执行时重新检查授权。判断结果可能受岗位描述影响，可从任务记录核对实际分工。
 
-[React 的聊天示例](https://react.dev/learn/preserving-and-resetting-state#resetting-a-form-with-a-key)用不同的键隔离输入状态。司南还按组织、会话和角色筛选传给模型的消息。新任务只接收本次提交的正文、批注和确认内容，仍可使用已有项目汇报和岗位手册。旧消息缺少会话编号，保留在单独的历史入口。
+[React 的聊天示例](https://react.dev/learn/preserving-and-resetting-state#resetting-a-form-with-a-key)用不同的键隔离输入状态。司南还按组织、会话和角色筛选传给模型的消息。旧消息缺少会话编号，保留在单独的历史入口。
+
+### 同一段对话如何保留各岗位的上下文
+
+[AutoGen 的角色身份](https://microsoft.github.io/autogen/stable/user-guide/core-user-guide/core-concepts/agent-identity-and-lifecycle.html)将类型与实例键分开。[LangGraph 的持久子图](https://docs.langchain.com/oss/python/langgraph/use-subgraphs#per-thread)可以在同一线程里保留子图状态，但同一份状态不宜并发写入。[其隔离测试](https://github.com/langchain-ai/langgraph/blob/e9711e6a0177877dde3ba2dfa08dbba69f678a7e/libs/langgraph/tests/test_subgraph_persistence.py#L302)也区分了多次调用与不同子图。司南沿用现有 Codex 接口，按组织、根对话和岗位 ID 定位角色上下文。岗位改名仍是同一人。派工、返工和复核各自留有执行记录。排队的后续指令按实际执行顺序衔接，保留原发起人。全新对话不会自动附上同项目最近的任务标题。岗位能力、组织规则和显式授权的检索范围仍可沿用。
+
+[OpenAI Agents SDK 的 SQLiteSession](https://github.com/openai/openai-agents-python/blob/f7ac2cad8e334d781edc43ec7e1b7362093242f1/src/agents/memory/sqlite_session.py#L281)按会话筛选历史。司南还要区分同一会话中的不同执行。读取历史和终端时，按任务实际拥有的轮次过滤，统计用量时扣除续接前的累计值。只有在目录、权限、授权来源以及归档末轮匹配时，才恢复这个岗位的 Codex 会话。版本不兼容或旧记录缺少轮次归属时，仅提取本条派工链上该岗位的有限摘要。续接本身不另调模型，带入已有上下文仍会占用输入。
+
+[会话测试](../tests/lineage.test.mjs)覆盖权限变化、历史归属和排队顺序。[真实 Codex 验收](../tests/live-lineage.mjs)让两个岗位在两组对话中各运行两轮。首轮分别给出随机校验码，次轮不再提供校验码。核对每个岗位只能答出本组自己的码，另一组首次进入时没有旧码，并检查四个会话里的八轮记录分别属于各自的执行。这个用例验证短对话的衔接和隔离，不能据此推断长对话压缩后的记忆效果。
+
+### 在对话里发起和修改工作
+
+参考 Apple 的[文本栏](https://developer.apple.com/design/human-interface-guidelines/text-fields)和[展开控件](https://developer.apple.com/design/human-interface-guidelines/disclosure-controls)，办公室直接展示收件人、消息框和项目，把排期放在展开区。是否派工沿用角色对话的判断流程。参考[工具栏](https://developer.apple.com/design/human-interface-guidelines/toolbars)与[拖放](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop)，角色编辑靠近角色名称，文件既可拖入也可用键盘打开选择器。图片用 [Codex App Server](https://developers.openai.com/codex/app-server/) 的本地图片输入，其他文件提供副本，短文本可直接读取。界面验收覆盖宽窄窗口、选择文件、拖入、移除和草稿保留。临时项目另用真实模型分别检查提问、派工、组织讨论和图文输入。
+
+[OpenAI Agents SDK 的人工确认流程](https://openai.github.io/openai-agents-python/human_in_the_loop/)在行动前保留待决内容。司南把含糊的修改批注转为可编辑建议，明确要求执行时按当前权限派工。交付已有结果、复盘仍在进行时也允许续办，避免在两个阶段之间只能得到答复。原有任务的交付结果保持不变。
 
 界面遵循 Apple 对[弹出式按钮](https://developer.apple.com/design/human-interface-guidelines/pop-up-buttons)、[开关](https://developer.apple.com/design/human-interface-guidelines/toggles)和[布局](https://developer.apple.com/design/human-interface-guidelines/layout)的建议。选择前能看清用途，选择后能读出当前值。权限开关即时保存，编辑多行 YAML 则保留校验和保存步骤。复盘相关按钮对齐并允许换行。长任务需要同时显示标题和状态，项目筛选还要支持多选，因此使用 [Base UI Select](https://base-ui.com/react/components/select) 和 [Autocomplete](https://base-ui.com/react/components/autocomplete)统一弹层，保留键盘操作和自由输入模型名的能力。
 

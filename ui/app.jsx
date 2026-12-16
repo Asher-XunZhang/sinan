@@ -1,3 +1,4 @@
+import { OfficeComposer } from './office'
 import { ruleOutcome } from './permissions'
 import { DeleteRecord } from './history'
 import { Picker } from './picker'
@@ -7,7 +8,8 @@ import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
 import { Sessions } from './sessions'
 import { OrganizationList } from './batch'
 import { readTemplate, readYaml } from './yaml'
-import { Dialogue, Assignment } from './dialogue'
+import { Dialogue } from './dialogue'
+import { Assignment } from './workspace'
 import { workLabel } from './activity'
 import { AuditNow } from './audit'
 import { Briefs, Copy } from './briefs'
@@ -24,7 +26,6 @@ import {
   Download,
   Upload,
   FolderKanban,
-  Send,
   ChevronDown,
   Plus,
   Settings,
@@ -459,7 +460,21 @@ function LearningSummary({ org, jobs, filtered }) {
     </details>
   )
 }
-function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online, talk }) {
+function Pages({
+  officeDrafts,
+  sendKey,
+  network,
+  tab,
+  nav,
+  o,
+  projects,
+  jobs,
+  events,
+  open,
+  act,
+  online,
+  talk,
+}) {
   const office = tab === 'office',
     decisions = tab === 'events'
   const [selectedProjects, choose] = useState([])
@@ -519,13 +534,11 @@ function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online
           )}
         </div>
         {office && (
-          <div className="intro">
-            <Face r={o.roles[0]} size={52} />
-            <div>
-              <h3>{o.roles[0].title}</h3>
-              <p>交代目标后，在这里查看 CEO 的汇报和需要你决定的事项。</p>
-            </div>
-          </div>
+          <OfficeComposer
+            key={o.id}
+            drafts={officeDrafts}
+            {...{ o, projects, open, online, act, talk, sendKey }}
+          />
         )}
         {office && <LearningSummary jobs={list} org={o.id} filtered={filter.length > 0} />}
         {decisions && (
@@ -553,9 +566,9 @@ function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online
                   ? '可以让 CEO 安排一次维护，或发起组织讨论。'
                   : '选择本机目录、维护目标和执行周期。'}
             </p>
-            {!decisions && (
-              <button className="btn primary" onClick={() => open(projects.length ? 'send' : 'project')}>
-                {projects.length ? '交给 CEO' : '接入项目'}
+            {!decisions && !office && (
+              <button className="btn primary" onClick={() => open('project')}>
+                接入项目
               </button>
             )}
           </div>
@@ -646,6 +659,7 @@ function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online
   )
 }
 function App() {
+  const officeDrafts = useRef(new Map())
   const [conversation, focusChat] = useState(null)
   const [state, set] = useState(null),
     [tab, nav] = useState(() => {
@@ -885,10 +899,6 @@ function App() {
           <IconBtn title="司南设置" onClick={() => open('settings')}>
             <Settings />
           </IconBtn>
-          <button className="btn primary" onClick={() => open('send')}>
-            <Send />
-            交给 CEO
-          </button>
         </div>
       </header>
       <Streams
@@ -905,13 +915,19 @@ function App() {
             <Graph key={o.id} {...props} />
           ) : tab === 'chat' ? (
             <Dialogue
+              requests={state.requests}
               config={state.settings}
               key={o.id}
               {...props}
               initial={conversation?.org === o.id ? conversation : null}
             />
           ) : (
-            <Pages key={o.id + tab} {...props} />
+            <Pages
+              key={o.id + tab}
+              {...props}
+              officeDrafts={officeDrafts}
+              sendKey={state.settings?.sendKey}
+            />
           )}
           {dialog && (
             <Forms

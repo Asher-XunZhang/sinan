@@ -358,7 +358,7 @@ export function Forms({
     rename: '修改组织名称',
     add: '新增角色',
     edit: '编辑角色',
-    send: '交给 CEO',
+    send: d.kind === 'work' ? '运行一次' : '发起讨论',
     policy: '组织决策设置',
     project: d.id ? '项目设置' : '接入项目',
   }
@@ -381,7 +381,7 @@ export function Forms({
             ...d,
             type: { edit: 'role', add: 'role', send: d.kind === 'work' ? 'run' : 'audit' }[type] || type,
           }
-      const result = await act(action, type === 'send' ? '已交给 CEO' : '已保存')
+      const result = await act(action, type === 'send' ? '已提交' : '已保存')
       if (!result) return
       if (type === 'project') navigate('projects')
       if (type === 'send') navigate('office')
@@ -597,21 +597,6 @@ export function Forms({
         )}
         {type === 'send' && (
           <>
-            <div className="switch">
-              {[
-                ['work', '项目任务'],
-                ['audit', '组织讨论'],
-              ].map(([id, t]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={d.kind === id ? 'selected' : ''}
-                  onClick={() => setOne('kind', id)}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
             {d.kind === 'work' ? (
               projects.length ? (
                 <>
@@ -642,7 +627,8 @@ export function Forms({
                       />
                     </label>
                   </div>
-                  {checkbox('blocking', '本任务正在阻塞其他工作')}
+                  {checkbox('blocking', '有其他工作在等这项结果')}
+                  <small>勾选后排队加 25 分，不会暂停其他工作。</small>
                   <p>
                     项目当前
                     {projects.find((x) => x.id === d.id)?.write ? '允许修改文件' : '只读'}。
@@ -682,7 +668,7 @@ export function Forms({
             {type === 'send' ? (
               <>
                 <Send />
-                交给 CEO
+                {d.kind === 'work' ? '运行一次' : '发起讨论'}
               </>
             ) : (
               <>

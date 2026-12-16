@@ -1,0 +1,167 @@
+// An execution is a node in a conversation, not a session identifier.
+// Only server-created edges may connect two pieces of project work.
+export function parentJob(jobs, job) {
+  const id = job?.contextParent || job?.followUp || job?.addedTo || job?.replaces
+  if (!id || job.kind !== 'work' || !job.project || !job.directory) return
+  return jobs.find(
+    (x) =>
+      x.id === id &&
+      x.kind === 'work' &&
+      x.org === job.org &&
+      (!x.conversationRoot || !job.conversationRoot || x.conversationRoot === job.conversationRoot) &&
+      x.project === job.project &&
+      x.directory === job.directory &&
+      x.id !== job.id,
+  )
+}
+
+export function ancestors(jobs, job) {
+  const path = []
+  for (let j = parentJob(jobs, job); j && j !== job && !path.includes(j); j = parentJob(jobs, j))
+    path.push(j)
+  return path
+}
+
+export function rootId(jobs, job) {
+  const first = ancestors(jobs, job).at(-1) || job
+  return job.conversationRoot || first.conversationRoot || first.id
+}
+
+// Different roles can enqueue work from one turn. The directory lock serializes
+// those jobs. At claim time, follow already completed siblings in actual execution
+// order, preserving the original issuer and the reason for every handoff.
+export function linkExecution(jobs, job) {
+  const parent = parentJob(jobs, job)
+  if (!parent) return
+  job.conversationRoot = rootId(jobs, parent)
+  let tip = parent
+  const seen = new Set([job.id, parent.id])
+  while (true) {
+    const completed = jobs.filter(
+      (x) =>
+        !seen.has(x.id) &&
+        x.conversationRoot === job.conversationRoot &&
+        ['done', 'blocked'].includes(x.status) &&
+        parentJob(jobs, x) === tip,
+    )
+    if (completed.length !== 1) break
+    tip = completed[0]
+    seen.add(tip.id)
+  }
+  if (tip !== parent) job.contextParent = tip.id
+}
+
+// Follow the active continuation. Do not guess between competing legacy branches.
+export function branch(jobs, selected, dialogue, org) {
+  let current = selected
+  if (!current) {
+    for (const m of dialogue) {
+      if (m.route !== 'assign' || !m.next) continue
+      const child = jobs.find(
+        (x) => x.org === org && x.id === m.next && x.kind === 'work' && x.originMessage === m.id,
+      )
+      if (child) current = child
+    }
+  }
+  if (!current) return []
+  const path = [...ancestors(jobs, current).reverse(), current]
+  while (
+    current.kind === 'work' &&
+    (current.outcome || !['running', 'queued', 'stopping', 'interrupted'].includes(current.status))
+  ) {
+    const children = jobs.filter(
+      (x) =>
+        !path.includes(x) &&
+        (x.contextParent || x.followUp || x.addedTo || x.replaces) === current.id &&
+        parentJob(jobs, x) === current,
+    )
+    const running = children.filter((x) => x.status === 'running')
+    if (children.length !== 1 && running.length !== 1) break
+    current = running[0] || children[0]
+    path.push(current)
+  }
+  return path
+}
+
+// Durable fallback for older archives, non-executing questions and incompatible Codex versions.
+// A different role never receives another member's private messages through this channel.
+export function roleTrail(s, job, actor, resumedFrom) {
+  if (job?.kind !== 'work') return
+  const path = ancestors(s.jobs, job)
+  const result = []
+  for (const parent of path) {
+    const steps = (resumedFrom ? [] : parent.steps || [])
+      .filter((x) => x.actor === actor && x.summary && !x.intake)
+      .slice(-3)
+      .map((x) => [x.phase, x.status, x.summary.slice(0, 650)])
+    const messages = (parent.dialogue || [])
+      .filter((x) => x.actor === actor && ['answered', 'sent'].includes(x.status) && !x.broadcast)
+      .slice(-3)
+      .map((m) => [
+        m.text?.slice(0, 240),
+        m.annotations?.map((n) => n.annotation?.slice(0, 120)).slice(0, 3),
+        m.reply?.slice(0, 280),
+      ])
+    if (steps.length || messages.length)
+      result.push({ job: parent.id, goal: parent.goal.slice(0, 240), steps, messages })
+    if (result.length >= 3 || parent.id === resumedFrom) break
+  }
+  const first = path.at(-1) || job
+  const org = s.orgs.find((o) => o.id === job.org)
+  const origin = org?.dialogue?.find(
+    (m) => m.id === first.originMessage && m.next === first.id && m.conversation,
+  )
+  if (origin && !resumedFrom) {
+    const chat = org.dialogue
+      .filter(
+        (m) =>
+          m.conversation === origin.conversation &&
+          m.actor === actor &&
+          m.sequence < origin.sequence &&
+          m.status === 'answered',
+      )
+      .slice(-3)
+      .map((m) => [m.text?.slice(0, 260), m.reply?.slice(0, 300)])
+    if (chat.length) result.push({ chat })
+  }
+  while (result.length > 1 && JSON.stringify(result).length > 4800) result.pop()
+  return result.length ? result : undefined
+}
+
+// A snapshot is resumable only at the tip of this exact branch. A changed authorization,
+// missing link, role switch, newer sibling or untracked legacy turn must not enter it.
+export function previousSession(state, job, actor) {
+  if (!job.contextKey || job.kind !== 'work') return
+  const source = ancestors(state.jobs, job).find((x) => x.sessions?.some((t) => t.actor === actor))
+  if (!source || source.contextKey !== job.contextKey || !['done', 'blocked'].includes(source.status))
+    return
+  const session = source.sessions.find((t) => t.actor === actor)
+  if (
+    session.root !== rootId(state.jobs, job) ||
+    session.status !== 'archived' ||
+    !session.threadId ||
+    !session.turnIds?.length ||
+    session.turnIds.length !== session.turns
+  )
+    return
+  const visible = state.orgs.find((o) => o.id === job.org)?.sources || []
+  if (
+    !session.sources ||
+    session.sources.length !== visible.length ||
+    !session.sources.every((id) => visible.some((t) => t.id === id))
+  )
+    return
+  if (
+    state.jobs.some(
+      (j) =>
+        j.id !== source.id &&
+        j.sessions?.some(
+          (t) =>
+            t.threadId === session.threadId &&
+            (t.actor !== actor || j.org !== job.org || t.resumedFrom === source.id),
+        ),
+    )
+  )
+    return
+  return { source: source.id, session }
+}

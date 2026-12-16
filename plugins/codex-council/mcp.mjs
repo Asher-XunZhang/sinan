@@ -4,10 +4,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 const url = 'http://127.0.0.1:' + (process.env.COUNCIL_PORT || 47831)
-const uri = 'ui://sinan/council-0.7.0.html'
+const uri = 'ui://sinan/council-0.8.0.html'
 const mimeType = 'text/html;profile=mcp-app'
 const headers = { 'x-council': '1' }
-const version = '0.7.0'
+const version = '0.8.0'
 const resource = { uri, name: '司南 · 组织控制台', mimeType }
 const ro = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const tools = [
@@ -69,6 +69,26 @@ const tools = [
       additionalProperties: false,
     },
     annotations: { ...ro, readOnlyHint: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'council_workspace',
+    description: 'Read project files and recent command activity for the console.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        org: { type: 'string' },
+        job: { type: 'string' },
+        project: { type: 'string' },
+        view: { type: 'string', enum: ['folder', 'file', 'activity'] },
+        path: { type: 'string' },
+        offset: { type: 'integer' },
+        since: { type: 'integer' },
+      },
+      required: ['org', 'view'],
+      additionalProperties: false,
+    },
+    annotations: ro,
     _meta: { ui: { visibility: ['app'] } },
   },
   {
@@ -191,7 +211,7 @@ async function call({ name, arguments: args = {} }) {
           : args
   if (endpoint === 'action' && !body?.type) throw Error('请选择操作。')
   const res = await fetch(url + '/api/' + endpoint, {
-    signal: AbortSignal.timeout(['threads', 'dialogue'].includes(endpoint) ? 35000 : 10000),
+    signal: AbortSignal.timeout(['threads', 'dialogue', 'workspace'].includes(endpoint) ? 35000 : 10000),
     headers: {
       ...headers,
       'Content-Type': 'application/json',

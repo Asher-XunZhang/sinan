@@ -1,3 +1,6 @@
+import { branch } from '../plugins/codex-council/lib/lineage.mjs'
+import { FileChips, useUploads } from './uploads'
+import { Assignment, Workspace, WorkspaceButton } from './workspace'
 import { HistoryBrowser, recordLabel, DeleteRecord } from './history'
 import { timeline } from './history.mjs'
 import { Usage } from './usage'
@@ -12,6 +15,7 @@ import {
   MessagesSquare,
   Send,
   PanelLeft,
+  Pencil,
   Square,
   FileText,
   Users,
@@ -130,19 +134,6 @@ function Meeting({ entry }) {
     </article>
   )
 }
-export function Assignment({ choice }) {
-  return (
-    <p className="assignment">
-      <strong>
-        {choice.from === choice.to
-          ? choice.toTitle + (choice.team ? ' · 安排团队' : ' · 自行执行')
-          : choice.fromTitle + ' → ' + choice.toTitle}
-      </strong>{' '}
-      {choice.team && choice.from !== choice.to ? '安排团队 · ' : ''}
-      {choice.reason}
-    </p>
-  )
-}
 function RoutingFeedback({ j, act, select, jobs }) {
   const [note, edit] = useState(j.routingFeedback?.note || '')
   const previousKind = j.routingFeedback?.kind || 'note'
@@ -233,82 +224,17 @@ function RoutingFeedback({ j, act, select, jobs }) {
     </details>
   )
 }
-function TaskBar({ root, current, linked, hint, select, feed }) {
-  const [expanded, toggle] = useState(false)
-  const tasks = [...linked.values()].reverse()
-  if (root) tasks.push(root)
-  const name = current.projectName || '组织复盘'
-  return (
-    <section
-      className="task-bar"
-      aria-label="当前对话的任务"
-      onKeyDown={(e) => {
-        if (expanded && e.key === 'Escape') {
-          toggle(false)
-          e.currentTarget.querySelector('button').focus()
-        }
-      }}
-    >
-      <button
-        type="button"
-        className="task-toggle"
-        aria-expanded={expanded}
-        onClick={() => toggle(!expanded)}
-      >
-        <span>
-          <strong>
-            {name} · {statuses[current.status]}
-          </strong>
-          <span title={current.goal}>{current.goal}</span>
-        </span>
-        <small>{hint || '查看执行记录'}</small>
-        <ChevronRight />
-      </button>
-      {expanded && (
-        <div className="task-list">
-          {tasks.map((task) => {
-            const report = task.steps.findLast((x) => x.phase === 'report')?.summary
-            return (
-              <article key={task.id}>
-                <small>
-                  {fmt(task.created)} · {task.projectName || '组织复盘'} · {statuses[task.status]}
-                </small>
-                <p>{task.goal}</p>
-                {task.assignment && <Assignment choice={task.assignment} />}
-                {task.live?.length > 0 && (
-                  <small>{task.live.map((x) => x.role + ' · ' + stage(x)).join('、')}</small>
-                )}
-                {(report || task.message) && (
-                  <details>
-                    <summary>查看结果</summary>
-                    <Reply>{report || task.message}</Reply>
-                  </details>
-                )}
-                <button
-                  type="button"
-                  className="textlink"
-                  onClick={() => {
-                    toggle(false)
-                    if (task === root) feed.current?.scrollTo(0, 0)
-                    else select(task.id)
-                  }}
-                >
-                  {task === root ? '回到任务开头' : '查看执行记录'}
-                  <ChevronRight />
-                </button>
-              </article>
-            )
-          })}
-        </div>
-      )}
-    </section>
-  )
-}
-
 function Conversation({
+  fileDrafts,
+  panel,
+  setPanel,
+  requests,
   config,
   o,
   j,
+  path,
+  choose,
+  roles,
   jobs,
   role,
   act,
@@ -349,39 +275,26 @@ function Conversation({
     } catch {}
   }, [text, notes])
   const actor = role.id
+  // Recipient switches only filter the timeline. They never change which work receives an order.
+  const current = path.at(-1)
+  const linked = new Map(path.map((x) => [x.id, x]))
+  const owners = new Map(path.flatMap((x) => (x.dialogue || []).map((m) => [m.id, x])))
   const messages = dialogue.filter((m) =>
     group
-      ? includes(m) && (m.kind === 'order' || m.kind === 'message')
+      ? owners.get(m.id) === current && includes(m) && (m.kind === 'order' || m.kind === 'message')
       : all
-        ? m.kind === 'team'
+        ? owners.get(m.id) === current && m.kind === 'team'
         : m.actor === actor && m.kind !== 'team',
   )
-  // Follow only work actually dispatched by this conversation and recipient.
-  // Keep the original scope and draft while the work runs in its own session.
-  const linked = new Map()
-  const owners = new Map()
-  let current = j
-  if (!all) {
-    const byId = new Map(jobs.map((x) => [x.id, x]))
-    for (const m of messages) {
-      const child = m.route === 'assign' && byId.get(m.next)
-      if (!child || child.org !== o.id || child.originMessage !== m.id || linked.has(child.id)) continue
-      linked.set(child.id, child)
-      current = child
-      for (const row of child.dialogue || []) {
-        if (row.actor !== actor || row.kind === 'team') continue
-        messages.push(row)
-        owners.set(row.id, child)
-      }
-    }
-  }
   const job = current?.id,
     live = current?.live?.find((x) => x.actor === actor)
   const active = current && ['running', 'queued'].includes(current.status)
   const manager = o.roles.find((r) => r.id === actor)?.canManageOrg
-  const canDirect = all ? active : canReceive(current, actor)
+  const editableRole = !all && o.roles.find((r) => r.id === actor)
+  const canDirect = all ? active && !current.outcome : canReceive(current, actor)
   const follow = !all && continuationProject(o, current, actor, projects)
   const composer = useRef()
+  const uploads = useUploads(fileDrafts, draftKey, busy || (all && !canDirect), composer)
   const hint =
     group && active
       ? group.length
@@ -391,13 +304,15 @@ function Conversation({
         ? all
           ? '由' + chief.title + '判断并指挥相关岗位。明确要求整体换方案才会停止原任务。'
           : current !== j
-            ? '可直接补充要求，点此查看分工与进度。'
+            ? '可直接补充要求，新消息会发给当前任务。'
             : manager
               ? '可询问、调整当前工作或明确要求调整架构。'
               : '直接提问或说明你希望调整的工作。'
         : current
           ? active
-            ? '执行阶段已结束。'
+            ? follow
+              ? '执行已结束，正在复盘。可在这里继续交办，后续任务会排队等待复盘结束。'
+              : '执行阶段已结束。'
             : '此任务' +
               statuses[current.status] +
               '。' +
@@ -413,10 +328,17 @@ function Conversation({
   const session = j?.sessions?.find((x) => x.actor === actor)
   const feed = useRef()
   const entries = [
-    ...(j?.steps || [])
-      .filter((x) => includes(x) && (!all || x.phase !== 'coordinate'))
-      .map((x) => ({ ...x, at: x.at || j.started || j.created })),
-    ...(j?.updates || []).filter(includes),
+    ...path.flatMap((node) => [
+      ...(!all && node !== j ? [{ boundary: node, at: node.created }] : []),
+      ...node.steps
+        .filter((x) => includes(x) && (!all || (node === current && x.phase !== 'coordinate')))
+        .map((x) => ({ ...x, jobId: node.id, at: x.at || node.started || node.created })),
+      ...(node === current || (hit && !hit.kind)
+        ? (node.updates || []).filter(
+            (x) => includes(x) && (node === current || (x.turnId === hit.turnId && x.at === hit.at)),
+          )
+        : []),
+    ]),
     ...messages,
   ].sort((a, b) => a.at - b.at)
   useEffect(() => {
@@ -439,15 +361,21 @@ function Conversation({
     busy ||
     (thinking && all && !group) ||
     !online ||
-    (!text.trim() && !notes.length) ||
+    (!text.trim() && !notes.length && (!uploads.files.length || all)) ||
     (all && !canDirect) ||
-    (group && (!group.length || group.some((id) => !canReceive(j, id))))
+    (group && (!group.length || group.some((id) => !canReceive(current, id))))
   async function send(e, immediate = false) {
     e.preventDefault()
     if (disabled) return
     wait(true)
-    const ok = await act(
-      group
+    const attachments = await uploads.encode()
+    if (attachments === false) {
+      wait(false)
+      return
+    }
+    const ok = await act({
+      uploads: attachments,
+      ...(group
         ? {
             type: 'batch',
             op: immediate ? 'directRole' : 'roleMessage',
@@ -455,7 +383,7 @@ function Conversation({
             annotations: notes,
             job,
             text,
-            turns: Object.fromEntries((j.live || []).map((x) => [x.actor, x.turnId])),
+            turns: Object.fromEntries((current.live || []).map((x) => [x.actor, x.turnId])),
           }
         : all
           ? { type: 'teamRequest', job, text, annotations: notes }
@@ -467,35 +395,72 @@ function Conversation({
               annotations: notes,
               conversation: job ? undefined : conversation,
               followUp: follow?.id || false,
-              turnId: live?.turnId,
-            },
-    )
+              turnId: current?.outcome ? undefined : live?.turnId,
+            }),
+    })
     if (ok) {
       write('')
       edit([])
+      uploads.clear()
       pinned.current = true
       if (!group) track(ok)
     }
     wait(false)
   }
-  return (
-    <section className="conversation">
+  const stageRef = useRef()
+  const trigger = useRef()
+  const [compact, narrow] = useState(() => innerWidth < 760)
+  const pending =
+    requests.some((x) => x.job === job && !!job) ||
+    current?.dialogue?.some((x) => x.status === 'confirming')
+  function closePanel() {
+    setPanel(null)
+    requestAnimationFrame(() => trigger.current?.focus())
+  }
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      narrow(entry.contentRect.width < 760)
+      if (pinned.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
+    })
+    observer.observe(stageRef.current)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (pinned.current) feed.current.scrollTop = feed.current.scrollHeight
+  }, [!!panel, panel?.big])
+  const overlay = !!panel && (compact || panel.big)
+  const roleState = live
+    ? stage(live)
+    : canDirect
+      ? '可接收指令'
+      : current?.projectName || (current ? '组织复盘' : '对话')
+  const chat = (
+    <section className="conversation" inert={overlay}>
       <div className="chat-head">
         <button className="icon" aria-label="切换角色列表" onClick={toggle}>
           <PanelLeft />
         </button>
         {all ? <Users /> : <Face r={role} />}
         <div>
-          <h2>{role.title}</h2>
+          <h2>
+            {editableRole ? (
+              <button
+                className="chat-edit-role"
+                type="button"
+                title="编辑角色"
+                aria-label="编辑角色"
+                disabled={!online}
+                onClick={() => open('edit', editableRole)}
+              >
+                <span>{role.title}</span>
+                <Pencil />
+              </button>
+            ) : (
+              role.title
+            )}
+          </h2>
           <small>
-            {live
-              ? stage(live)
-              : !all && current?.status === 'running' && !current.outcome
-                ? '可接收指令'
-                : current
-                  ? statuses[current.status]
-                  : '对话'}{' '}
-            · {all ? '当前任务团队' : role.model || 'Codex 默认'}
+            {roleState} · {all ? '当前任务团队' : role.model || 'Codex 默认'}
           </small>
         </div>
         {active && (
@@ -512,18 +477,8 @@ function Conversation({
             立即终止
           </button>
         )}
+        <WorkspaceButton {...{ trigger, current, pending, panel, setPanel, closePanel }} />
       </div>
-      {current && (
-        <TaskBar
-          key={current.id}
-          root={j}
-          current={current}
-          linked={linked}
-          hint={hint}
-          select={select}
-          feed={feed}
-        />
-      )}
       {!online && (
         <div role="status" className="task-ended">
           服务离线
@@ -610,9 +565,9 @@ function Conversation({
           )}
           {session && !j.study && <Records org={o.id} job={j.id} actor={actor} />}
           {all &&
-            j?.live?.filter(includes).map((x) => (
+            current?.live?.filter(includes).map((x) => (
               <p className="chat-running" key={x.key}>
-                {x.role} · {stage(x)} · {x.task || j.goal}
+                {x.role} · {stage(x)} · {x.task || current.goal}
               </p>
             ))}
           {!all && !entries.length && !live && (
@@ -623,7 +578,17 @@ function Conversation({
             </p>
           )}
           {entries.map((m, i) =>
-            m.kind ? (
+            m.boundary ? (
+              <details className="chat-run" key={m.boundary.id}>
+                <summary>
+                  {fmt(m.boundary.created)} · {statuses[m.boundary.status]} · {m.boundary.goal}
+                </summary>
+                <p>{m.boundary.goal}</p>
+                {m.boundary.sessions?.some((x) => x.actor === actor) && !m.boundary.study && (
+                  <Records org={o.id} job={m.boundary.id} actor={actor} />
+                )}
+              </details>
+            ) : m.kind ? (
               <React.Fragment key={m.id}>
                 <article data-match={!!hit?.id && m.id === hit.id} className={'mine ' + m.kind}>
                   <small>
@@ -644,6 +609,7 @@ function Conversation({
                               : '询问'}{' '}
                     · {fmt(m.at)}
                   </small>
+                  <FileChips files={m.files} />
                   <Annotations notes={m.annotations} />
                   <p>{m.command || m.text}</p>
                   <small>
@@ -659,11 +625,14 @@ function Conversation({
                   {m.kind === 'order' &&
                     !m.broadcast &&
                     !m.relay &&
-                    j?.dialogue.some((x) => x.notice === (m.group || m.id)) && (
+                    owners.get(m.id)?.dialogue.some((x) => x.notice === (m.group || m.id)) && (
                       <details>
                         <summary>知会与后续安排</summary>
-                        {j.dialogue
-                          .filter((x) => x.notice === (m.group || m.id) || x.relay === (m.group || m.id))
+                        {owners
+                          .get(m.id)
+                          .dialogue.filter(
+                            (x) => x.notice === (m.group || m.id) || x.relay === (m.group || m.id),
+                          )
                           .map((x) => (
                             <p key={x.id}>
                               {x.notice ? '知会' : x.chief + '转交'} · {x.role} · {labels[x.status]}
@@ -675,9 +644,7 @@ function Conversation({
                   {['waiting', 'thinking'].includes(m.status) && !m.broadcast && (
                     <button
                       className="textlink"
-                      onClick={() =>
-                        act({ type: 'withdraw', job: owners.get(m.id)?.id || j?.id, id: m.id })
-                      }
+                      onClick={() => act({ type: 'withdraw', job: owners.get(m.id)?.id, id: m.id })}
                     >
                       <Square />
                       {m.status === 'thinking' ? '停止生成' : '撤回指令'}
@@ -742,7 +709,7 @@ function Conversation({
                           </small>
                         </div>
                       ))}
-                      {j?.status === 'blocked' && m.reply.includes('立即终止') && (
+                      {owners.get(m.id)?.status === 'blocked' && m.reply.includes('立即终止') && (
                         <small className="issue">当前任务已结束，无需再点击终止。</small>
                       )}
                     </div>
@@ -755,11 +722,12 @@ function Conversation({
                             <Reply>{x.instruction}</Reply>
                           </div>
                         ))}
-                        {j.dialogue.some((x) => x.broadcast === m.id) && (
+                        {owners.get(m.id).dialogue.some((x) => x.broadcast === m.id) && (
                           <details>
                             <summary>查看各岗位送达情况</summary>
-                            {j.dialogue
-                              .filter((x) => x.broadcast === m.id)
+                            {owners
+                              .get(m.id)
+                              .dialogue.filter((x) => x.broadcast === m.id)
                               .map((x) => (
                                 <p key={x.id}>
                                   {x.role} · {x.agreement ? '会议结论' : '团队指令'} · {labels[x.status]}
@@ -770,28 +738,55 @@ function Conversation({
                       </div>
                     )}
                     {follow &&
+                      owners.get(m.id) === current &&
                       m === messages.at(-1) &&
                       m.kind === 'message' &&
                       m.active === false &&
                       m.route === 'answer' &&
                       !m.next && (
-                        <button
-                          type="button"
-                          className="textlink"
-                          disabled={!!text || !!notes.length || busy}
-                          title="将原消息放回输入框，修改后再发送"
-                          onClick={() => {
-                            write(m.text)
-                            edit(m.annotations || [])
-                            composer.current?.focus()
-                          }}
-                        >
-                          重新编辑
-                        </button>
+                        <div className="inline">
+                          {m.annotations?.some((n) => n.annotation.trim()) && (
+                            <button
+                              type="button"
+                              className="textlink"
+                              disabled={!!text || !!notes.length || !!uploads.files.length || busy}
+                              title="将修改要求放入输入框，核对后发送"
+                              onClick={() => {
+                                uploads.restore(m)
+                                edit(m.annotations)
+                                write(
+                                  '请按批注修改对应内容并验证，只处理本次批注。\n参考建议（仅作背景）：' +
+                                    m.reply.slice(0, 1500),
+                                )
+                                composer.current?.focus()
+                              }}
+                            >
+                              按批注修改
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="textlink"
+                            disabled={!!text || !!notes.length || !!uploads.files.length || busy}
+                            title="将原消息放回输入框，修改后再发送"
+                            onClick={() => {
+                              write(m.text)
+                              uploads.restore(m)
+                              edit(m.annotations || [])
+                              composer.current?.focus()
+                            }}
+                          >
+                            重新编辑
+                          </button>
+                        </div>
                       )}
                     {m.next && m.route && !linked.has(m.next) && (
                       <button className="textlink" onClick={() => select(m.next)}>
-                        {m.route === 'structure' ? '查看架构调整' : '查看新任务'}
+                        {m.route === 'structure'
+                          ? '查看架构调整'
+                          : m.route === 'audit'
+                            ? '查看组织讨论'
+                            : '查看新任务'}
                       </button>
                     )}
                     {m.decision === 'append' && m.next && (
@@ -829,7 +824,7 @@ function Conversation({
                 ) : (
                   <div
                     data-response={m.turnId || [m.actor, m.at, i].join('-')}
-                    data-turn={m.turnId || j?.id}
+                    data-turn={m.turnId || m.jobId}
                   >
                     <Reply>{m.summary || m.text}</Reply>
                   </div>
@@ -844,7 +839,7 @@ function Conversation({
             ),
           )}
           <LiveSteps j={current} includes={includes} />
-          {role === team && j?.meetings?.map((m) => <Meeting key={m.id} entry={m} />)}
+          {role === team && current?.meetings?.map((m) => <Meeting key={m.id} entry={m} />)}
           {live && (
             <p className="chat-running">
               {stage(live)} · {live.task || current.goal}
@@ -853,7 +848,8 @@ function Conversation({
         </div>
       </div>
       <div className="chat-bottom">
-        <form className="chat-width" onSubmit={send}>
+        <form className="chat-width" onSubmit={send} {...uploads.handlers}>
+          {uploads.chips}
           <AnnotationDrafts {...{ feed, notes, edit }} />
           <textarea
             ref={composer}
@@ -884,10 +880,18 @@ function Conversation({
             }}
           />
           <div className="between">
-            <SendKey {...{ config, act }} />
+            <div className="chat-tools">
+              {uploads.button}
+              <SendKey {...{ config, act }} />
+            </div>
             <div className="inline">
               {canDirect && (!all || group) && (
-                <button type="button" className="btn" disabled={disabled} onClick={(e) => send(e, true)}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={disabled || (!text.trim() && !notes.length)}
+                  onClick={(e) => send(e, true)}
+                >
                   立即下发
                 </button>
               )}
@@ -907,9 +911,40 @@ function Conversation({
       </div>
     </section>
   )
+  return (
+    <div className="chat-stage" ref={stageRef}>
+      {chat}
+      {panel && (
+        <Workspace
+          key={job || 'empty'}
+          root={j}
+          org={o.id}
+          {...{
+            panel,
+            setPanel,
+            compact,
+            closePanel,
+            current,
+            linked,
+            actor,
+            roles,
+            choose,
+            hint,
+            select,
+            feed,
+            projects,
+            pending,
+            online,
+          }}
+        />
+      )}
+    </div>
+  )
 }
 
-export function Dialogue({ config, o, jobs, projects, act, online, initial, open }) {
+export function Dialogue({ requests = [], config, o, jobs, projects, act, online, initial, open }) {
+  const [panel, setPanel] = useState(null)
+  const fileDrafts = useRef(new Map())
   const [scope, setScope] = useState(
     () =>
       (initial?.job ??
@@ -921,7 +956,7 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
   const [actor, pick] = useState(initial?.actor),
     [query, search] = useState('')
   const [show, expand] = useState(() => innerWidth > 720)
-  const j = jobs.find((x) => x.id === scope)
+  const selectedJob = jobs.find((x) => x.id === scope)
   const [browser, browse] = useState(false)
   const [hit, locate] = useState(null)
   const records = timeline(o, jobs)
@@ -931,12 +966,24 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
     if (!selected && previous.current === scope) clearScope()
     previous.current = selected?.id
   }, [scope, selected?.id])
-  const conversation = j || scope === 'legacy' ? undefined : scope
-  const dialogue = j ? j.dialogue || [] : (o.dialogue || []).filter((m) => m.conversation === conversation)
+  const conversation = selectedJob || scope === 'legacy' ? undefined : scope
+  const source = selectedJob ? [] : (o.dialogue || []).filter((m) => m.conversation === conversation)
+  const path = branch(jobs, selectedJob, source, o.id)
+  const j = path.at(-1)
+  const first = path[0]
+  const origin =
+    selectedJob &&
+    first &&
+    o.dialogue?.find((m) => m.id === first.originMessage && m.next === first.id && m.conversation)
+  const dialogue = [
+    ...(origin ? o.dialogue.filter((m) => m.conversation === origin.conversation) : source),
+    ...path.flatMap((x) => x.dialogue || []),
+  ]
   function select(id, actorId, entry) {
     locate(entry ? { ...entry } : null)
     const task = jobs.find((x) => x.id === id)
     setScope(id)
+    if (!task) setPanel(null)
     setBatch(null)
     search('')
     pick(
@@ -949,7 +996,10 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
   }
   const roles = new Map((j?.snapshot || o.roles).map((r) => [r.id, r]))
   const participants = new Set()
-  for (const entry of [...(j?.live || []), ...(j?.sessions || []), ...(j?.steps || []), ...dialogue]) {
+  for (const entry of [
+    ...path.flatMap((t) => [...(t.live || []), ...(t.sessions || []), ...t.steps]),
+    ...dialogue,
+  ]) {
     if (!entry.actor) continue
     participants.add(entry.actor)
     if (!roles.has(entry.actor) && j)
@@ -996,6 +1046,7 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
     if (!group && current.id !== actor) pick(current.id)
   }, [current.id, actor])
   function clearScope() {
+    setPanel(null)
     setBatch(null)
     locate(null)
     setScope(crypto.randomUUID())
@@ -1153,10 +1204,18 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
       )}
       <AttachmentScope org={o.id} job={j?.id}>
         <Conversation
+          fileDrafts={fileDrafts}
           key={JSON.stringify([scope, current.id, current.members])}
           {...{
             o,
-            j,
+            j: selectedJob,
+            path,
+            roles,
+            choose: (id) => {
+              setBatch(null)
+              pick(id)
+              locate(null)
+            },
             jobs,
             dialogue,
             conversation,
@@ -1164,6 +1223,12 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
             projects,
             open,
             config,
+            panel,
+            setPanel: (next) => {
+              if (!next && innerWidth <= 720) expand(false)
+              setPanel(next)
+            },
+            requests,
             role: current,
             act,
             online,

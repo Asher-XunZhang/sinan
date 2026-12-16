@@ -13,7 +13,7 @@ const titles = {
   input: '需要你补充信息',
 }
 function Card({ entry: x, act, projects, close }) {
-  const [values, set] = useState([]),
+  const [values, set] = useState(x.suggestion ? [x.suggestion] : []),
     [project, pick] = useState(x.projectId || ''),
     [busy, wait] = useState(false)
   const business = x.kind === 'business'
@@ -89,13 +89,23 @@ function Card({ entry: x, act, projects, close }) {
                   <small>{option.description}</small>
                 </button>
               ))}
-              <input
-                aria-label={q.question}
-                maxLength={business ? 1000 : 4000}
-                value={values[i] || ''}
-                placeholder={q.options?.length ? '选择或填写答案' : '填写答案'}
-                onChange={(e) => update(e.target.value)}
-              />
+              {x.suggestion ? (
+                <textarea
+                  aria-label={q.question}
+                  rows={3}
+                  maxLength={1000}
+                  value={values[i] || ''}
+                  onChange={(e) => update(e.target.value)}
+                />
+              ) : (
+                <input
+                  aria-label={q.question}
+                  maxLength={business ? 1000 : 4000}
+                  value={values[i] || ''}
+                  placeholder={q.options?.length ? '选择或填写答案' : '填写答案'}
+                  onChange={(e) => update(e.target.value)}
+                />
+              )}
             </fieldset>
           )
         })}
@@ -156,8 +166,12 @@ export function Requests({ state, act }) {
           actor: m.actor,
           assignment: m.assignment,
           active: m.active,
-          goal: [m.text, ...(m.annotations || []).map((x) => x.annotation)].join('\n'),
-          reason: m.reply,
+          goal: [
+            m.text,
+            ...(m.annotations || []).map((x) => '「' + x.text.slice(0, 180) + '」 ' + x.annotation),
+          ].join('\n'),
+          suggestion: m.suggestion,
+          reason: m.suggestion ? undefined : m.reply,
           questions: m.questions.map((question) => ({ question })),
           projectId: m.project,
         })

@@ -33,10 +33,6 @@ export async function execute(store, id, stage, broker, signal) {
       (x) =>
         x.id === j.followUp && x.org === j.org && x.project === j.project && x.directory === j.directory,
     )
-  const recent = s.jobs
-    .filter((x) => x.org === o.id && x.project === p.id && ['done', 'blocked'].includes(x.status))
-    .slice(0, 3)
-    .map((x) => [x.goal.slice(0, 120), x.status, x.id])
   const context = (actor) => {
     const repeated = latest(store, id).some(
       (x) =>
@@ -56,7 +52,6 @@ export async function execute(store, id, stage, broker, signal) {
       优先级: priorityNames[j.priority ?? 1],
       截止: j.deadline ? new Date(j.deadline).toISOString() : null,
       阻塞其他工作: j.blocking,
-      近期任务索引: repeated || !recent.length ? undefined : recent,
       允许写入: j.write,
     })
   }

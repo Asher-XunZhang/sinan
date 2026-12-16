@@ -1,5 +1,8 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
+const turnFile = (id) => join(process.env.COUNCIL_HOME || process.env.HOME, 'qa-turn-' + id)
 // A deterministic Codex app-server for the UI fixture. The first work turn
 // stays open until the original thread and turn receive a matching steer.
 if (!process.argv.includes('app-server')) process.exit(1)
@@ -49,18 +52,33 @@ for await (const line of createInterface({ input: process.stdin })) {
       })),
     })
   else if (method === 'thread/start') ok({ thread: { id: randomUUID() } })
+  else if (method === 'thread/resume') ok({ thread: { id: p.threadId } })
   else if (method === 'thread/turns/list')
     ok({
       data: [
         {
-          id: 'previous-turn',
+          id: existsSync(turnFile(p.threadId))
+            ? readFileSync(turnFile(p.threadId), 'utf8')
+            : 'previous-turn',
           status: 'completed',
-          items: [{ type: 'userMessage', content: [{ type: 'text', text: '核对交付标准' }] }],
+          items: [
+            { type: 'userMessage', content: [{ type: 'text', text: '核对交付标准' }] },
+            {
+              type: 'commandExecution',
+              id: 'run',
+              command: 'npm test',
+              aggregatedOutput: '归档测试已通过',
+              exitCode: 0,
+              durationMs: 145,
+              status: 'completed',
+            },
+          ],
         },
       ],
     })
   else if (method === 'turn/start') {
     const turnId = randomUUID()
+    if (process.env.COUNCIL_HOME) writeFileSync(turnFile(p.threadId), turnId)
     current.set(p.threadId, turnId)
     ok({ turn: { id: turnId } })
     if (p.outputSchema.properties.methods && !p.outputSchema.properties.roster) {
@@ -93,6 +111,17 @@ for await (const line of createInterface({ input: process.stdin })) {
           .find((x) => x.startsWith('资料 '))
           .slice(3),
       )
+      if (text === '检查本轮附件') {
+        const image = p.input.find((x) => x.type === 'localImage')
+        const ok =
+          image && p.input[1].text.includes('输入样本975') && p.input[1].text.includes('检查要求.txt')
+        finish(p.threadId, {
+          route: 'answer',
+          answer: ok ? '收到图像和检查要求' : '附件不完整',
+          evidence: '',
+        })
+        continue
+      }
       if (text.includes('先向我确认')) {
         finish(p.threadId, {
           route: 'confirm',
@@ -194,7 +223,32 @@ for await (const line of createInterface({ input: process.stdin })) {
           ? { checks: { mode: 'targeted', method: '核对变更与原件', verified: '文件内容一致', gaps: '' } }
           : {}),
       })
-    else
+    else {
+      const context = { threadId: p.threadId, turnId }
+      const command = {
+        type: 'commandExecution',
+        id: 'run',
+        command: 'npm test',
+        cwd: p.cwd,
+        status: 'inProgress',
+      }
+      emit({ method: 'item/started', params: { ...context, item: command } })
+      emit({
+        method: 'item/commandExecution/outputDelta',
+        params: { ...context, itemId: command.id, delta: '检查文档结构…' },
+      })
+      emit({
+        method: 'item/completed',
+        params: {
+          ...context,
+          item: {
+            type: 'fileChange',
+            id: 'patch',
+            status: 'completed',
+            changes: [{ path: '资料/检查 记录.txt', kind: { type: 'update' } }],
+          },
+        },
+      })
       emit({
         method: 'item/completed',
         params: {
@@ -203,6 +257,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           item: { phase: 'commentary', type: 'agentMessage', text: '正在准备交付' },
         },
       })
+    }
   } else if (method === 'turn/interrupt') {
     ok({})
     emit({

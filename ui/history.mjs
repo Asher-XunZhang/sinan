@@ -12,7 +12,8 @@ export function threads(messages = []) {
   return Array.from(groups, ([id, messages]) => ({
     id,
     messages,
-    title: id === 'legacy' ? '早期独立对话' : messages[0].text || '选文批注',
+    title:
+      id === 'legacy' ? '早期独立对话' : messages[0].text || messages[0].files?.[0]?.name || '选文批注',
     at: messages.reduce((max, m) => Math.max(max, time(m)), 0),
   }))
 }
@@ -47,6 +48,7 @@ export function findRecord(row, query) {
         x.role,
         x.order,
         x.error,
+        ...(x.files || []).map((f) => f.name),
         ...(x.annotations || []).flatMap((n) => [n.annotation, n.text]),
       ].find(contains)
       if (!text) continue

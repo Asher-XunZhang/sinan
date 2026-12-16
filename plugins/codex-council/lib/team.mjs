@@ -1,3 +1,4 @@
+import { incoming } from './uploads.mjs'
 import { annotated, needsConfirmation } from './annotations.mjs'
 import { check, item, followUp, log } from './domain.mjs'
 import { post } from './dialogue.mjs'
@@ -156,6 +157,7 @@ export function decideTeam(s, a, id, result, memory = { methods: [] }) {
     text: m.order,
     assignments: m.assignments,
     attendees,
+    files: m.files,
   }
   check(commandText(direction).length <= 8000, '团队指令过长，请分次安排。')
   const replace = decision === 'replace'
@@ -163,6 +165,7 @@ export function decideTeam(s, a, id, result, memory = { methods: [] }) {
   if (next) {
     m.next = next.id
     next.direction = direction
+    if (m.files) next.files = m.files
   }
   // Attribute each response method to its author on the job it actually affects.
   const target = next || j
@@ -225,6 +228,7 @@ export function decideTeam(s, a, id, result, memory = { methods: [] }) {
         job: j.id,
         actor: r.id,
         text: m.order,
+        [incoming]: decision === 'adjust' ? m.files : undefined,
         turnId: live?.turnId,
       })
       Object.assign(item(j.dialogue, mid), {

@@ -1,3 +1,4 @@
+import { incoming } from './uploads.mjs'
 import { annotated } from './annotations.mjs'
 import { uid } from './templates.mjs'
 import { item, followUp } from './domain.mjs'
@@ -118,6 +119,7 @@ export function relayOrders(s, j, role, turnId, requests) {
       job: j.id,
       actor: target.id,
       text: request.task,
+      [incoming]: source.files,
     })
     Object.assign(item(j.dialogue, mid), {
       relay: ref,
@@ -153,6 +155,7 @@ export function finishHandoffs(s, o, j) {
     try {
       const next = followUp(s, o, j, m.text, false)
       next.owner = r.id
+      if (m.files) next.files = m.files
       next.source = m.chief + '转交'
       m.next = next.id
       m.status = 'assigned'

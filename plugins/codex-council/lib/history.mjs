@@ -50,7 +50,7 @@ export async function withServer(fn, signal, { timeout = 30000, onClose, notify 
     })
   try {
     await rpc('initialize', {
-      clientInfo: { name: 'sinan_history', title: '司南 · 对话复盘', version: '0.7.0' },
+      clientInfo: { name: 'sinan_history', title: '司南 · 对话复盘', version: '0.8.0' },
       capabilities: { experimentalApi: true },
     })
     child.stdin.write(JSON.stringify({ method: 'initialized', params: {} }) + '\n')
@@ -80,7 +80,7 @@ export async function listThreads({ search, cursor }) {
     nextCursor,
   }
 }
-function redact(value) {
+export function redact(value) {
   return value
     .replace(
       /((?:登录|登陆|账号|密码|凭据|login|credentials?)\s*[:：]?\s*)```[\s\S]*?(?:```|$)/gi,
@@ -90,18 +90,39 @@ function redact(value) {
     .replace(/((?:password|api[_-]?key|token|secret|密码)\s*[:：=]\s*)\S+/gi, '$1[已略去]')
     .replaceAll(homedir(), '~')
 }
+// When a role resumes its Codex thread, only expose turns owned by the selected execution.
+export async function executionTurns(rpc, session, cursor) {
+  const seen = new Set()
+  const owned = session.turnIds && new Set(session.turnIds)
+  const data = []
+  let nextCursor = cursor || null
+  do {
+    check(!seen.has(nextCursor), '会话分页位置重复。')
+    seen.add(nextCursor)
+    const page = await rpc('thread/turns/list', {
+      threadId: session.threadId,
+      limit: 6,
+      sortDirection: 'desc',
+      itemsView: 'full',
+      cursor: nextCursor,
+    })
+    if (!owned) return page
+    data.push(...page.data.filter((row) => owned.has(row.id)))
+    nextCursor = data.some((row) => row.id === session.turnIds[0]) ? null : page.nextCursor
+  } while (!data.length && nextCursor)
+  return { data, nextCursor }
+}
+
 export async function roleHistory(s, a) {
   const { j } = recipient(s, a)
   const session = j?.sessions?.find((x) => x.actor === a.actor)
   check(session?.threadId && !j.study, '该角色没有可读取的持久会话。')
   return withServer(async (rpc) => {
-    const result = await rpc('thread/turns/list', {
-      threadId: session.threadId,
-      limit: 6,
-      sortDirection: 'desc',
-      itemsView: 'full',
-      cursor: typeof a.cursor === 'string' ? a.cursor.slice(0, 4096) : null,
-    })
+    const result = await executionTurns(
+      rpc,
+      session,
+      typeof a.cursor === 'string' ? a.cursor.slice(0, 4096) : null,
+    )
     const messages = []
     for (const turn of result.data.reverse()) {
       for (const i of turn.items || []) {

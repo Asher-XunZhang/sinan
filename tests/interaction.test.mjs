@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, mkdtemp, rm, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { cleanUploads, withUploads, userInput } from '../plugins/codex-council/lib/uploads.mjs'
 import { example, organization } from '../plugins/codex-council/lib/templates.mjs'
 import { randomUUID } from 'node:crypto'
-import { change, claim, finish, seed } from '../plugins/codex-council/lib/domain.mjs'
+import { change, claim, finish, seed, nextJob } from '../plugins/codex-council/lib/domain.mjs'
 import { steering } from '../plugins/codex-council/lib/steering.mjs'
 import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
 import { requestBroker } from '../plugins/codex-council/lib/requests.mjs'
@@ -915,4 +918,197 @@ test('read-only questions never enter the mutation or escalation path', async ()
   await q.ask(a, h.act(a))
   assert.equal(h.org().dialogue.at(-1).reply, '仅回答。')
   assert.equal(h.org().rulebook, undefined)
+})
+
+test('a delivery annotation during reflection can be approved and executed exactly once on the original project', () => {
+  for (const outcome of ['blocked', 'done']) {
+    const h = setup(),
+      job = h.start()
+    h.update((s) => {
+      s.jobs[0].outcome = outcome
+      s.jobs[0].live = [{ actor: h.worker.id, phase: 'reflect', turnId: 'transient' }]
+    })
+    const text = '--long-flag'
+    const a = {
+      type: 'roleMessage',
+      org: h.org().id,
+      actor: h.worker.id,
+      job,
+      followUp: h.project,
+      text: '',
+      annotations: [
+        {
+          text,
+          annotation: '名字太长了',
+          source: { messageId: 'test', bodyOffsets: { startOffset: 0, endOffset: text.length } },
+        },
+      ],
+    }
+    const id = h.act(a)
+    const m = h.job().dialogue.at(-1)
+    assert.equal(m.expectedTurn, undefined)
+    assert.equal(m.active, false)
+    assert.equal(m.followUp, job)
+    const routes = roleRequest(h.read(), h.org(), h.job(), m, {}).outputSchema.properties.route.enum
+    assert.ok(routes.includes('confirm') && routes.includes('assign') && !routes.includes('direct'))
+    h.update((s) =>
+      applyRoleReply(s, a, id, {
+        route: 'confirm',
+        answer: '改为 --short',
+        questions: [],
+        assignee: a.actor,
+        reason: '由原执行者验证',
+      }),
+    )
+    assert.equal(h.job().dialogue.at(-1).suggestion, '改为 --short')
+    assert.equal(h.read().jobs.length, 1)
+    const confirm = { type: 'confirmMessage', id, job, allow: true, values: ['改为 --brief 并验证'] }
+    assert.throws(() => h.act({ ...confirm, values: [] }), /填写/)
+    if (outcome === 'done') h.update((s) => finish(s, job, outcome))
+    h.act(confirm)
+    const successor = h.job()
+    assert.equal(successor.followUp, job)
+    assert.equal(successor.project, h.project)
+    assert.match(successor.goal, /--long-flag/)
+    assert.match(successor.goal, /--brief 并验证/)
+    assert.doesNotMatch(successor.goal, /--short/)
+    assert.throws(() => h.act(confirm), /已处理/)
+    if (outcome === 'blocked') {
+      assert.equal(nextJob(h.read()), undefined)
+      h.update((s) => finish(s, job, outcome))
+    }
+    assert.equal(nextJob(h.read()), successor.id)
+  }
+})
+
+test('uploads are scoped to the sender, reach Codex and the successor, and clean up after rollback or last reference', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'sinan-upload-'))
+  const prior = process.env.COUNCIL_HOME
+  process.env.COUNCIL_HOME = home
+  t.after(async () => {
+    if (prior === undefined) delete process.env.COUNCIL_HOME
+    else process.env.COUNCIL_HOME = prior
+    await rm(home, { recursive: true, force: true })
+  })
+  const h = setup(),
+    job = h.start()
+  h.update((s) => finish(s, job, 'blocked'))
+  const a = { org: h.org().id, job, actor: h.worker.id, type: 'roleMessage', text: '核对附件并验证' }
+  const file = { name: '说明.txt', base64: Buffer.from('样例正文').toString('base64') }
+  const image = { name: '图.png', base64: (await readFile('docs/media/app-icon.png')).toString('base64') }
+  const send = (uploads, props = {}) => {
+    const action = { ...a, ...props, uploads }
+    return withUploads(action, () => h.act(action), h.read())
+  }
+  assert.throws(() => send([{ ...file, name: '../../file' }]), /名称/)
+  assert.throws(() => send([{ ...file, base64: '@@' }]), /读取/)
+  assert.throws(() => send(Array(9).fill(file)), /8/)
+  assert.throws(() => send([file], { rev: -1 }), /组织/)
+  const list = () => readdir(join(home, 'uploads'))
+  assert.deepEqual(await list(), [])
+  const id = send([file, image])
+  const files = h.job().dialogue.at(-1).files
+  const ref = { message: id, id: files[0].id }
+  assert.throws(() => send([ref], { actor: h.chief.id }), /原附件/)
+  const resend = send([ref], { text: '' })
+  const m = h.job().dialogue.at(-1)
+  assert.deepEqual(roleRequest(h.read(), h.org(), h.job(), m, {}).outputSchema.properties.route.enum, [
+    'answer',
+  ])
+  h.update((s) => applyRoleReply(s, a, resend, { route: 'answer', answer: '收到' }))
+  h.update((s) =>
+    applyRoleReply(s, a, id, { route: 'assign', assignee: a.actor, reason: '原岗位', evidence: a.text }),
+  )
+  assert.deepEqual(h.job().files, files)
+  assert.doesNotMatch(JSON.stringify(h.read()), /样例正文|base64/)
+  const { input } = turnParams('t', { role: h.worker, prompt: '核对', files: h.job().files })
+  assert.equal(input[0].text, '核对')
+  assert.match(input[1].text, /样例正文/)
+  assert.equal(input[2].type, 'localImage')
+  assert.equal((await readFile(input[2].path)).toString('base64'), image.base64)
+  h.update((s) => {
+    s.jobs[1].dialogue = []
+  })
+  cleanUploads(h.read())
+  assert.equal((await list()).length, 2)
+  h.update((s) => {
+    s.jobs.shift()
+  })
+  cleanUploads(h.read())
+  assert.deepEqual(await list(), [])
+  assert.throws(() => userInput('核对', files), /丢失/)
+})
+
+test('office messages retain only user-specified scheduling for confirmed or direct project work', () => {
+  for (const confirm of [false, true]) {
+    const h = setup()
+    const conversation = randomUUID()
+    const schedule = { priority: 0, deadline: Date.now() + 600000, blocking: true }
+    const a = {
+      type: 'roleMessage',
+      org: h.org().id,
+      actor: h.chief.id,
+      conversation,
+      text: '请核对报告',
+      schedule,
+      project: confirm ? undefined : h.project,
+    }
+    const id = h.act(a)
+    h.update((s) =>
+      applyRoleReply(s, a, id, {
+        route: confirm ? 'confirm' : 'assign',
+        questions: [],
+        evidence: a.text,
+        assignee: h.worker.id,
+        reason: '核对报告',
+        priority: 2,
+      }),
+    )
+    if (confirm) h.act({ type: 'confirmMessage', id, project: h.project, allow: true, priority: 2 })
+    const j = h.job()
+    assert.equal(j.conversationRoot, conversation)
+    assert.equal(j.priority, 0)
+    assert.equal(j.blocking, true)
+    assert.equal(j.deadline, schedule.deadline)
+    assert.throws(() => h.act({ ...a, schedule: { deadline: 1 } }), /截止时间/)
+    assert.throws(() => h.act({ ...a, actor: h.ops.id }), /最高负责人/)
+  }
+})
+test('chief may convene an explicit organization discussion even with project selected, without project writes', () => {
+  const h = setup()
+  const a = {
+    type: 'roleMessage',
+    org: h.org().id,
+    actor: h.chief.id,
+    conversation: randomUUID(),
+    project: h.project,
+    text: '请召集组织讨论，审议近期交接效率',
+    schedule: { priority: 2, blocking: true },
+  }
+  const id = h.act(a)
+  assert.ok(
+    roleRequest(
+      h.read(),
+      h.org(),
+      null,
+      h.org().dialogue.at(-1),
+      {},
+    ).outputSchema.properties.route.enum.includes('audit'),
+  )
+  h.update((s) => applyRoleReply(s, a, id, { route: 'audit', evidence: a.text }))
+  assert.equal(h.job().kind, 'audit')
+  assert.equal(h.job().write, false)
+  assert.equal(h.job().project, undefined)
+  assert.equal(h.job().blocking, undefined)
+  const b = { ...a, actor: h.worker.id, schedule: undefined }
+  h.act(b)
+  assert.ok(
+    !roleRequest(
+      h.read(),
+      h.org(),
+      null,
+      h.org().dialogue.at(-1),
+      {},
+    ).outputSchema.properties.route.enum.includes('audit'),
+  )
 })

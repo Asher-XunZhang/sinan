@@ -76,7 +76,7 @@ export function steering(store, id, sessions, cwd, signal, run) {
     if (live) {
       for (const m of orders) {
         const completion = sessions
-          .steer(live, instruction(m))
+          .steer(live, instruction(m), m.files)
           .then(
             () => mark([m.id], live),
             (e) => mark([m.id], live, e),
@@ -101,6 +101,7 @@ export function steering(store, id, sessions, cwd, signal, run) {
         jobId: id,
         cwd,
         phase: 'coordinate',
+        files: orders.flatMap((m) => m.files || []),
         write: false,
         outputSchema,
         prompt: [

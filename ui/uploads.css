@@ -1,0 +1,72 @@
+.chat-tools,
+.chat-file,
+.chat-files {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-files {
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+.chat-file {
+  max-width: min(240px, 100%);
+  padding: 6px 9px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: #f7faf9;
+  font-size: 13px;
+}
+.chat-file > svg,
+.chat-file img {
+  flex: none;
+  width: 28px;
+  height: 32px;
+  color: var(--accent);
+  object-fit: cover;
+  border-radius: 4px;
+}
+.chat-file > div {
+  min-width: 0;
+}
+.chat-file b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-file small {
+  font-size: 11px;
+}
+.chat-file .icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+.chat-tools input[hidden] {
+  display: none;
+}
+.chat-tools .icon {
+  flex: none;
+}
+.chat-bottom .chat-tools .send-key {
+  max-width: 100%;
+}
+.chat-bottom .between {
+  flex-wrap: wrap;
+}
+.chat-bottom .between > .inline {
+  margin-left: auto;
+}
+.chat-bottom form[data-drop] {
+  border-color: var(--accent);
+  outline: 2px dashed var(--accent);
+  background: #f0faf7;
+}
+.chat-drop {
+  color: var(--accent);
+  text-align: center;
+  font-size: 14px;
+  pointer-events: none;
+}

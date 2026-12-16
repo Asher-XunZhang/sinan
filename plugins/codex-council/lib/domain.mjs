@@ -1,3 +1,5 @@
+import { rootId, linkExecution } from './lineage.mjs'
+import { incoming } from './uploads.mjs'
 import { contextKey, recordCollaboration, forecast } from './collaboration.mjs'
 import { validateRequest, grant } from './authority.mjs'
 import { updateRule } from './org-rules.mjs'
@@ -249,6 +251,7 @@ export function followUp(s, o, j, goal, replace) {
         }
   const next = addJob(s, o, {
     ...fields,
+    conversationRoot: rootId(s.jobs, j),
     kind: j.kind,
     owner: j.owner,
     goal: str(goal, 4000),
@@ -367,6 +370,7 @@ export function change(s, a, models) {
             actor,
             text: a.text,
             annotations: a.annotations,
+            [incoming]: a[incoming],
             turnId: a.turns?.[actor],
             group,
             targets: ids,
@@ -463,6 +467,7 @@ export function change(s, a, models) {
               actor: id,
               text: a.text,
               annotations: a.annotations,
+              [incoming]: a[incoming],
               turnId: a.turns?.[id],
             })
             Object.assign(item(item(s.jobs, a.job).dialogue, mid), { group, targets: ids })
@@ -743,6 +748,7 @@ export function claim(s, id) {
   check(j.status === 'queued', '重复领取。')
   Object.assign(j, { status: 'running', started: Date.now(), snapshot: structuredClone(o.roles) })
   if (j.kind === 'work') {
+    linkExecution(s.jobs, j)
     j.revision = o.rev
     assignTiming(o, j)
     const p = item(s.projects, j.project)

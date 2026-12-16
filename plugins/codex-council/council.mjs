@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { withUploads, cleanUploads } from './lib/uploads.mjs'
+import { workspace } from './lib/workspace.mjs'
 import { attachment } from './lib/attachment.mjs'
 import { presenter } from './lib/presentation.mjs'
 import { savePackage, previewYaml } from './lib/portable.mjs'
@@ -30,7 +32,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.7.0'
+const version = '0.8.0'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -47,6 +49,7 @@ async function serve() {
     queue = scheduler(db, home, undefined, models, undefined, undefined, requests),
     messages = questions(db, realpathSync(join(home, 'review')), undefined, queue),
     screen = presenter(db, home)
+  cleanUploads(db.read())
   const snapshot = () => {
     const s = db.read()
     const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
@@ -62,7 +65,7 @@ async function serve() {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' data:; frame-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https: http:; media-src 'self' data:; frame-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     )
     if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== url))
       return send(403, { error: '来源无效。' })
@@ -90,6 +93,7 @@ async function serve() {
         [
           '/api/action',
           '/api/dialogue',
+          '/api/workspace',
           '/api/attachment',
           '/api/replies',
           '/api/briefs',
@@ -111,13 +115,18 @@ async function serve() {
                 : req.url === '/api/import'
                   ? 16 * 1024 * 1024
                   : req.url === '/api/action'
-                    ? 1024 * 1024
+                    ? 17 * 1024 * 1024
                     : 32768),
             '内容过长。',
           )
         }
         const action =
           req.url === '/api/import' ? { type: 'importOrg', bundle: JSON.parse(body) } : JSON.parse(body)
+        if (req.url === '/api/action' && body.length > 1024 * 1024)
+          check(
+            action.uploads && JSON.stringify({ ...action, uploads: undefined }).length <= 1024 * 1024,
+            '内容过长。',
+          )
         if (req.url === '/api/replies') {
           check(
             db.read().orgs.some((o) => o.id === action.org),
@@ -150,6 +159,13 @@ async function serve() {
         if (req.url === '/api/briefs') return send(200, screen.lookup(action))
         if (req.url === '/api/threads') return send(200, await listThreads(action))
         if (req.url === '/api/attachment') return send(200, await attachment(db.read(), action))
+        if (req.url === '/api/workspace') {
+          const controller = new AbortController()
+          res.once('close', () => controller.abort())
+          const data = await workspace(db.read(), action, queue, controller.signal)
+          if (!res.destroyed) send(200, data)
+          return
+        }
         if (req.url === '/api/dialogue') return send(200, await roleHistory(db.read(), action))
         if (req.url === '/api/export')
           return send(200, { path: await savePackage(db.read(), action, models) })
@@ -168,7 +184,9 @@ async function serve() {
           if (action.type === 'batch') action.op = 'roleMessage'
           else action.type = 'roleMessage'
         }
-        const result = db.update((d) => change(d, action, models))
+        const result = withUploads(action, () => db.update((d) => change(d, action, models)), db.read())
+        if (['deleteConversation', 'deleteJob', 'removeOrg', 'removeOrgs'].includes(action.type))
+          cleanUploads(db.read())
         if (['askRole', 'roleMessage', 'teamRequest'].includes(action.type)) messages.ask(action, result)
         if (action.type === 'confirmMessage' && result?.actor) queue.deliver(action.job, result.actor)
         if (action.type === 'withdraw') messages.cancel(action.id)
@@ -209,6 +227,7 @@ async function serve() {
     for (const closeStream of streams) closeStream()
     await new Promise((resolve) => server.close(resolve))
     await Promise.all([account.stop(), queue.stop(), screen.stop(), messages.stop()])
+    cleanUploads(db.read())
     db.close()
   }
   process.on('SIGTERM', close)

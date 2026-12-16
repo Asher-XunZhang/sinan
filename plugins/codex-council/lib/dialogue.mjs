@@ -1,3 +1,5 @@
+import { roleTrail } from './lineage.mjs'
+import { incoming } from './uploads.mjs'
 import { assessConversation, consider, commitConversation } from './evolution.mjs'
 import { approachContext } from './methodology.mjs'
 import { edition, rulesContext } from './org-rules.mjs'
@@ -52,7 +54,9 @@ export function post(s, a) {
   check(a.rev === o.rev, '组织配置已更新，请刷新页面后重新操作。')
   const refs = annotations(a.annotations)
   check(
-    typeof a.text === 'string' && (a.text.trim() || refs?.length) && a.text.length <= 4000,
+    typeof a.text === 'string' &&
+      (a.text.trim() || refs?.length || (a[incoming]?.length && a.type === 'roleMessage')) &&
+      a.text.length <= 4000,
     '请填写 1 至 4000 个字符。',
   )
   const messages = (scope.dialogue ??= [])
@@ -70,6 +74,7 @@ export function post(s, a) {
     role: role.title,
     text: a.text.trim(),
     annotations: refs,
+    ...(a[incoming]?.length ? { files: a[incoming] } : {}),
     conversation: a.conversation,
     sequence: (scope.messageSeq = (scope.messageSeq || 0) + 1),
     at: Date.now(),
@@ -79,6 +84,17 @@ export function post(s, a) {
     kind: team ? 'team' : order ? 'order' : a.type === 'roleMessage' ? 'message' : 'ask',
   }
   if (m.kind === 'message') {
+    if (a.schedule) {
+      const { priority, deadline, blocking } = a.schedule
+      check(!j && !role.parent && !a.targets && !a.group, '仅限向最高负责人交办时设置排期。')
+      check(priority === undefined || [0, 1, 2].includes(priority), '请选择任务优先级。')
+      check(
+        deadline === undefined ||
+          (Number.isSafeInteger(deadline) && deadline > Date.now() && deadline < 8640000000000000),
+        '截止时间应晚于当前时间。',
+      )
+      m.schedule = { priority, deadline, blocking: blocking === true }
+    }
     const live = j?.live?.find((x) => x.actor === role.id)
     check(!a.turnId || a.turnId === live?.turnId, '角色轮次已变化，请核对进度。')
     const active = !!j && ['running', 'queued'].includes(j.status) && !j.outcome
@@ -92,7 +108,7 @@ export function post(s, a) {
       )
     Object.assign(m, {
       active,
-      expectedTurn: live?.turnId,
+      expectedTurn: active ? live?.turnId : undefined,
       project: a.project || follow?.id,
       followUp: follow && (!a.project || a.project === follow.id) ? j.id : undefined,
       group: a.group,
@@ -199,11 +215,13 @@ export function questions(store, root, open = taskSessions, queue) {
     if (question.status !== 'thinking' || controller.signal.aborted) return
     const context = {
       organization: o.name,
+      priorRoleHistory: roleTrail(state, j, role.id),
       role: role.title,
       duty: role.duty,
       task: j && {
         goal: j.goal,
-        status: j.status,
+        status: j.outcome || j.status,
+        reflecting: j.status === 'running' && !!j.outcome,
         project: j.projectName,
         live: j.live?.map(({ role, phase, task }) => ({ role, phase, task })),
         message: j.message,
@@ -216,7 +234,15 @@ export function questions(store, root, open = taskSessions, queue) {
       messages: thread
         .slice(0, thread.indexOf(question))
         .slice(-12)
-        .map(({ text, reply, kind, status }) => ({ text, reply, kind, status })),
+        .map(({ text, reply, kind, status, annotations }) => ({
+          text,
+          reply,
+          kind,
+          status,
+          notes: annotations
+            ?.map(({ text, annotation }) => [text.slice(0, 120), annotation.slice(0, 200)])
+            .slice(0, 4),
+        })),
     }
     const prompt =
       rulesContext(o) +
@@ -235,6 +261,7 @@ export function questions(store, root, open = taskSessions, queue) {
       const spec = {
         role,
         cwd: root,
+        files: question.files,
         write: false,
         prompt,
         outputSchema: {
@@ -261,7 +288,7 @@ export function questions(store, root, open = taskSessions, queue) {
       controller.signal.throwIfAborted()
       if (
         conversational &&
-        !['assign', 'direct', 'confirm'].includes(output.route) &&
+        !['assign', 'direct', 'confirm', 'audit'].includes(output.route) &&
         (!team || output.decision === 'answer')
       ) {
         let approvals

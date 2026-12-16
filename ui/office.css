@@ -1,0 +1,133 @@
+.intro.office-compose {
+  gap: 24px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.office-chief,
+.office-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.office-chief {
+  padding-top: 7px;
+}
+.office-compose form {
+  flex: 1 1 410px;
+  min-width: 0;
+  border: 1px solid #ccdcd9;
+  border-radius: 15px;
+  box-shadow: var(--shadow);
+  padding: 10px 13px;
+}
+.office-compose form:focus-within,
+.office-compose form[data-drop] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #08796712;
+}
+.office-compose form[data-drop] {
+  background: #edf9f5;
+}
+.office-compose textarea {
+  width: 100%;
+  display: block;
+  border: 0;
+  resize: none;
+  padding: 4px;
+  line-height: 1.6;
+  min-height: 54px;
+  max-height: 220px;
+  field-sizing: content;
+}
+.office-compose textarea:focus {
+  box-shadow: none;
+  outline: none;
+}
+.office-controls {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.office-controls .picker {
+  width: auto;
+  max-width: min(46%, 230px);
+  min-width: 0;
+  padding: 6px 9px;
+  min-height: 32px;
+  background: #f3f7f6;
+  border: none;
+  font-size: 13px;
+}
+.office-controls .primary {
+  margin-left: auto;
+}
+.office-controls .office-more {
+  gap: 5px;
+  color: var(--fg);
+  padding: 8px 5px;
+  font-size: 13px;
+}
+.office-controls .office-more[aria-expanded='true'],
+.office-controls .office-more:hover {
+  color: var(--accent);
+}
+.office-more svg {
+  width: 16px;
+  height: 16px;
+}
+.office-more[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.office-compose form small {
+  display: block;
+  line-height: 1.6;
+  margin: 6px 4px 0;
+  color: var(--fg);
+  font-size: 12px;
+}
+.office-compose form [role='alert'] {
+  color: #a54432;
+}
+#office-schedule {
+  margin-top: 12px;
+  padding: 12px 4px 2px;
+  border-top: 1px solid var(--line);
+}
+.office-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 188px), 1fr));
+  margin-bottom: 12px;
+}
+.office-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 500;
+}
+.office-fields input {
+  min-width: 0;
+  width: 100%;
+}
+@media (max-width: 560px) {
+  .intro.office-compose {
+    gap: 10px;
+    padding: 14px;
+  }
+  .office-chief {
+    padding: 0;
+  }
+  .office-controls .btn.primary {
+    padding: 6px 9px;
+  }
+  .office-controls .btn.primary svg,
+  .office-more svg:last-child {
+    display: none;
+  }
+  .office-controls .picker {
+    max-width: 40%;
+  }
+  .office-compose form {
+    padding: 8px;
+  }
+}

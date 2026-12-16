@@ -134,7 +134,8 @@ export function continuationProject(o, j, actor, projects) {
   if (
     j?.kind !== 'work' ||
     j.org !== o.id ||
-    !['done', 'blocked', 'failed', 'canceled'].includes(j.status) ||
+    (!['done', 'blocked', 'failed', 'canceled'].includes(j.status) &&
+      !(j.status === 'running' && ['done', 'blocked'].includes(j.outcome))) ||
     !o.roles.some((r) => r.id === actor)
   )
     return

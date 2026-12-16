@@ -269,82 +269,6 @@
   color: var(--accent);
   margin-right: 6px;
 }
-.task-bar {
-  background: #f7faf9;
-  border-bottom: 1px solid var(--line);
-  max-height: 38%;
-  overflow: auto;
-  flex: none;
-}
-.task-toggle {
-  width: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 12px;
-  row-gap: 2px;
-  padding: 9px clamp(14px, 3vw, 36px);
-  text-align: left;
-  color: var(--ink);
-  font-size: 13px;
-}
-.task-toggle:hover,
-.task-toggle[aria-expanded='true'] {
-  background: #edf5f3;
-}
-.task-toggle > span {
-  min-width: 0;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.task-toggle strong {
-  color: var(--accent);
-  border-left: 3px solid var(--accent);
-  padding-left: 8px;
-  max-width: 56%;
-  flex-shrink: 0;
-}
-.task-toggle strong,
-.task-toggle span span {
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.task-toggle small {
-  padding-left: 11px;
-  overflow-wrap: anywhere;
-  font-weight: 400;
-}
-.task-toggle svg {
-  grid-area: 1 / 2 / 3 / 3;
-  align-self: center;
-  color: var(--muted);
-  width: 16px;
-}
-.task-toggle[aria-expanded='true'] svg {
-  transform: rotate(90deg);
-}
-.task-list article {
-  border-top: 1px solid var(--line);
-  padding: 12px clamp(14px, 3vw, 36px);
-  overflow-wrap: anywhere;
-  font-size: 13px;
-}
-.task-list article > * + * {
-  margin-top: 6px;
-}
-.task-list article > small {
-  display: block;
-}
-.task-list .textlink {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.task-list summary {
-  cursor: pointer;
-  color: var(--accent);
-}
 @media (max-width: 720px) {
   .chat-side {
     position: absolute;
@@ -520,4 +444,28 @@
 .approval-trace p {
   margin: 6px 0 0;
   color: #425865;
+}
+
+.chat-edit-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  min-height: 26px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.chat-edit-role svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: #6b8190;
+}
+.chat-edit-role:is(:hover, :focus-visible),
+.chat-edit-role:is(:hover, :focus-visible) svg {
+  color: var(--accent);
 }

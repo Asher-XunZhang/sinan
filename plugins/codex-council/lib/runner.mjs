@@ -1,3 +1,4 @@
+import { rootId, previousSession, roleTrail } from './lineage.mjs'
 import { advice, evidence as fieldsOf, contextKey } from './collaboration.mjs'
 import { mayOrganize, seek } from './authority.mjs'
 import { approachContext, personalPrompt, saveApproach } from './methodology.mjs'
@@ -7,6 +8,7 @@ import { timingPrompt, timingResult } from './cadence.mjs'
 import { steering } from './steering.mjs'
 import { streamStep } from './replies.mjs'
 import { deliveryIssue } from './harness.mjs'
+import { taskActivity } from './workspace.mjs'
 import { taskSessions, codexEnvironment } from './sessions.mjs'
 import { instruction } from './dialogue.mjs'
 import { commandText } from './team.mjs'
@@ -528,6 +530,7 @@ export function scheduler(
     }
     const task = snapshotJob(store, id)
     const access = historyAccess(store, task.org, task.study)
+    entry.activity = taskActivity(task)
     const sessions = taskSessions(
       snapshotJob(store, id),
       realpathSync(empty),
@@ -542,6 +545,19 @@ export function scheduler(
       undefined,
       signal,
       access,
+      entry.activity.record,
+      (actor) => {
+        const s = store.read()
+        const o = item(s.orgs, task.org)
+        const previous = o.rev === task.revision ? previousSession(s, task, actor) : undefined
+        return {
+          root: rootId(s.jobs, task),
+          sources: (o.sources || []).map((t) => t.id),
+          previous,
+          trail: roleTrail(s, task, actor),
+          messages: previous ? roleTrail(s, task, actor, previous.source) : undefined,
+        }
+      },
     )
     const inbox = steering(store, id, sessions, realpathSync(empty), signal, run)
     entry.deliver = inbox.deliver
@@ -821,6 +837,13 @@ export function scheduler(
               spec.prompt += '\n' + commandText(command)
           }
         spec.prompt += orders.map(instruction).join('')
+        if (!reflecting) {
+          spec.files = [
+            ...(latest.files || []),
+            ...(latest.directive?.files || []),
+            ...orders.flatMap((m) => m.files || []),
+          ]
+        }
         if (
           !reflecting &&
           latest.agreement &&
@@ -1255,6 +1278,7 @@ export function scheduler(
   }
   return {
     tick,
+    activity: (id) => active.get(id)?.activity,
     deliver: (id, actor) => active.get(id)?.deliver?.(actor),
     convene: (id) => active.get(id)?.convene?.(),
     cancel: (id) => active.get(id)?.controller.abort(),
