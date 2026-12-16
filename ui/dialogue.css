@@ -450,3 +450,21 @@
 .routing-feedback .inline {
   justify-content: flex-end;
 }
+.approval-trace {
+  margin-block: 14px;
+  padding: 10px 14px;
+  background: #f4f8f8;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.approval-trace summary {
+  color: #086b5e;
+  cursor: pointer;
+  font-weight: 550;
+}
+.approval-trace p {
+  margin: 6px 0 0;
+  color: #425865;
+}

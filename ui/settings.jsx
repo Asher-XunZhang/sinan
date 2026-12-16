@@ -1,3 +1,5 @@
+import { ruleEditor } from '../plugins/codex-council/lib/relations.mjs'
+import { ruleOutcome } from './permissions'
 import { threads } from './history.mjs'
 import { Picker } from './picker'
 import React, { useState, useEffect, useRef } from 'react'
@@ -247,6 +249,20 @@ function Records({ o, jobs, save, history, open }) {
           const b = o.books?.[r.id]
           if (!b) return []
           return [
+            ...(b.methodology
+              ? [
+                  [
+                    r.title + ' · 方法论',
+                    b.methodology.text,
+                    {
+                      kind: 'methodology',
+                      actor: r.id,
+                      version: b.methodology.version,
+                      updated: b.methodology.updated,
+                    },
+                  ],
+                ]
+              : []),
             ...b.methods.map((m) => [
               r.title + ' · Skill',
               m.how,
@@ -418,6 +434,8 @@ function Composer({ config, act }) {
   )
 }
 function OrganizationRules({ o, act }) {
+  const owner = ruleEditor(o),
+    review = o.lastRuleReview
   const [draft, edit] = useState(null),
     [busy, wait] = useState(false)
   async function save(a) {
@@ -435,6 +453,18 @@ function OrganizationRules({ o, act }) {
       <p>
         只在本组织内共享。已启用的规则会随新的对话与任务步骤发给角色。规则不改变项目权限、组织模板和个人手册。
       </p>
+      <p>
+        <b>{owner ? '复盘维护人 · ' + owner.title : '尚未授权规则维护人'}</b>
+        <br />
+        全员共读一份正文。编辑角色时可授予「管理组织规则」。复盘由层级最高的授权者维护，同级按成员顺序选择一人。缺席时可能增加一次只读模型调用。对话中若缺少管理权，可沿直属关系逐级申请。上级只能授予自己持有的权限，可限本次或长期有效。
+      </p>
+      {review && (
+        <p>
+          上次复盘 · {review.role} · {ruleOutcome(review)}
+          <br />
+          {review.reason}
+        </p>
+      )}
       {draft ? (
         <form
           className="rule-form"
@@ -448,7 +478,7 @@ function OrganizationRules({ o, act }) {
             <textarea
               autoFocus
               rows={5}
-              maxLength={1000}
+              maxLength={6000}
               value={draft.text}
               onChange={(e) => edit({ ...draft, text: e.target.value })}
               placeholder="说明适用场景、各自职责与例外情况"
@@ -464,16 +494,24 @@ function OrganizationRules({ o, act }) {
           </div>
         </form>
       ) : (
-        <button className="btn" onClick={() => edit({ op: 'add', text: '' })} disabled={busy}>
-          添加规则
-        </button>
+        !o.rulebook && (
+          <button
+            className="btn"
+            onClick={() => edit({ op: 'add', text: '', version: o.ruleRevision || '' })}
+            disabled={busy}
+          >
+            添加规则
+          </button>
+        )
       )}
-      {(o.rules || []).map(({ id, version, text, enabled, source, updated }) => (
+      {(!draft && o.rulebook ? [o.rulebook] : []).map(({ id, version, text, enabled, source, updated }) => (
         <div key={id} className="pref-rule">
           <div className="between">
             <small>
-              {source ? '来自' + source.role + '的对话 · ' + fmt(source.at) : '手动添加'} · 更新于{' '}
-              {fmt(updated)}
+              {source?.role
+                ? source.role + (source.kind === 'review' ? ' · 复盘' : ' · 对话') + ' · ' + fmt(source.at)
+                : '手动编辑'}{' '}
+              · 更新于 {fmt(updated)}
             </small>
             <label>
               <input
@@ -506,8 +544,14 @@ function OrganizationRules({ o, act }) {
           </div>
         </div>
       ))}
-      {!o.rules?.length && !draft && (
-        <p>还没有共同规则。也可以在独立对话中明确要求角色将一条约定写入组织规则。</p>
+      {o.rulebook?.pausedText && (
+        <details>
+          <summary>旧版停用内容（仅存档）</summary>
+          <p>{o.rulebook.pausedText}</p>
+        </details>
+      )}
+      {!o.rulebook && !draft && (
+        <p>还没有共同规则。可以直接添加，也可以在角色对话中提出需要共同遵守的约定。</p>
       )}
     </>
   )

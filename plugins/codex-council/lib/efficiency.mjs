@@ -97,6 +97,8 @@ export function stageUsage(j) {
     stages[phase] = (stages[phase] || 0) + n
   }
   for (const x of j.steps) if (!x.advisory) add(x.phase, x.tokens)
+  for (const a of Object.values(j.applications || {}))
+    for (const x of a.steps) if (!x.automatic) add('authorization', x.tokens)
   for (const x of j.routing || []) add('routing', x.tokens)
   if (j.timing?.receipt) add('timing', j.timing.receipt.tokens)
   for (const x of j.reflections || []) if (!x.local) add('reflect', x.tokens)
@@ -129,4 +131,57 @@ export function tokenBreakdown(jobs, org, before = Infinity) {
     for (const [phase, n] of Object.entries(stages)) totals[phase] = (totals[phase] || 0) + n
   }
   if (count) return { 任务数: count, 阶段用量: totals }
+}
+
+// Only reorder positions already occupied by equally proven alternatives.
+// Do not turn incomparable costs into an arbitrary weighted score.
+export function preferEfficient(list, history, role) {
+  if (list.length < 2) return list
+  const groups = new Map()
+  for (const [index, m] of list.entries()) {
+    if (m.candidate || m.bad || m.streak || m.good < 3 || !m.when || !m.verify) continue
+    const key = JSON.stringify([m.when, m.avoid || '', m.verify, m.project, m.good, !!m.crossProject])
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(index)
+  }
+  for (const indices of groups.values()) {
+    if (indices.length < 2) continue
+    const median = (values) => values.sort((a, b) => a - b)[1]
+    const samples = indices.map((index) => {
+      const m = list[index]
+      const seen = new Set(),
+        rows = []
+      for (const x of history) {
+        if (x.reused !== m.id || x.model !== role.model || x.effort !== role.effort) continue
+        if (
+          !x.job ||
+          seen.has(x.job) ||
+          x.grade !== 'passed' ||
+          x.rework ||
+          x.taskStatus !== 'done' ||
+          x.outcome !== 'done' ||
+          x.economy?.strategy === 'quality' ||
+          !measured(x.tokens) ||
+          !measured(x.seconds)
+        )
+          return
+        seen.add(x.job)
+        rows.push(x)
+        if (rows.length === 3)
+          return {
+            index,
+            tokens: median(rows.map((x) => x.tokens)),
+            seconds: median(rows.map((x) => x.seconds)),
+          }
+      }
+    })
+    if (samples.some((x) => !x)) continue
+    const better = samples.find((x) => samples.every((y) => x.tokens <= y.tokens && x.seconds <= y.seconds))
+    if (!better || better.index === indices[0]) continue
+    const offset = indices.indexOf(better.index),
+      choice = list[better.index]
+    for (let n = offset; n > 0; n--) list[indices[n]] = list[indices[n - 1]]
+    list[indices[0]] = choice
+  }
+  return list
 }

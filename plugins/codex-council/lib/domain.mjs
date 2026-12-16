@@ -1,3 +1,4 @@
+import { validateRequest, grant } from './authority.mjs'
 import { updateRule } from './org-rules.mjs'
 import { removeConversation, removeJob } from './history-removal.mjs'
 import { indexStudy } from './study.mjs'
@@ -125,10 +126,14 @@ function dispatch(s, o, p, goal, owner, source, opts = {}) {
     blocking: !!opts.blocking,
   })
 }
-function organize(s, o, actor, goal, origin) {
+export function organize(s, o, actor, goal, origin, approval) {
   const manager = item(o.roles, actor)
-  check(manager.canManageOrg === true, '该角色没有管理组织架构的权限。')
-  return addJob(s, o, {
+  check(
+    manager.canManageOrg === true ||
+      (approval?.decision === 'once' && validateRequest(o, approval, actor, 'structure', goal)),
+    '该角色没有管理组织架构的权限。',
+  )
+  const job = addJob(s, o, {
     kind: 'audit',
     administrator: actor,
     owner: actor,
@@ -138,6 +143,8 @@ function organize(s, o, actor, goal, origin) {
     revision: o.rev,
     origin,
   })
+  if (approval) job.mandate = { job: job.id, approval }
+  return job
 }
 function audit(s, o, manual, goal) {
   check(!s.jobs.some((j) => j.org === o.id && j.kind === 'audit' && pending(j)), '组织复盘已在队列中。')
@@ -422,7 +429,9 @@ export function change(s, a, models) {
           case 'grant':
           case 'revoke': {
             const r = role(id)
-            const fields = ['canManageOrg', 'canImproveResponse'].filter((k) => a.permissions?.[k] === true)
+            const fields = ['canManageOrg', 'canManageRules', 'canImproveResponse'].filter(
+              (k) => a.permissions?.[k] === true,
+            )
             check(fields.length, '请先选择特殊权限。')
             run({ ...r, type: 'role', ...Object.fromEntries(fields.map((k) => [k, op === 'grant'])) })
             break
@@ -484,8 +493,10 @@ export function change(s, a, models) {
       const r = role(a.id)
       check(
         !r.parent &&
-          Object.keys(a).every((k) => ['org', 'rev', 'type', 'id', 'title', 'model', 'effort'].includes(k)),
-        '最高负责人只允许更改名称、模型和推理档位。',
+          Object.keys(a).every((k) =>
+            ['org', 'rev', 'type', 'id', 'title', 'model', 'effort', 'canManageRules'].includes(k),
+          ),
+        '最高负责人只允许更改名称、模型、推理档位和规则权限。',
       )
       const title = a.title === undefined ? r.title : str(a.title, 36)
       check(!o.roles.some((x) => x.id !== r.id && x.title === title), '该角色名称已存在。')
@@ -493,7 +504,10 @@ export function change(s, a, models) {
         model = a.model === undefined ? r.model : str(a.model, 100, true)
       const changedModel = model !== r.model || effort !== r.effort
       if (changedModel) validateModel(model, effort, models)
-      if (title !== r.title || changedModel) {
+      check(a.canManageRules === undefined || typeof a.canManageRules === 'boolean', '规则权限值无效。')
+      const changedRules = a.canManageRules !== undefined && a.canManageRules !== (r.canManageRules ?? true)
+      if (changedRules) r.canManageRules = a.canManageRules
+      if (title !== r.title || changedModel || changedRules) {
         const before = r.title
         Object.assign(r, { title, model, effort })
         o.rev++
@@ -501,7 +515,13 @@ export function change(s, a, models) {
         log(
           s,
           o,
-          [renamed, changedModel ? '更新「' + title + '」的模型和推理档位' : ''].filter(Boolean).join('，'),
+          [
+            renamed,
+            changedRules ? (r.canManageRules ? '授予' : '收回') + '「' + title + '」的组织规则管理权' : '',
+            changedModel ? '更新「' + title + '」的模型和推理档位' : '',
+          ]
+            .filter(Boolean)
+            .join('，'),
         )
       }
       return r.id
@@ -527,6 +547,8 @@ export function change(s, a, models) {
           a.canImproveResponse === undefined
             ? r.canImproveResponse === true
             : a.canImproveResponse === true,
+        canManageRules:
+          a.canManageRules === undefined ? r.canManageRules === true : a.canManageRules === true,
         canManageOrg:
           !r.parent || (a.canManageOrg === undefined ? r.canManageOrg === true : a.canManageOrg === true),
       })
@@ -742,15 +764,21 @@ export function finish(s, id, status, message) {
     finishHandoffs(s, o, j)
     o.count++
     for (const [actor, goal] of Object.entries(j.organizationRequests || {})) {
-      if (
-        !o.roles.some((r) => r.id === actor && r.canManageOrg) ||
-        j.revision !== o.rev ||
-        s.jobs.filter(pending).length >= 200
-      ) {
-        log(s, o, '组织配置已变化或任务队列已满，本次架构调整未排队。', { job: j.id })
-        continue
+      try {
+        check(
+          j.revision === o.rev && s.jobs.filter(pending).length < 200,
+          '组织配置已变化或任务队列已满，本次架构调整未排队。',
+        )
+        const auth = j.applications?.[actor]
+        if (auth) {
+          validateRequest(o, auth, actor, 'structure', goal)
+          if (!grant(s, o, auth)) continue
+        }
+        const next = organize(s, o, actor, goal, j.id, auth?.decision === 'once' ? auth : undefined)
+        if (auth) auth.job = next.id
+      } catch (e) {
+        log(s, o, e.message, { job: j.id })
       }
-      organize(s, o, actor, goal, j.id)
     }
     const progress = o.count - o.lastCheck
     const timing = j.timing

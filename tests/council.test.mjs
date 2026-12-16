@@ -2502,3 +2502,151 @@ test('a selected team may not silently fall back to personal execution or broade
   })
   assert.throws(() => assign(h.org().roles[6]), /没有可派工/)
 })
+
+test('one elected rule maintainer shares a document, individual approaches evolve independently and stale writes are ignored', async (t) => {
+  const h = harness(t),
+    [chief, tech, ops, , worker] = h.org().roles
+  h.act({ type: 'executiveModel', id: chief.id, canManageRules: false })
+  for (const r of [tech, ops, worker]) h.act({ type: 'role', ...r, canManageRules: true })
+  const thread = { id: '00000000-0000-0000-0000-000000000001', title: 'demo' }
+  const study = { type: 'study', threads: [thread] }
+  let round = 0
+  const rule = '跨组交付需标注版本和验收人。'
+  const writers = []
+  h.start(
+    async (spec) => {
+      if (spec.phase !== 'learn') throw Error('unexpected ' + spec.phase)
+      const permitted = !!spec.outputSchema.properties.ruleReview
+      if (permitted) writers.push(spec.role.id)
+      const method = {
+        phase: 'work',
+        source: 'T1',
+        when: '核对数据',
+        how: '选相反样本各一项',
+        verify: '对比边界值',
+      }
+      if (round === 3 && permitted)
+        h.act({
+          type: 'organizationRule',
+          op: 'edit',
+          text: '用户正在手动编辑',
+          version: h.org().rulebook.version,
+          id: h.org().rulebook.id,
+        })
+      return {
+        summary: 'checked',
+        methods: spec.role.id === worker.id ? [method, { ...method, how: rule }] : [],
+        methodology: {
+          text: spec.role.id === worker.id ? '先判断影响范围，再核对关键路径，修订 ' + round : rule,
+          source: 'T1',
+        },
+        ruleReview: {
+          action: ['append', 'keep', 'revise', 'append'][round],
+          reason: 'evidence',
+          before: round === 2 ? '版本' : '',
+          text: round === 2 ? '分支版本' : rule,
+          source: 'T1',
+        },
+      }
+    },
+    async () => [{ ...thread, thread: thread.id, turn: 'turn-1', key: 'T1', text: 'evidence' }],
+  )
+  for (; round < 4; round++) {
+    h.act(study)
+    await h.drain()
+    assert.equal(h.org().lastRuleReview.status, ['append', 'keep', 'revise', 'skipped'][round])
+    if (round === 0) {
+      assert.equal(h.org().rulebook.text, rule)
+      assert.equal(h.org().books[worker.id].methods.length, 1)
+      assert.ok(!h.org().books[tech.id]?.methodology)
+      assert.equal(h.org().rulebook.source.evidence.turn, 'turn-1')
+      assert.throws(
+        () =>
+          h.act({ type: 'organizationRule', op: 'add', version: h.org().rulebook.version, text: '多一份' }),
+        /已有/,
+      )
+    }
+    if (round === 2) assert.match(h.org().rulebook.text, /分支版本/)
+  }
+  assert.deepEqual(writers, Array(4).fill(tech.id))
+  assert.equal(h.org().rulebook.text, '用户正在手动编辑')
+  assert.equal(h.org().books[worker.id].methodology.version, 4)
+  assert.equal(h.org().books[worker.id].methods.length, 1)
+  const { pack } = await import('../plugins/codex-council/lib/portable.mjs')
+  const pkg = pack(h.state(), h.org().id)
+  assert.ok(!JSON.stringify(pkg).includes('用户正在手动编辑'))
+  assert.ok(JSON.stringify(pkg).includes('关键路径'))
+})
+test('old disabled rule text stays inactive during migration and existing permissions survive a restart', (t) => {
+  const h = harness(t)
+  h.update((s) => {
+    const o = s.orgs[0]
+    o.roles[0].canManageRules = false
+    o.rules = ['甲', '已停用', '乙'].map((text, i) => ({
+      text,
+      id: 'rule-' + i,
+      enabled: i !== 1,
+      version: 'v1',
+    }))
+  })
+  h.reset()
+  assert.equal(h.org().rulebook.text, '甲\n\n乙')
+  assert.equal(h.org().rulebook.pausedText, '已停用')
+  assert.equal(h.org().roles[0].canManageRules, false)
+  assert.ok(!h.org().rules)
+})
+test('non-participating maintainer gets only one isolated read-only rules assessment, no extra reflection', async (t) => {
+  const h = harness(t),
+    [chief, , ops] = h.org().roles
+  h.act({ type: 'executiveModel', id: chief.id, canManageRules: false })
+  h.act({ type: 'role', ...ops, canManageRules: true })
+  const receipts = []
+  h.start(async (spec) => {
+    if (spec.phase !== 'rules') return done
+    receipts.push([
+      spec.role.id,
+      spec.write,
+      spec.networkAccess,
+      !!spec.outputSchema.properties.methodology,
+    ])
+    return {
+      ruleReview: {
+        action: 'append',
+        reason: 'handoff',
+        source: '1',
+        before: '',
+        text: '更新交付时记录验收证据。',
+      },
+      tokens: 5,
+    }
+  })
+  h.enqueue(h.project())
+  await h.drain()
+  assert.equal(receipts.length, 1)
+  assert.equal(receipts[0][0], ops.id)
+  assert.ok(!receipts[0].slice(1).some(Boolean))
+  assert.equal(h.org().lastRuleReview.status, 'append', h.org().lastRuleReview.reason)
+  assert.ok(h.state().jobs[0].reflections.some((r) => r.rulesOnly && r.tokens === 5))
+})
+test('an executor can seek a one-use mandate at task end without obtaining a lasting roster permission', async (t) => {
+  const h = harness(t),
+    [chief, , , , worker] = h.org().roles
+  const approvals = []
+  h.start(async (spec) => {
+    if (spec.phase === 'work') return { ...done, organizationGoal: '调整部门交接分工' }
+    if (spec.phase === 'authorization') {
+      approvals.push(spec.role.id)
+      return { decision: 'once', reason: '一次核对', tokens: 6 }
+    }
+    if (spec.phase === 'propose')
+      return { keep: true, reason: '足够', roster: [], relations: [], handoffs: [] }
+    return done
+  })
+  h.enqueue(h.project())
+  await h.drain()
+  assert.deepEqual(approvals, [chief.id])
+  const audit = h.state().jobs.find((j) => j.mandate)
+  assert.equal(audit?.administrator, worker.id)
+  assert.equal(audit.status, 'done', audit.message)
+  assert.ok(!h.org().roles.find((x) => x.id === worker.id).canManageOrg)
+})

@@ -1,3 +1,4 @@
+import { ruleOutcome } from './permissions'
 import { DeleteRecord } from './history'
 import { Picker } from './picker'
 import { Usage } from './usage'
@@ -110,6 +111,32 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
               </button>
             </div>
           ))}
+      {Object.values(j.applications || {}).map((a) => (
+        <details key={a.id}>
+          <summary>架构调整 · {a.job ? '已排队' : a.decision === 'deny' ? '未获批准' : '未执行'}</summary>
+          <p>{a.subject}</p>
+          {a.steps.map((x) => (
+            <p key={x.actor}>
+              {x.role} ·{' '}
+              {{ once: '批准本次', permanent: '长期授权', forward: '转交上级', deny: '拒绝' }[x.decision]}　
+              {x.reason}
+            </p>
+          ))}
+        </details>
+      ))}
+      {j.applicationFailures?.map((x, i) => (
+        <p className="issue" key={i}>
+          审批未完成 · {x}
+        </p>
+      ))}
+      {j.ruleReview && (
+        <p className="subtle">
+          组织规则 · {j.ruleReview.role} · {ruleOutcome(j.ruleReview)}　{j.ruleReview.reason}
+        </p>
+      )}
+      {!!j.approaches?.length && (
+        <p className="subtle">已更新岗位方法论 · {j.approaches.map((x) => x.role).join('、')}</p>
+      )}
       {j.kind === 'work' && j.learning && (
         <details className="job-learning">
           <summary>
@@ -355,6 +382,7 @@ function Decision({ e, o, act }) {
               <b>{x.title}</b> · {e.plan.roles.find((r) => r.id === x.parent)?.title || '用户'} · {x.model}{' '}
               / {level[x.effort]}
               {x.voter ? ' · 决策成员' : ''}
+              {x.canManageRules ? ' · 可管理规则' : ''}
               {x.canManageOrg ? ' · 可管理架构' : ''}
               {x.canImproveResponse ? ' · 可优化指令响应' : ''}
               <br />

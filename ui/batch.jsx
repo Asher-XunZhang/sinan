@@ -143,7 +143,11 @@ export function Batch({ o, projects, jobs, events, act, close, data }) {
     graph: [
       ['move', '更换直属上级', roles],
       ['grant', '授予特殊权限', roles],
-      ['revoke', '收回特殊权限', roles.filter((r) => r.canManageOrg || r.canImproveResponse)],
+      [
+        'revoke',
+        '收回特殊权限',
+        roles.filter((r) => r.canManageOrg || r.canManageRules || r.canImproveResponse),
+      ],
       ['lock', '锁定角色', roles.filter((r) => !r.pinned)],
       ['unlock', '解锁角色', roles.filter((r) => r.pinned)],
       ['removeRole', '删除角色', roles, '下属将转交给最近一位保留的上级。所选角色的关联关系会一起解除。'],

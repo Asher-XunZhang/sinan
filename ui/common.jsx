@@ -15,6 +15,8 @@ export const modeName = { off: '已关闭', suggest: '仅提建议', auto: '自�
 export const phases = {
   coordinate: '指令响应',
   dispatch: '拟定分工',
+  rules: '组织规则复盘',
+  authorization: '逐级审批',
   reflect: '岗位复盘',
   timing: '判断复盘时机',
   learn: '会话学习',

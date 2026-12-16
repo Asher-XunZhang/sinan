@@ -60,11 +60,19 @@ export function configure(s, o, a, models) {
     if (a.kind === 'source') {
       item(o.sources || [], a.id)
       o.sources = o.sources.filter((x) => x.id !== a.id)
-    } else if (a.kind === 'method' || a.kind === 'history') {
+    } else if (['methodology', 'method', 'history'].includes(a.kind)) {
       check(!jobs.some(pending), '请等当前组织的任务结束后再清理岗位资料。')
       const book = o.books?.[item(o.roles, a.actor).id]
       check(book, '找不到岗位手册。')
-      if (a.kind === 'method') {
+      if (a.kind === 'methodology') {
+        check(
+          book.methodology &&
+            book.methodology.version === a.version &&
+            book.methodology.updated === a.updated,
+          '方法论已更新，请重新核对。',
+        )
+        delete book.methodology
+      } else if (a.kind === 'method') {
         const method = item(book.methods, a.id)
         book.methods.splice(book.methods.indexOf(method), 1)
         for (const m of book.methods) {

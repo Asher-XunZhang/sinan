@@ -637,7 +637,7 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
                 <span>
                   <b>岗位手册</b>
                   <small>
-                    {book?.runs || 0} 次任务 · {book?.methods.length || 0} 条方法
+                    {book?.runs || 0} 次任务 · {book?.methods.length || 0} 项技能
                   </small>
                 </span>
                 <ChevronRight />

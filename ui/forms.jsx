@@ -164,6 +164,13 @@ export function Forms({
               <b>{book?.blocked || 0}</b>受阻步骤
             </span>
           </div>
+          <div className="learning">
+            <b>岗位方法论{book?.methodology ? ' · 第 ' + book.methodology.version + ' 版' : ''}</b>
+            <p>
+              {book?.methodology?.text ||
+                '尚未形成方法论。复盘时，角色会把适用于不同任务的判断思路整理成一份方法论。'}
+            </p>
+          </div>
           {history[0]?.next && (
             <div className="learning">
               <b>下次改进 · {phases[history[0].phase]}</b>
@@ -172,6 +179,7 @@ export function Forms({
               </p>
             </div>
           )}
+          <h3>岗位技能 · Skill</h3>
           <p className="subtle">
             新方法先试用。有成功记录的旧版会保留到新版在两项后续任务中通过验证。执行方法须在两项任务中经其他角色复核认可，才能跨项目使用。
             {!data.parent && '最高负责人自行维护派工、指令响应、验收和汇报的通用方法。'}
@@ -361,7 +369,14 @@ export function Forms({
     setBusy(true)
     try {
       const action = chief
-        ? { type: 'executiveModel', id: data.id, title: d.title, model: d.model, effort: d.effort }
+        ? {
+            type: 'executiveModel',
+            id: data.id,
+            title: d.title,
+            model: d.model,
+            effort: d.effort,
+            canManageRules: d.canManageRules,
+          }
         : {
             ...d,
             type: { edit: 'role', add: 'role', send: d.kind === 'work' ? 'run' : 'audit' }[type] || type,
@@ -421,7 +436,7 @@ export function Forms({
                 ['', ...levels].map((x) => [x, level[x] || x]),
               )}
             </div>
-            {d.parent && <RoleOptions role={d} update={setOne} />}
+            <RoleOptions role={d} update={setOne} />
           </>
         )}
         {type === 'project' && (

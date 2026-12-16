@@ -1,3 +1,4 @@
+import { approach, personal } from './methodology.mjs'
 import { portablePolicy, timingFields } from './cadence.mjs'
 import { homedir } from 'node:os'
 import { mkdir, writeFile, readFile, realpath, stat } from 'node:fs/promises'
@@ -58,6 +59,7 @@ export function pack(s, id) {
       face,
       pinned,
       voter,
+      canManageRules,
       canManageOrg,
       canImproveResponse,
       model,
@@ -65,7 +67,8 @@ export function pack(s, id) {
       pos,
     }) => {
       const book = bookFor(o, { id, duty })
-      const methods = (book?.methods || []).map((m) => ({
+      const allowed = (book?.methods || []).filter((m) => personal(o, [m.when, m.how, m.verify, m.avoid]))
+      const methods = allowed.map((m) => ({
         id: m.id,
         phase: m.phase,
         when: m.when,
@@ -82,8 +85,8 @@ export function pack(s, id) {
         crossProject: !!m.crossProject,
         last: m.last,
         version: m.version || 1,
-        previous: book.methods.some((n) => n.id === m.previous) ? m.previous : undefined,
-        replacedBy: m.replacedBy,
+        previous: allowed.some((n) => n.id === m.previous) ? m.previous : undefined,
+        replacedBy: allowed.some((n) => n.id === m.replacedBy) ? m.replacedBy : undefined,
         project:
           ['@organization', '@pending'].includes(m.project) || projects.some((p) => p.id === m.project)
             ? m.project
@@ -97,12 +100,14 @@ export function pack(s, id) {
         face,
         pinned,
         voter,
+        canManageRules,
         canManageOrg,
         canImproveResponse,
         model,
         effort,
         pos,
         methods,
+        methodology: approach(o, { id, duty }) || undefined,
       }
     },
   )
@@ -131,6 +136,7 @@ export function templateFor(o) {
       face,
       pinned,
       voter,
+      canManageRules,
       canManageOrg,
       canImproveResponse,
       model,
@@ -144,6 +150,7 @@ export function templateFor(o) {
       pinned,
       voter,
       canImproveResponse: !parent || !!canImproveResponse,
+      canManageRules: canManageRules ?? !parent,
       canManageOrg: !parent || !!canManageOrg,
       model,
       effort,
@@ -333,7 +340,11 @@ export function restore(s, b) {
         replacedBy: m.replacedBy ? method(m.replacedBy) : undefined,
       }
     })
-    if (methods.length) o.books[id] = { duty, methods, runs: 0, seconds: 0, blocked: 0, history: [] }
+    const methodology = r.methodology
+      ? { text: string(r.methodology, 800), version: 1, updated: Date.now() }
+      : undefined
+    if (methods.length || methodology)
+      o.books[id] = { duty, methods, methodology, runs: 0, seconds: 0, blocked: 0, history: [] }
     return {
       id,
       parent,
@@ -346,6 +357,7 @@ export function restore(s, b) {
       pinned: !parent || !!r.pinned,
       voter: !!parent && !!r.voter,
       canImproveResponse: !parent || r.canImproveResponse === true,
+      canManageRules: r.canManageRules === undefined ? !parent : r.canManageRules === true,
       canManageOrg: r.canManageOrg === true,
     }
   })

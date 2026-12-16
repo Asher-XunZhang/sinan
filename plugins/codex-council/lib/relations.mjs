@@ -73,6 +73,7 @@ export function fillRanks(roles, links = [], now = Date.now()) {
 }
 export function refreshTree(o, now = Date.now()) {
   fillRanks(o.roles, o.links, now)
+  for (const r of o.roles) r.canManageRules ??= !r.parent
   Object.assign(
     o.roles.find((r) => !r.parent),
     { canManageOrg: true, canImproveResponse: true },
@@ -167,4 +168,14 @@ export function score(j, now = Date.now()) {
     (left <= 0 ? 55 : left <= 60 ? 40 : left <= 1440 ? 15 : 0) +
     Math.max(0, now - j.created) / 60000
   )
+}
+
+// A missing flag is the pre-permission format. The chief can explicitly delegate away this right.
+export const mayEditRules = (role) => !!role && (role.canManageRules ?? !role.parent) === true
+export function ruleEditor(o) {
+  const roles = o.rankExpiry && o.rankExpiry <= Date.now() ? o.roles.map((r) => ({ ...r })) : o.roles
+  if (roles !== o.roles) fillRanks(roles, o.links)
+  return roles
+    .filter(mayEditRules)
+    .reduce((leader, r) => (!leader || r.rank < leader.rank ? r : leader), undefined)
 }

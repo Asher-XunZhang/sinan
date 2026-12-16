@@ -10,7 +10,7 @@ const states = {
 
 export function Sessions({ j, talk }) {
   if (!j.sessions?.length) return null
-  const notes = j.reflections || []
+  const notes = (j.reflections || []).filter((x) => !x.rulesOnly)
   const finished = notes.filter((x) => x.status === 'done').length
   const failed = notes.filter((x) => x.status === 'failed').length
   const archiveErrors = j.sessions.filter((x) => x.status === 'archive_failed')

@@ -558,10 +558,45 @@ function Conversation({
                     <Reply streaming>{partial.find((x) => x.id === m.id).text}</Reply>
                   </article>
                 )}
+                {m.authorization && (
+                  <details className="approval-trace" open={m.status === 'thinking'}>
+                    <summary>
+                      {m.role} ·{' '}
+                      {
+                        { rule: '组织规则', structure: '组织架构', coordinate: '响应优化' }[
+                          m.authorization.kind
+                        ]
+                      }{' '}
+                      ·{' '}
+                      {m.status === 'thinking'
+                        ? '等待' + m.authorization.waiting + '审批'
+                        : m.authorization.applied === false &&
+                            ['once', 'permanent'].includes(m.authorization.decision)
+                          ? '已批准，未执行'
+                          : { once: '批准本次', permanent: '长期授权', deny: '未获授权' }[
+                              m.authorization.decision
+                            ] || '审批中止'}
+                    </summary>
+                    {m.authorization.steps.map((x) => (
+                      <p key={x.actor}>
+                        <b>
+                          {x.role} ·{' '}
+                          {
+                            { once: '批准本次', permanent: '长期授权', forward: '转交上级', deny: '拒绝' }[
+                              x.decision
+                            ]
+                          }
+                        </b>
+                        　{x.reason}
+                        {x.tokens ? <small> · {x.tokens.toLocaleString()} tokens</small> : null}
+                      </p>
+                    ))}
+                  </details>
+                )}
                 {m.reply && (
                   <article>
                     <b>
-                      {m.kind === 'team'
+                      {m.kind === 'team' && m.topic
                         ? m.role + ' · ' + m.topic + ' · ' + results[m.decision]
                         : m.role || role.title}
                     </b>

@@ -1,3 +1,4 @@
+import { migrateRules } from './org-rules.mjs'
 import { indexStudy } from './study.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
@@ -46,6 +47,7 @@ export function openStore(home, models) {
           .sort((a, b) => a.ended - b.ended))
           indexStudy(o, job)
       }
+      migrateRules(o)
       loadTree(o)
     }
     d.historySourcesMigrated = true

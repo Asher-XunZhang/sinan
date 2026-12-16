@@ -131,6 +131,7 @@ export function organization(name, template, models, definition = example(templa
       pinned: !r.parent || !!r.pinned,
       voter: !!r.parent && !!r.voter,
       canImproveResponse: !r.parent || r.canImproveResponse === true,
+      canManageRules: r.canManageRules ?? !r.parent,
       canManageOrg: !r.parent || r.canManageOrg === true,
       model,
       effort:

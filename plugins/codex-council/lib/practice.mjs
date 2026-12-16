@@ -1,4 +1,5 @@
-import { tokenReview, actions, stageUsage } from './efficiency.mjs'
+import { personal } from './methodology.mjs'
+import { tokenReview, actions, stageUsage, preferEfficient } from './efficiency.mjs'
 import { uid } from './templates.mjs'
 import { decisionFacts, voteLabel } from './decision.mjs'
 
@@ -89,6 +90,7 @@ export function recall(o, r, j, phase) {
   const list = (book?.methods || [])
     .filter(
       (c) =>
+        personal(o, [c.when, c.how, c.avoid, c.verify]) &&
         c.phase === phase &&
         !c.disabled &&
         !c.replacedBy &&
@@ -101,6 +103,7 @@ export function recall(o, r, j, phase) {
     .sort((a, b) => b.score - a.score)
     .map((x) => x.m)
   const history = (book?.history || []).filter((x) => x.phase === phase && x.project === project)
+  preferEfficient(list, history, r)
   const recent = history[0]
   const negative = history.slice(1).find((x) => x.outcome === 'blocked' || x.rework)
   const compact = !!(
@@ -672,8 +675,8 @@ export function learn(s, j) {
       offered: step.offered?.length || 0,
       memoryChars: step.memoryChars,
       local,
-      lesson: text(p.lesson),
-      next: text(p.next),
+      lesson: personal(o, [p.lesson]) ? text(p.lesson) : '',
+      next: personal(o, [p.next]) ? text(p.next) : '',
       taskStatus: j.status,
       seconds: Math.round(step.duration / 1000),
     }
@@ -750,7 +753,7 @@ export function learn(s, j) {
         !c.replacedBy &&
         (c.project === scope || c.project === project),
     )
-    if (!external && when && how && verify) {
+    if (!external && when && how && verify && personal(o, [when, how, avoid, verify])) {
       let c = book.methods.find(
         (c) => c.project === scope && samePractice(c, { phase: step.phase, when, avoid, how, verify }),
       )

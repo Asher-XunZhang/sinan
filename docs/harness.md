@@ -22,6 +22,16 @@
 
 [调度测试](../tests/council.test.mjs)覆盖直接执行、团队拆解、复核和后续复用。[交互测试](../tests/interaction.test.mjs)模拟模型选错动作、跨组织访问、旧版本修改和删除竞争。另在隔离目录用只读模型测试了一段职责约定，首轮写入一条规则，下一轮选择部门派工并由部门复核。该样例只验证判断，不代表真实项目已执行或模型每次都作出相同选择。
 
+## 共同规则和逐级授权
+
+[LangChain 对单份档案和条目集合的区分](https://docs.langchain.com/oss/python/concepts/memory)适用于这里的两个问题。所有岗位需要读到同一版交接约定，每个岗位也需要一份连贯的方法论。具体操作则参考 [Agent Skills](https://agentskills.io/what-are-skills) 的按需使用思路，分项记录适用条件、做法和核验方式。司南沿用本地手册格式。规则不随组织包迁移。个人方法论和技能可随组织包迁移，来源会话不随包导出。
+
+复盘时只给一名规则维护人提供保留、局部修订或补充规则的输出字段。优先复用本人复盘，只有开展模型复盘而维护人缺席时，才可能额外调用一次只读模型。提交时核对组织版本、权限、依据、正文版本和唯一待替换原文。每次写入都在本地存储事务中完成。当前正文和最近被替换段落的摘要可拦截原文复制，不能识别所有改写。旧版启用内容合并成一篇，混合状态中的停用内容仅存档。
+
+申请沿直属关系逐级上报。借鉴 [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/handoffs/) 的交接思路，审批人取得本次事项和必要依据，不继承申请人的任务工具。参考 [Kubernetes RBAC 的授权限制](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#restrictions-on-role-binding-creation-or-update)，上级只能授予自己持有的权限。人员和路径由服务端确定。无权的中间层本地转发，每个实际决策的上级增加一次模型调用。批准一次的架构任务绑定原申请人、目标、组织版本和任务编号，追加任务不继承。长期授权可由用户收回。应用前再次验证撤回状态与版本。
+
+按 Apple 的[设置](https://developer.apple.com/design/human-interface-guidelines/settings)和[反馈](https://developer.apple.com/design/human-interface-guidelines/feedback)原则，授权放在编辑角色的特殊权限中。设置显示当前维护人及最近判断。对话里分别展示审批决定和执行回执，避免把获批误解为架构已修改。只读提问不会发起写入。用隔离模型核对了交接规则、本人技能和仅讨论增设部门的三种消息。自动化测试另覆盖逐级转交、拒绝、一次与永久授权、并发更新、撤回、默认权限、迁移和缺席补判。
+
 ## 历史查找与行内批注
 
 参考 Apple 的[搜索栏](https://developer.apple.com/design/human-interface-guidelines/search-fields)、[提醒](https://developer.apple.com/design/human-interface-guidelines/alerts)和[浮层](https://developer.apple.com/design/human-interface-guidelines/popovers)设计。高频切换用下拉框，查找旧记录时再展开搜索和分页。两者共享活跃时间排序。删除弹窗说明会丢失哪些内容，服务端复查任务状态和最后一条消息。沿用既有记录保留范围，无法恢复已裁剪的历史。
@@ -46,7 +56,7 @@
 | 执行 | 每位角色使用自己的会话。保留分工、执行结果和用户指令。 | 复用上游交付，补齐缺漏，按需询问其他岗位。 |
 | 验收 | 按最终交付逐项核对所需的技术复核、审计、项目验收和最高负责人汇报。 | 选择检查方法和佐证材料。 |
 | 复盘 | 区分提议、采用、通过、返工和受阻。分开记录用量和交付质量。 | 修订本人方法，调整下次的检索范围、沟通和交接做法。 |
-| 组织调整 | 校验提交者、当前权限、组织版本和交接关系。 | 获授权角色可以调动、增设或合并岗位。最高负责人可以分别授予和收回两项特殊权限。 |
+| 组织调整 | 校验提交者、当前权限、组织版本和交接关系。 | 获授权角色可以调动、增设或合并岗位。组织规则、架构变更和响应优化各自授权，申请只沿直属上级传递。 |
 
 [共同规则和验收检查](../plugins/codex-council/lib/harness.mjs)随系统发布。所有角色启动会话时都收到相同的基本要求。角色职责、导入的 YAML、岗位手册和组织表决都不能改写这段程序。最高负责人可以改进自己的方法，也要遵守这些要求。
 

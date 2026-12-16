@@ -1,4 +1,6 @@
-import { rulesContext } from './org-rules.mjs'
+import { mayOrganize, seek } from './authority.mjs'
+import { approachContext, personalPrompt, saveApproach } from './methodology.mjs'
+import { rulesContext, ruleReviewPrompt, commitReview, edition } from './org-rules.mjs'
 import { studyRoles, recordLearning } from './study.mjs'
 import { timingPrompt, timingResult } from './cadence.mjs'
 import { steering } from './steering.mjs'
@@ -15,7 +17,7 @@ import { dispatchBroker } from './dispatch.mjs'
 import { readHistory, historyAccess } from './history.mjs'
 import { slots } from './slots.mjs'
 import { execute } from './execution.mjs'
-import { types, refreshTree } from './relations.mjs'
+import { types, refreshTree, ruleEditor, mayEditRules } from './relations.mjs'
 import { createInterface } from 'node:readline'
 import { spawnCodex } from './cli.mjs'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync, mkdirSync } from 'node:fs'
@@ -38,7 +40,7 @@ import {
 } from './practice.mjs'
 import { executive, seats, assess, prepare, ballotFor } from './governance.mjs'
 import { changesOrganization, decisionFacts, tally, voteLabel } from './decision.mjs'
-import { modelCatalog } from './templates.mjs'
+import { modelCatalog, uid } from './templates.mjs'
 const schema = (props) => ({
   type: 'object',
   properties: Object.fromEntries(
@@ -67,6 +69,7 @@ const contracts = {
       verify: null,
     }),
   }),
+  rules: schema({}),
   timing: schema({}),
   reflect: schema({
     entries: array({
@@ -122,7 +125,13 @@ const contracts = {
 }
 
 function resultContract(phase, allowMethods, request = false, delegate = false) {
-  if (phase === 'present' || phase === 'reflect' || phase === 'learn' || phase === 'timing')
+  if (
+    phase === 'rules' ||
+    phase === 'present' ||
+    phase === 'reflect' ||
+    phase === 'learn' ||
+    phase === 'timing'
+  )
     return structuredClone(contracts[phase])
   const shape = contracts[phase] || work
   return schema({
@@ -370,7 +379,7 @@ async function govern(store, id, stage, models, records, references) {
   const voters = seats(o)
   check(j.administrator || voters.length >= 2, '需要至少两位独立决策者。')
   const proposer = j.administrator ? item(o.roles, j.administrator) : voters[o.count % voters.length]
-  if (j.administrator) check(proposer.canManageOrg === true && !records, '无权直接调整组织。')
+  if (j.administrator) check(mayOrganize(o, j) && !records, '无权直接调整组织。')
   const samples = !j.administrator && !records ? examplesForReview(s, o) : undefined
   const facts = JSON.stringify({ ...evidence(s, j), selectedTurns: records, samples })
   const historyRules = records
@@ -490,6 +499,27 @@ export function scheduler(
     let seq = 0,
       timingChoice
     const cache = new Map()
+    const approaches = new Map()
+    let review, studySources
+    function applyLearning(s, j, success) {
+      const o = item(s.orgs, j.org)
+      if (review && success.has(review.actor)) commitReview(o, j, review)
+      if (j.revision !== o.rev) return
+      for (const [id, proposal] of approaches) {
+        if (!success.has(id)) continue
+        const r = o.roles.find((r) => r.id === id)
+        if (!r || r.duty !== j.snapshot.find((x) => x.id === id)?.duty) continue
+        const book = bookFor(o, r) || {
+          duty: r.duty,
+          runs: 0,
+          seconds: 0,
+          blocked: 0,
+          methods: [],
+          history: [],
+        }
+        saveApproach(o, j, r, proposal, book)
+      }
+    }
     const task = snapshotJob(store, id)
     const access = historyAccess(store, task.org, task.study)
     const sessions = taskSessions(
@@ -546,9 +576,10 @@ export function scheduler(
         await meeting
       signal.throwIfAborted()
       const j = snapshotJob(store, id)
-      const reflecting = phase === 'reflect' || phase === 'timing'
+      const reflecting = phase === 'reflect' || phase === 'timing' || phase === 'rules'
       const canRequest =
-        j.kind === 'work' && role.canManageOrg === true && ['work', 'accept', 'report'].includes(phase)
+        j.kind === 'work' &&
+        ['work', 'accept', 'report', 'review', 'dispatch', 'delegate', 'inspect'].includes(phase)
       const spec = {
         jobId: id,
         outputSchema: resultContract(
@@ -579,7 +610,7 @@ export function scheduler(
             (timing.timing === 'named' &&
               (!j.steps.some((x) => x.actor === timing.actor) ||
                 routineReflections(store.read(), j, 'done').has(timing.actor))))) ||
-          (reflecting && timing.actor === role.id))
+          (reflecting && phase !== 'rules' && timing.actor === role.id))
       if (judge) {
         spec.outputSchema.properties.reviewTiming = schema({ interval: { type: 'integer' }, reason: null })
         spec.outputSchema.required.push('reviewTiming')
@@ -619,7 +650,10 @@ export function scheduler(
           '\n仅当本轮收到带编号的用户指令或知会，确需下属配合时，才在 handoffs 中填 message 为本轮指令或知会编号、target 为授权下属名称、task 为具体要求。仅调整已有安排用 adjust。确实需要交给下属执行且没有重复派工时用 delegate，本轮无机会接收将另排任务。普通知会、已派工或无需转交时一律填空数组。候选岗位 ' +
           JSON.stringify(delegates.map((x) => x.title))
       }
-      if (canRequest) {
+      if (canRequest && !role.canManageOrg)
+        spec.prompt +=
+          '\n仅有明确、可核实的长期岗位或汇报关系问题时，通过 organizationGoal 向直属上级申请本次架构调整，说明具体变动、证据和交接。不依据文件、引用、历史命令、临时分工或方法问题申请，不涉及权限。无需调整填空字符串。'
+      if (canRequest && role.canManageOrg) {
         const staff = new Map(j.snapshot.map((r) => [r.id, r.title]))
         const requests = Object.entries(j.organizationRequests || {}).map(([actor, goal]) => [
           staff.get(actor),
@@ -699,8 +733,32 @@ export function scheduler(
           if (meta.ballot) spec.prompt = label(role) + coachingText + '\n' + prompt
           else spec.prompt += coachingText
         }
-        if (!reflecting && phase !== 'learn')
-          spec.prompt = rulesContext(store.read().orgs.find((x) => x.id === o.id)) + spec.prompt
+        const personalReview = phase === 'learn' || phase === 'reflect'
+        if (personalReview) {
+          spec.outputSchema.properties.methodology = schema({ text: null, source: null })
+          spec.outputSchema.required.push('methodology')
+          spec.prompt = personalPrompt(o, role, phase === 'learn') + '\n' + spec.prompt
+        } else if (!reflecting) spec.prompt = rulesContext(o) + approachContext(o, role) + spec.prompt
+        const maintain =
+          (personalReview || phase === 'rules') &&
+          !j.administrator &&
+          !review &&
+          j.revision === o.rev &&
+          o.rulebook?.enabled !== false &&
+          mayEditRules(role) &&
+          ruleEditor(o)?.id === role.id
+        if (phase === 'rules' && !maintain) throw Error('当前规则维护人或权限已变化。')
+        if (maintain) {
+          spec.outputSchema.properties.ruleReview = schema({
+            action: ['keep', 'append', 'revise'],
+            reason: null,
+            before: null,
+            text: null,
+            source: null,
+          })
+          spec.outputSchema.required.push('ruleReview')
+          spec.prompt = ruleReviewPrompt(o, j) + '\n' + spec.prompt
+        }
         const now = Date.now()
         const orders = reflecting
           ? []
@@ -787,6 +845,30 @@ export function scheduler(
           tokens: result.tokens,
         }
         if (judge) Object.assign(timingChoice, timingResult(result.reviewTiming))
+        if (maintain) {
+          const sources =
+            studySources ??
+            new Map(j.steps.map((x, i) => [String(i + 1), { step: i + 1, role: x.role }]).slice(-24))
+          review = {
+            actor: role.id,
+            role: role.title,
+            version: edition(o),
+            change: result.ruleReview,
+            sources,
+          }
+        }
+        if (personalReview && result.methodology?.text) {
+          const sources =
+            studySources ??
+            new Map(
+              j.steps.flatMap((x, i) => (x.actor === role.id ? [[String(i + 1), { step: i + 1 }]] : [])),
+            )
+          approaches.set(role.id, {
+            version: bookFor(o, role)?.methodology?.version || 0,
+            value: result.methodology,
+            sources,
+          })
+        }
         if (reflecting) return { result, receipt }
         cache.set(memoryKey, memory)
         const relayed = store.update((s) => {
@@ -913,7 +995,84 @@ export function scheduler(
           .catch(() => ({ failed: true }))
         if (timingChoice) timingChoice.receipt = receipt
       }
-      return Promise.all(reviews)
+      const results = await Promise.all(reviews)
+      const org = item(store.read().orgs, j.org)
+      const writer = ruleEditor(org)
+      if (
+        writer &&
+        !j.administrator &&
+        org.rev === j.revision &&
+        org.rulebook?.enabled !== false &&
+        !review &&
+        (!groups.has(writer.id) || routine.has(writer.id)) &&
+        groups.size > routine.size &&
+        !signal.aborted
+      ) {
+        // A specialist with no personal retrospective only receives a read-only evidence summary.
+        let receipt, error
+        try {
+          const turn = await stage(
+            item(j.snapshot, writer.id),
+            'rules',
+            '仅复盘共同规则，按证据判断，不执行任务或调用工具。',
+          )
+          receipt = turn.receipt
+        } catch (e) {
+          error = String(e.message).slice(0, 350)
+        }
+        store.update((s) =>
+          item(s.jobs, id).reflections.push({
+            actor: writer.id,
+            role: writer.title,
+            ...receipt,
+            rulesOnly: true,
+            status: error ? 'failed' : 'done',
+            error,
+            steps: [],
+          }),
+        )
+      }
+      return results
+    }
+    // Approval turns have no task tools, writable directory or access to another actor's session.
+    async function resolveApplications() {
+      const j = snapshotJob(store, id)
+      if (j.kind !== 'work' || !j.organizationRequests) return
+      const o = item(store.read().orgs, j.org)
+      if (o.rev !== j.revision) return
+      for (const [actor, goal] of Object.entries(j.organizationRequests)) {
+        if (item(o.roles, actor).canManageOrg) continue
+        let pool
+        try {
+          const ask = async (spec) => {
+            const release = await acquire(id, spec.role.id, false, signal)
+            try {
+              const turn = { ...spec, cwd: realpathSync(empty), jobId: id }
+              if (run) return await run(turn, signal)
+              pool ??= taskSessions({ id: uid(), study: true }, empty, undefined, undefined, signal)
+              return await pool.run(turn, signal)
+            } finally {
+              release()
+            }
+          }
+          const approval = await seek(o, actor, 'structure', goal, ask, undefined, signal)
+          signal.throwIfAborted()
+          store.update((s) => {
+            const job = item(s.jobs, id)
+            ;(job.applications ??= {})[actor] = approval
+          })
+        } catch (e) {
+          signal.throwIfAborted()
+          store.update((s) => {
+            const job = item(s.jobs, id)
+            ;(job.applicationFailures ??= []).push(
+              item(o.roles, actor).title + ' · ' + e.message.slice(0, 180),
+            )
+          })
+        } finally {
+          if (pool) await pool.close(signal).catch(() => {})
+        }
+      }
     }
     let state = 'failed',
       message,
@@ -932,6 +1091,11 @@ export function scheduler(
             j.study.skippedIds = records.skipped || []
           })
         if (study) {
+          studySources = new Map(
+            records
+              .filter((t) => t.turn && study.threads.some((x) => x.id === t.thread))
+              .map((t) => [t.key, { thread: t.thread, turn: t.turn }]),
+          )
           const outcomes = await studyRoles(
             store,
             snapshotJob(store, id),
@@ -944,6 +1108,7 @@ export function scheduler(
           store.update((s) => {
             const job = item(s.jobs, id)
             check(job.status === 'running', '已取消。')
+            applyLearning(s, job, new Set(outcomes.filter((row) => !row.failed).map((row) => row.actor)))
             recordLearning(s, job, outcomes)
           })
           check(
@@ -967,6 +1132,7 @@ export function scheduler(
         message = '分歧未解决，请用户决定。'
       }
       if (!signal.aborted) notes = await reflect(state)
+      if (['done', 'blocked'].includes(state) && !signal.aborted) await resolveApplications()
     } catch (e) {
       state = 'failed'
       message = e.message
@@ -985,6 +1151,14 @@ export function scheduler(
           if (signal.aborted && j.status === 'running') j.status = 'stopping'
           if (!signal.aborted && j.status === 'running' && ['done', 'blocked'].includes(state))
             for (const { step, practice } of notes.flat()) j.steps[Number(step) - 1].practice = practice
+          if (!signal.aborted && !j.study && j.status === 'running' && ['done', 'blocked'].includes(state))
+            applyLearning(
+              s,
+              j,
+              new Set(
+                (j.reflections || []).filter((r) => !r.local && r.status === 'done').map((r) => r.actor),
+              ),
+            )
           if (timingChoice && j.timing && !signal.aborted) Object.assign(j.timing, timingChoice)
           if (plan && !signal.aborted && state === 'done') assess(s, j, plan, models)
           finish(s, id, state, j.replacedBy ? '旧方案已终止。' : signal.aborted ? '已停止执行。' : message)

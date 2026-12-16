@@ -66,6 +66,7 @@ export function blueprint(value, models) {
         'face',
         'voter',
         'pinned',
+        'canManageRules',
         'canManageOrg',
         'canImproveResponse',
       ],
@@ -75,7 +76,7 @@ export function blueprint(value, models) {
     requireValue(!byName.has(title), '角色名称「' + title + '」重复。')
     const parent = r.parent == null ? null : text(r.parent, 36, title + '的直属上级')
     const duty = text(r.duty, 2000, title + '的职责')
-    for (const flag of ['pinned', 'voter', 'canManageOrg', 'canImproveResponse'])
+    for (const flag of ['pinned', 'voter', 'canManageRules', 'canManageOrg', 'canImproveResponse'])
       requireValue(
         r[flag] === undefined || typeof r[flag] === 'boolean',
         title + ' 的 ' + flag + ' 只能是 true 或 false。',

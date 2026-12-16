@@ -478,7 +478,7 @@ test('a shared practice is one org rule, never a roster change or copies in role
   const h = setup(),
     o = h.org(),
     conversation = randomUUID()
-  const rules = () => h.org().rules
+  const rules = () => (h.org().rulebook ? [h.org().rulebook] : [])
   const books = structuredClone(o.books)
   for (const text of ['请将这次对话进行复盘，我要求所有角色都必须学会', '我说的复盘就是需要写入规则']) {
     const a = { type: 'roleMessage', org: o.id, actor: h.chief.id, text, conversation }
@@ -598,4 +598,163 @@ test('activity mixes conversations, old tasks with new progress, and completion,
   assert.equal(findRecord(list[0], '验收').actor, 'three')
   assert.equal(findRecord(list[1], '第二条').actor, 'two')
   assert.equal(findRecord(list[1], '其他'), undefined)
+})
+
+function simulateLearning(h, decide, kind = 'rule', extra = {}) {
+  const called = []
+  const q = questions(
+    h,
+    process.cwd(),
+    () => ({
+      async run(spec) {
+        assert.equal(spec.write, false)
+        if (spec.phase === 'authorization') {
+          called.push(spec.role.id)
+          return { decision: await decide(spec), reason: '核对交接职责', tokens: 90 }
+        }
+        assert.ok(spec.outputSchema.properties.learning)
+        return {
+          route: 'answer',
+          answer: '我已理解。',
+          learning: { kind, text: '跨组交付需核对交接人。', evidence: a.text, before: '', ...extra },
+        }
+      },
+      close: async () => {},
+    }),
+    { tick: () => {} },
+  )
+  let a
+  return {
+    called,
+    async send(text = '以后跨组交付记得核对交接人。', fields = {}) {
+      a = {
+        type: 'roleMessage',
+        actor: h.worker.id,
+        org: h.org().id,
+        conversation: randomUUID(),
+        text,
+        ...fields,
+      }
+      if (fields.job) delete a.conversation
+      const id = h.act(a)
+      await q.ask(a, id)
+      return (fields.job ? h.read().jobs.find((j) => j.id === fields.job) : h.org()).dialogue.find(
+        (m) => m.id === id,
+      )
+    },
+  }
+}
+
+test('organizational decisions climb only direct parents, never matrix links, and bind one grant to one request', async () => {
+  const h = setup()
+  h.act({ type: 'role', ...h.tech, canManageRules: true })
+  const q = simulateLearning(h, (spec) => (spec.role.id === h.tech.id ? 'forward' : 'once'))
+  const m = await q.send()
+  assert.deepEqual(q.called, [h.tech.id, h.chief.id])
+  assert.equal(m.route, 'rule', m.error)
+  assert.equal(m.authorization.decision, 'once')
+  assert.equal(h.org().rulebook.source.message, m.id)
+  assert.equal(h.org().roles.find((r) => r.id === h.worker.id).canManageRules, false)
+  const version = h.org().rulebook.version
+  assert.match((await q.send()).reply, /无需重复/)
+  assert.equal(q.called.length, 2)
+  const refused = await simulateLearning(h, () => 'deny', 'rule', { text: '新要求需标注适用部门。' }).send()
+  assert.equal(refused.authorization.decision, 'deny')
+  assert.equal(h.org().rulebook.version, version)
+  const granted = await simulateLearning(h, () => 'permanent', 'rule', {
+    text: '交接时间以接收人回复为准。',
+  }).send()
+  assert.equal(granted.authorization.decision, 'permanent')
+  assert.equal(h.org().roles.find((r) => r.id === h.worker.id).canManageRules, true)
+  assert.equal(h.org().roles.find((r) => r.id === h.worker.id).canManageOrg, false)
+  await q.send()
+  assert.equal(q.called.length, 2)
+  assert.equal(h.read().jobs.length, 0)
+})
+test('a task chat can ask for structure once; forged, stale and successor grants cannot inherit it', async () => {
+  const h = setup(),
+    job = h.start()
+  const q = simulateLearning(h, () => 'once', 'structure', { text: '增设测试岗位' })
+  const m = await q.send('请增加测试岗位', { job })
+  const next = h.read().jobs.find((x) => x.id === m.next)
+  assert.ok(next?.mandate, m.error)
+  assert.equal(next.administrator, h.worker.id)
+  assert.deepEqual(q.called, [h.chief.id])
+  assert.equal(m.authorization.steps[0].automatic, true)
+  assert.throws(
+    () => h.act({ type: 'reorganize', actor: h.worker.id, goal: next.goal, mandate: next.mandate }),
+    /权限/,
+  )
+  const { mayOrganize } = await import('../plugins/codex-council/lib/authority.mjs')
+  const active = { ...next, status: 'running' }
+  assert.ok(mayOrganize(h.org(), active))
+  assert.equal(mayOrganize(h.org(), { ...active, id: 'copy' }), false)
+  assert.throws(() => mayOrganize(h.org(), { ...active, goal: '替换上级' }), /已更新/)
+  h.act({ type: 'rename', name: '更新组织' })
+  assert.throws(() => mayOrganize(h.org(), active), /已更新/)
+})
+test('personal skill trials and a single evolving methodology stay separate from shared rules', async () => {
+  const h = setup()
+  const first = simulateLearning(h, null, 'methodology', { text: '先提出可证伪的假设，再用最小样本检查。' })
+  await first.send('以后先用最小样本验证假设')
+  await simulateLearning(h, null, 'methodology', { text: '优先验证最关键的假设，再扩大覆盖面。' }).send(
+    '记得验证优先级',
+  )
+  const q = simulateLearning(h, null, 'skill', {
+    text: '构造空值和缺字段两个样本',
+    when: '可选参数',
+    verify: '两次响应符合约定',
+    phase: 'work',
+  })
+  await q.send('用两种输入验收接口')
+  const book = () => h.org().books[h.worker.id]
+  assert.equal(book().methodology.version, 2)
+  assert.equal(book().methods.length, 1)
+  assert.equal(book().methods[0].candidate, true)
+  assert.ok(!h.org().rulebook)
+  await simulateLearning(h, null, 'skill', {
+    text: '所有岗位必须履行规定',
+    when: '交接',
+    verify: '回复',
+    phase: 'work',
+  }).send('规范交接')
+  assert.equal(book().methods.length, 1)
+  assert.deepEqual(first.called, [])
+})
+test('no pending approval can outlive a withdrawal, rule update or lack of an eligible ancestor', async () => {
+  const h = setup()
+  const q = simulateLearning(h, () => {
+    h.act({ type: 'withdraw', id: h.org().dialogue.at(-1).id })
+    return 'permanent'
+  })
+  await q.send()
+  assert.ok(!h.org().rulebook)
+  assert.ok(!h.org().roles.find((x) => x.id === h.worker.id).canManageRules)
+  const stale = simulateLearning(h, () => {
+    h.act({ type: 'organizationRule', op: 'add', version: '', text: '保留手工规则。' })
+    return 'permanent'
+  })
+  await stale.send()
+  assert.equal(h.org().rulebook.text, '保留手工规则。')
+  h.act({ type: 'executiveModel', id: h.chief.id, canManageRules: false })
+  const none = simulateLearning(h, () => 'permanent')
+  assert.equal((await none.send()).authorization.decision, 'deny')
+  assert.deepEqual(none.called, [])
+  assert.equal((await none.send('只是讨论，请不要写入规则。')).reply, '我已理解。')
+  assert.equal(h.org().rulebook.text, '保留手工规则。')
+})
+
+test('read-only questions never enter the mutation or escalation path', async () => {
+  const h = setup(),
+    a = { type: 'askRole', org: h.org().id, actor: h.chief.id, text: '将做法写入规则' }
+  const q = questions(h, process.cwd(), () => ({
+    run: async ({ outputSchema }) => {
+      assert.equal(outputSchema.properties.learning, undefined)
+      return { answer: '仅回答。', route: 'rule', evidence: a.text }
+    },
+    close: async () => {},
+  }))
+  await q.ask(a, h.act(a))
+  assert.equal(h.org().dialogue.at(-1).reply, '仅回答。')
+  assert.equal(h.org().rulebook, undefined)
 })

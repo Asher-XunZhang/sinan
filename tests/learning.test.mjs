@@ -310,3 +310,68 @@ test('review candidates must cite a retained project, unchanged duty, role and p
   worker.duty += '变更'
   assert.deepEqual(examplesForReview(s, o), [])
 })
+
+test('every template breaks ties by comparable results only, keeping checks, failures and local boundaries intact', () => {
+  const custom = blueprint(
+    {
+      roles: [
+        { title: '主持人', parent: null, duty: '统筹' },
+        { title: '数据员', parent: '主持人', duty: '核对记录' },
+      ],
+    },
+    [],
+  )
+  for (const { o, worker, memory } of [
+    ...['company', 'government', 'dynasty', 'military', 'blank'].map((t) => fixture(t)),
+    fixture('blank', custom),
+  ]) {
+    const methods = ['recent', 'other'].map((id, i) => ({
+      ...practice,
+      id,
+      how: id,
+      phase: 'work',
+      project: 'P',
+      good: 3,
+      bad: 0,
+      last: 6000 - i,
+    }))
+    const history = methods.flatMap(({ id }, i) =>
+      [1, 2, 3].map((n) => ({
+        phase: 'work',
+        project: 'P',
+        job: id + n,
+        model: worker.model,
+        effort: worker.effort,
+        reused: id,
+        grade: 'passed',
+        outcome: 'done',
+        taskStatus: 'done',
+        seconds: i ? 8 : 10,
+        tokens: i ? 80 : 100,
+      })),
+    )
+    o.books = { [worker.id]: { duty: worker.duty, methods, history } }
+    const choice = () => memory().methods[0].id
+    assert.equal(choice(), 'other')
+    assert.equal(methods[0].id, 'recent')
+    for (const change of [
+      { effort: 'other' },
+      { project: 'Q' },
+      { grade: 'failed' },
+      { rework: true },
+      { model: 'changed' },
+      { tokens: null },
+      { taskStatus: 'blocked' },
+    ]) {
+      const row = history[3]
+      history[3] = { ...row, ...change }
+      assert.equal(choice(), 'recent')
+      history[3] = row
+    }
+    for (const row of history.slice(3)) row.seconds = 12
+    assert.equal(choice(), 'recent')
+    for (const row of history.slice(3)) row.seconds = 8
+    methods[1].verify = '不同的验收标准'
+    assert.equal(choice(), 'recent')
+  }
+})

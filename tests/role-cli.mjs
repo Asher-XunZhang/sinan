@@ -67,6 +67,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       const isChief = p.input[0].text.includes('你是首席执行官')
       finish(p.threadId, {
         summary: '逐项核对验收标准',
+        methodology: { text: '用可验证的标准界定问题，再从最小案例开始。', source: 'T1' },
+        ruleReview: { action: 'keep', reason: '没有共同规则需要调整。', source: '', before: '', text: '' },
         methods: [
           {
             phase: isChief ? 'report' : 'work',
@@ -81,6 +83,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       })
     } else if (p.outputSchema.properties.receipt)
       finish(p.threadId, { receipt: '指令已收到，正在协调', handoffs: [] })
+    else if (p.outputSchema.properties.decision?.enum?.includes('once'))
+      finish(p.threadId, { decision: 'once', reason: '只需本次交接约定。' })
     else if (p.outputSchema.properties.route) {
       const text = p.input[0].text.split('本次消息：').at(-1)
       const context = JSON.parse(

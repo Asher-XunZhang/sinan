@@ -1,3 +1,5 @@
+import { mayOrganize } from './authority.mjs'
+import { personal } from './methodology.mjs'
 import { bookFor, focus, samePractice } from './practice.mjs'
 import { changesOrganization, tally } from './decision.mjs'
 import { restructure, scopes, validateMatrix } from './matrix.mjs'
@@ -30,8 +32,14 @@ function mapping(s, o) {
     detached,
   }))
 }
-export function prepare(s, o, plan, models, administrator) {
-  if (administrator) check(item(o.roles, administrator).canManageOrg === true, '架构管理权限已撤销。')
+export function prepare(s, o, plan, models, administrator, mandateJob) {
+  if (administrator)
+    check(
+      mandateJob
+        ? mandateJob.administrator === administrator && mayOrganize(o, mandateJob)
+        : item(o.roles, administrator).canManageOrg === true,
+      '架构管理权限已撤销。',
+    )
   const ceo = executive(o)
   const changes = [],
     departures = []
@@ -163,6 +171,7 @@ export function prepare(s, o, plan, models, administrator) {
   const links = restructure(o, proposed, projects, ids, transfer, plan.relations || [], changes)
   const methods = []
   for (const m of plan.methods || []) {
+    if (!personal(o, [m.when, m.how, m.avoid, m.verify])) continue
     const r = item(proposed, ids.get(m.role))
     check(r.parent, '最高负责人的方法只能由本人复盘修订。')
     check(m.phase !== 'coordinate', '指令响应方法只能由获授权岗位自行复盘改进。')
@@ -205,6 +214,12 @@ export function applyTemplate(s, o, value, models) {
     if (!old) {
       changes.push('新增 ' + row.title)
       return next
+    }
+    if (data.roles.find((r) => r.title === row.title)?.canManageRules === undefined)
+      next.canManageRules = old.canManageRules ?? !old.parent
+    if ((old.canManageRules ?? !old.parent) !== next.canManageRules) {
+      check(old.parent, '请在编辑最高负责人时更改规则权限。')
+      changes.push('更新规则权限 · ' + row.title)
     }
     const modified = [
       'parent',
@@ -351,6 +366,7 @@ export function applyPlan(s, o, event) {
   enact(s, o, event.plan)
   undo.methods = []
   for (const m of event.plan.methods || []) {
+    if (!personal(o, [m.when, m.how, m.avoid, m.verify])) continue
     const r = item(o.roles, m.actor)
     check(r.parent, '最高负责人的方法只能由本人复盘修订。')
     o.books ??= {}
@@ -410,7 +426,7 @@ export function assess(s, j, plan, models) {
   if (j.administrator) {
     const manager = item(o.roles, j.administrator)
     check(
-      !j.study && j.owner === manager.id && manager.canManageOrg === true && o.rev === j.revision,
+      !j.study && j.owner === manager.id && mayOrganize(o, j) && o.rev === j.revision,
       '组织或权限已变化，未执行调整。',
     )
     const meta = {
@@ -420,7 +436,7 @@ export function assess(s, j, plan, models) {
       origin: j.origin,
       administrator: manager.id,
     }
-    const prepared = plan.keep ? null : prepare(s, o, plan, models, manager.id)
+    const prepared = plan.keep ? null : prepare(s, o, plan, models, manager.id, j)
     if (!prepared?.changes.length) return log(s, o, '维持现有分工', meta)
     const event = log(s, o, prepared.changes.join(' · '), { ...meta, revision: o.rev, plan: prepared })
     applyPlan(s, o, event)
