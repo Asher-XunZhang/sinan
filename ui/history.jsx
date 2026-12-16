@@ -39,27 +39,30 @@ export function useRecordTitles(org, rows, scope) {
     const control = new AbortController()
     const { signal } = control
     let timer,
-      attempts = 0
+      failures = 0,
+      polls = 0
     async function load() {
-      let titles = []
+      if (signal.aborted) return
+      let data
       try {
         const res = await request('/api/titles', { method: 'POST', headers, body, signal })
-        if (res.ok) {
-          const data = await res.json()
-          titles = data.titles
-          if (data.pending && ++attempts < 65 && !signal.aborted) {
-            timer = setTimeout(load, 1100)
-            return
-          }
-        }
+        if (!res.ok) throw Error()
+        data = await res.json()
+        if (!Array.isArray(data.titles)) throw Error()
       } catch {
-        /* The original searchable request stays available offline. */
+        // New static assets can load while an older service finishes an active task.
+        // A missing endpoint is not a title result. Retry without marking these IDs done.
+        if (!signal.aborted) timer = setTimeout(load, Math.min(30000, 1000 * 2 ** failures++))
+        return
       }
       if (signal.aborted) return
-      const found = new Map(titles)
+      failures = 0
+      const found = new Map(data.titles)
+      if (data.pending) timer = setTimeout(load, ++polls < 65 ? 1100 : 30000)
+      if (data.pending && !found.size) return
       save((prev) => {
         const next = new Map(prev)
-        for (const id of ids) next.set(key(id), found.get(id))
+        for (const id of ids) if (!data.pending || found.has(id)) next.set(key(id), found.get(id))
         return next
       })
     }

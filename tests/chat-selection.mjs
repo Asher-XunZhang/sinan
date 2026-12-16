@@ -88,11 +88,23 @@ export async function chatSelection(ctx, url, state) {
   try {
     await page.setViewportSize({ width: 1250, height: 850 })
     await page.route('**/api/state', (r) => r.fulfill({ json: state }))
+    let available = false
     await page.route('**/api/titles', (r) =>
-      r.fulfill({ json: { titles: [['work', title]], pending: false } }),
+      available
+        ? r.fulfill({ json: { titles: [['work', title]], pending: false } })
+        : r.fulfill({ status: 404, json: { error: '路径无效。' } }),
     )
+    const oldService = page.waitForResponse((r) => r.url().endsWith('/api/titles') && r.status() === 404)
     await page.goto(url + '/?tab=chat')
+    await oldService
     const trigger = page.getByLabel('当前任务', { exact: true })
+    await btn('查看全部').click()
+    const taskTitle = page.locator('.history-result[data-id="work"] .history-open span')
+    assert.notEqual(await taskTitle.textContent(), title)
+    available = true
+    await taskTitle.filter({ hasText: title }).waitFor()
+    assert.equal(await taskTitle.textContent(), title)
+    await page.locator('.history-browser button[aria-label="关闭"]').click()
     await trigger.getByText(title).waitFor()
     await trigger.click()
     const rows = page.locator('.picker-list:visible .picker-item')
