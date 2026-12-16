@@ -82,28 +82,38 @@ export function StudyResult({ j, e, o, projects }) {
   const decision = e && decisionState(e, o)
   const applied = decision === '已执行'
   const only = methodsOnly(e)
-  const message =
-    only && decision === '已放弃'
-      ? '未采纳这 ' + count + ' 条候选方法，岗位手册未变。'
-      : only && decision === '已撤销'
-        ? '已从手册移除这 ' + count + ' 条候选方法。'
-        : only
-          ? applied
-            ? '已将 ' + count + ' 条候选方法加入手册，供后续任务试用。'
-            : '提出了 ' + count + ' 条候选方法，尚未写入手册。'
-          : active
-            ? '决策成员将分别审议，再由 CEO 汇报。复盘只提建议，不会自动调整组织。'
-            : applied
-              ? '方案已采纳。具体变化见组织决议。'
-              : decision === '已撤销'
-                ? '本次调整已撤销。'
-                : e?.plan
-                  ? '方案涉及组织调整，未生效。'
-                  : e
-                    ? e.message
-                    : j.status === 'done'
-                      ? '暂无对应决议记录。'
-                      : '复盘未完成，没有应用方案。'
+  const message = j.learned
+    ? j.learned.participants +
+      ' 个岗位参与学习，' +
+      j.learned.added +
+      ' 条方法已加入试用。' +
+      (j.learned.failed ? j.learned.failed + ' 个岗位学习失败。' : '') +
+      (j.study.structure ? e?.message || (active ? '正在审议组织调整。' : '组织审议未完成。') : '')
+    : j.study.structure !== undefined
+      ? active
+        ? '各岗位正在独立学习所选对话。'
+        : '本次学习未完成。'
+      : only && decision === '已放弃'
+        ? '未采纳这 ' + count + ' 条候选方法，岗位手册未变。'
+        : only && decision === '已撤销'
+          ? '已从手册移除这 ' + count + ' 条候选方法。'
+          : only
+            ? applied
+              ? '已将 ' + count + ' 条候选方法加入手册，供后续任务试用。'
+              : '提出了 ' + count + ' 条候选方法，尚未写入手册。'
+            : active
+              ? '决策成员将分别审议，再由 CEO 汇报。复盘只提建议，不会自动调整组织。'
+              : applied
+                ? '方案已采纳。具体变化见组织决议。'
+                : decision === '已撤销'
+                  ? '本次调整已撤销。'
+                  : e?.plan
+                    ? '方案涉及组织调整，未生效。'
+                    : e
+                      ? e.message
+                      : j.status === 'done'
+                        ? '暂无对应决议记录。'
+                        : '复盘未完成，没有应用方案。'
   return (
     <div className="study-result">
       <VoteResult e={e} />

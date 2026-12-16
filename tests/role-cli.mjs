@@ -63,7 +63,23 @@ for await (const line of createInterface({ input: process.stdin })) {
     const turnId = randomUUID()
     current.set(p.threadId, turnId)
     ok({ turn: { id: turnId } })
-    if (p.outputSchema.properties.receipt)
+    if (p.outputSchema.properties.methods && !p.outputSchema.properties.roster) {
+      const isChief = p.input[0].text.includes('你是首席执行官')
+      finish(p.threadId, {
+        summary: '逐项核对验收标准',
+        methods: [
+          {
+            phase: isChief ? 'report' : 'work',
+            when: '需要交付时',
+            avoid: '',
+            how: '核对标准',
+            verify: '逐项记录',
+            source: 'T1',
+            revise: '',
+          },
+        ],
+      })
+    } else if (p.outputSchema.properties.receipt)
       finish(p.threadId, { receipt: '指令已收到，正在协调', handoffs: [] })
     else if (p.outputSchema.properties.route) {
       const text = p.input[0].text.split('本次消息：').at(-1)

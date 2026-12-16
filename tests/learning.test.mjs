@@ -24,7 +24,7 @@ test('live advice respects the branch and preserves independent reviews; overhea
     ],
     learning: { tokens: 120 },
     reflections: [{ tokens: 20 }, { local: true }],
-    meetings: [{ lines: [{ tokens: 20 }] }],
+    meetings: [{ status: 'resolved', lines: [{ tokens: 20 }] }],
   }
   assert.equal(nextAction(job, 'review', { branch: '1.1' }), '')
   assert.match(nextAction(job, 'accept', { branch: '1.1' }), /已有独立复核/)

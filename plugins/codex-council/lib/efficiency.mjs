@@ -82,29 +82,51 @@ export function nextAction(j, phase, meta) {
   return ''
 }
 
-// Stage totals include the cost of reflecting. Do not mix incomplete measurements
-// into a comparison or expose evidence from another project.
-export function tokenBreakdown(jobs, org) {
+// Use the same accounting for the stored learning sample and local detail view.
+// Advisory steps mirror another role's decision. Local reflections have no model turn.
+export function stageUsage(j) {
+  const stages = {}
+  let total = 0
+  let complete = !j.learned?.failed
+  function add(phase, n) {
+    if (!measured(n)) {
+      complete = false
+      return
+    }
+    total += n
+    stages[phase] = (stages[phase] || 0) + n
+  }
+  for (const x of j.steps) if (!x.advisory) add(x.phase, x.tokens)
+  for (const x of j.routing || []) add('routing', x.tokens)
+  if (j.timing?.receipt) add('timing', j.timing.receipt.tokens)
+  for (const x of j.reflections || []) if (!x.local) add('reflect', x.tokens)
+  for (const m of j.meetings || []) {
+    if (!['confirmed', 'resolved'].includes(m.status)) complete = false
+    for (const x of m.lines) add('meeting', x.tokens)
+  }
+  return { total, stages, complete: complete && total > 0 }
+}
+
+// Only show work that was already finished when this discussion started.
+export function tokenBreakdown(jobs, org, before = Infinity) {
   const group = jobs
     .filter(
       (j) =>
         j.org === org &&
         j.kind === 'work' &&
         ['done', 'blocked'].includes(j.status) &&
+        (j.ended ?? Infinity) <= before &&
         measured(j.learning?.tokens),
     )
     .sort((a, b) => b.ended - a.ended)
     .slice(0, 6)
-  if (!group.length) return
   const totals = {}
-  const add = (phase, n) => {
-    if (measured(n)) totals[phase] = (totals[phase] || 0) + n
-  }
+  let count = 0
   for (const j of group) {
-    for (const x of j.steps) if (!x.advisory) add(x.phase, x.tokens)
-    for (const x of j.routing || []) add('routing', x.tokens)
-    for (const x of j.reflections || []) add('reflect', x.tokens)
-    for (const m of j.meetings || []) for (const x of m.lines) add('meeting', x.tokens)
+    const { stages, total, complete } = stageUsage(j)
+    if (!complete || total !== j.learning.tokens) continue
+    count++
+    for (const [phase, n] of Object.entries(stages)) totals[phase] = (totals[phase] || 0) + n
   }
-  return { 任务数: group.length, 阶段用量: totals }
+  if (count) return { 任务数: count, 阶段用量: totals }
 }

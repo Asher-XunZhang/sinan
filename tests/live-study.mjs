@@ -64,8 +64,8 @@ try {
         db.read().orgs[0].roles.length,
       )
       const e = db.read().events[0]
-      console.log('proposal', e.proposal, e.plan?.methods, e.citations)
-      if (j.status !== 'done' || e.proposal !== 'pending' || !e.plan?.methods.length) process.exitCode = 1
+      console.log('learning', j.learned, e.learned)
+      if (j.status !== 'done' || e.proposal || !e.learned?.length || j.learned.failed) process.exitCode = 1
       break
     }
     if (Date.now() - start > 300000) throw Error('timeout')

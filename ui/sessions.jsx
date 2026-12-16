@@ -20,7 +20,7 @@ export function Sessions({ j, talk }) {
       <summary>
         角色会话 · {j.sessions.length} 个
         {j.study
-          ? ' · 对话复盘只提建议'
+          ? ' · 临时会话'
           : canceled
             ? ' · 未更新手册'
             : j.reflectionCount
@@ -48,6 +48,7 @@ export function Sessions({ j, talk }) {
                 ...turns.map((x) =>
                   x.attempt === 2 ? (x.phase === 'work' ? '返工' : '再次复核') : phases[x.phase],
                 ),
+                ...(j.timing?.receipt && j.timing.actor === s.actor ? [phases.timing] : []),
                 ...(note
                   ? [
                       note.status === 'failed'

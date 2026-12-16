@@ -1,3 +1,4 @@
+import { Usage } from './usage'
 import { SendKey } from './settings'
 import { Selection, Annotations } from './annotations'
 import { Reply } from './reply'
@@ -331,6 +332,7 @@ function Conversation({ config, o, j, jobs, projects, role, act, online, toggle,
                 {j.projectName || '组织复盘'} · {fmt(j.created)} · {j.id}
               </small>
               <p>{j.goal}</p>
+              <Usage job={j} jobs={jobs} />
               {j.direction && (
                 <div className="team-order">
                   <b>

@@ -1,3 +1,4 @@
+import { portablePolicy, timingFields } from './cadence.mjs'
 import { homedir } from 'node:os'
 import { mkdir, writeFile, readFile, realpath, stat } from 'node:fs/promises'
 import { join, isAbsolute } from 'node:path'
@@ -111,7 +112,7 @@ export function pack(s, id) {
     created: new Date().toISOString(),
     name: o.name,
     template: o.template,
-    policy: o.policy,
+    policy: portablePolicy(o),
     roles,
     projects,
     links: o.links,
@@ -158,7 +159,7 @@ export function templateFor(o) {
       parent: byId.get(parent)?.title ?? null,
       ...r,
     })),
-    policy: { mode: o.policy.mode, every: o.policy.every },
+    policy: portablePolicy(o, 'title'),
     links: valid.map((l) => ({
       kind: l.kind,
       source: byId.get(l.source).title,
@@ -354,6 +355,11 @@ export function restore(s, b) {
     '需要唯一最高负责人和互不重复的岗位名称。',
   )
   for (const r of o.roles) chain(o, r.id)
+  const timing = timingFields(b.policy, (id) =>
+    o.roles.some((r) => r.id === role(id) && r.voter && r.parent),
+  )
+  if (timing.decider) timing.decider = role(timing.decider)
+  Object.assign(o.policy, timing)
   validateSeats(o)
   o.bindings = b.projects.map((p) => {
     const owner = p.owner === 'auto' ? 'auto' : role(p.owner)

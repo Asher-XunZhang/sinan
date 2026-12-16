@@ -1,3 +1,4 @@
+import { timingFields } from './cadence.mjs'
 import { edgesKey, types, fillRanks, relationError } from './relations.mjs'
 
 function requireValue(ok, message) {
@@ -109,7 +110,7 @@ export function blueprint(value, models) {
   requireValue(Array.isArray(links) && links.length <= 1000, 'links 应为列表，最多包含 1000 条关系。')
   fillRanks(ranked, links)
   const ranks = new Map(ranked.map((r) => [r.id, r]))
-  fields(policy, ['mode', 'every'], 'policy')
+  fields(policy, ['mode', 'every', 'timing', 'decider'], 'policy')
   const { mode = 'off', every = 5 } = policy
   requireValue(
     ['off', 'suggest', 'auto'].includes(mode) && Number.isInteger(every) && every >= 1 && every <= 100,
@@ -133,5 +134,6 @@ export function blueprint(value, models) {
     requireValue(!keys.has(key), '模板中有重复的角色关系。')
     keys.add(key)
   }
-  return { name, roles, links, policy: { mode, every } }
+  const timing = timingFields(policy, (name) => byName.get(name)?.voter === true)
+  return { name, roles, links, policy: { mode, every, ...timing } }
 }

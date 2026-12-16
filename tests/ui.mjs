@@ -401,6 +401,30 @@ try {
     }),
   )
   await btn('组织决议').click()
+  await page.locator('.decisions-actions button').last().click()
+  const policy = page.getByRole('dialog', { name: '组织决策设置' })
+  const timing = policy.getByLabel('复盘时机')
+  const adoption = policy.getByRole('combobox', { name: '定期复盘后的处理方式' })
+  const previousMode = await adoption.inputValue()
+  await adoption.selectOption('off')
+  await policy.getByText(/已关闭定期组织复盘/).waitFor()
+  assert.equal(await timing.count(), 0)
+  assert.equal(await policy.getByRole('spinbutton').count(), 0)
+  await adoption.selectOption(previousMode)
+  await timing.selectOption('rotation')
+  await policy.getByText(/额外调用一次/).waitFor()
+  await timing.selectOption('named')
+  await policy.getByRole('combobox', { name: '指定决策者', exact: true }).selectOption({ index: 1 })
+  await policy.screenshot({ path: output + '/timing.png' })
+  await btn('保存').click()
+  await policy.waitFor({ state: 'hidden' })
+  assert.equal((await state()).orgs[0].policy.timing, 'named')
+  await page.locator('.decisions-actions button').last().click()
+  await timing.selectOption('chief')
+  await policy.getByText(/无需额外调用/).waitFor()
+  await timing.selectOption('fixed')
+  await btn('保存').click()
+  await policy.waitFor({ state: 'hidden' })
   await btn('从对话复盘').click()
   await page.getByRole('checkbox', { name: /排查遗漏/ }).check()
   assert.ok(await btn('开始复盘').isEnabled())
@@ -459,12 +483,17 @@ try {
     created: Date.now(),
     started: Date.now() - 79000,
     ended: Date.now(),
-    study: { threads: [1, 2, 3, 4], project: null, turns: 20 },
+    study: {
+      threads: [{ id: '00000000-0000-0000-0000-000000000001', title: '核对空值' }],
+      project: null,
+      turns: 20,
+    },
     steps: [
       {
         phase: 'report',
         role: '首席执行官',
         duration: 16000,
+        tokens: 154440,
         summary: raw,
         ballot: {
           votesFor: 3,
@@ -523,6 +552,18 @@ try {
   Object.assign(negotiated.steps[0], { threadId: 'example-session-01', round: 1 })
   negotiated.reflectionCount = 1
   negotiated.reflections = [{ actor: 'lead', status: 'done' }]
+  negotiated.learning.tokens = 994899
+  negotiated.steps[0].tokens = 857059
+  negotiated.reflections[0].tokens = 137840
+  negotiated.ended = office.started - 1000
+  sample.orgs[0].studyHistory = office.study.threads.map((t) => ({
+    ...t,
+    title: '核对空值与边界条件 · ' + 'very-long-session-name'.repeat(3),
+    job: office.id,
+    at: office.ended,
+    count: 2,
+    result: '已复盘',
+  }))
   sample.jobs = [office, negotiated]
   sample.events = [
     {
@@ -557,6 +598,42 @@ try {
   await page.goto(url + '/?tab=office')
   await page.getByText('未绑定项目').waitFor()
   await page.getByText('方案已放弃', { exact: true }).waitFor()
+  const briefingRequests = []
+  const collectBriefs = (request) => {
+    if (request.url().endsWith('/api/briefs')) briefingRequests.push(request.postData())
+  }
+  page.on('request', collectBriefs)
+  const usage = page.locator('.entry .local-usage').first()
+  await usage.locator('summary').click()
+  await usage.getByText(/本次复盘 · 154,440/).waitFor()
+  await usage.getByText(/此前 1 项项目任务 · 994,899/).waitFor()
+  await usage.getByText('137,840').waitFor()
+  await usage.screenshot({ path: output + '/usage.png' })
+  await usage.locator('summary').click()
+  page.off('request', collectBriefs)
+  assert.doesNotMatch(briefingRequests.join(' '), /用量明细|154,440|994,899|137,840/)
+  await btn('重新复盘').click()
+  const replay = page.getByRole('dialog', { name: '从对话复盘' })
+  await replay.getByText('已选 1 条').waitFor()
+  await replay.getByText(/已复盘会话/).click()
+  await replay.getByRole('cell', { name: /^2(\s*次)?$/ }).waitFor()
+  const historySearch = replay.getByLabel('搜索已复盘会话')
+  await historySearch.fill('无此标题')
+  await replay.getByText('没有匹配的会话').waitFor()
+  await historySearch.fill('00000001')
+  await historySearch.press('Tab')
+  const selected = replay.getByRole('checkbox', { name: /核对空值与边界条件/ })
+  assert.ok(await selected.evaluate((e) => document.activeElement === e))
+  await selected.press('Space')
+  await replay.getByText('已选 0 条').waitFor()
+  await replay.getByRole('button', { name: '重新复盘' }).click()
+  await replay.getByText('已选 1 条').waitFor()
+  assert.equal(await replay.getByLabel(/允许本组织所有角色/).isChecked(), false)
+  assert.equal(await replay.getByLabel(/同时审议/).isChecked(), false)
+  await replay.screenshot({ path: output + '/study-history.png' })
+  assert.ok(await replay.locator('.thread-list').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  assert.ok(await replay.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await btn('取消').click()
   await page.getByText(/团队暂不增员/).waitFor()
   await btn('看原文').click()
   await page.locator('.report').getByText(raw, { exact: false }).waitFor()
@@ -756,6 +833,39 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await page.screenshot({ path: output + '/settings-mobile.png' })
   await btn('关闭').click()
+  assert.deepEqual(errors, [])
+  await page.setViewportSize({ width: 1180, height: 900 })
+  await btn('组织决议').click()
+  await btn('从对话复盘').click()
+  await page.getByRole('checkbox', { name: /排查遗漏/ }).check()
+  await btn('开始复盘').click()
+  const participants = original.roles.length
+  await page
+    .getByText(new RegExp(participants + ' 个岗位参与学习，' + participants + ' 条方法已加入试用'))
+    .first()
+    .waitFor({ timeout: 10000 })
+  await btn('查看岗位学习记录').click()
+  await page
+    .getByText('查看 ' + participants + ' 个岗位的学习结果')
+    .first()
+    .click()
+  const firstStudy = await state()
+  assert.ok(firstStudy.jobs[0].steps.every((x) => x.phase === 'learn'))
+  const originalSources = firstStudy.orgs[0].sources
+  await btn('从对话复盘').click()
+  await replay.getByText(/已复盘会话/).click()
+  await replay.getByRole('button', { name: '重新复盘' }).first().click()
+  await replay.screenshot({ path: output + '/study-desktop.png' })
+  assert.ok(await replay.locator('.thread-list').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await btn('开始复盘').click()
+  await page
+    .getByText(/个岗位参与学习，0 条方法已加入试用/)
+    .first()
+    .waitFor({ timeout: 10000 })
+  const studied = await state()
+  assert.equal(studied.orgs[0].studyHistory[0].count, 2)
+  assert.equal(studied.jobs[0].learned.failed, 0)
+  assert.deepEqual(studied.orgs[0].sources, originalSources)
   assert.deepEqual(errors, [])
   console.log('UI passed')
 } catch (err) {

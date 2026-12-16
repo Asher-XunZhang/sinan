@@ -1,6 +1,7 @@
 import { privileges } from './permissions'
 import { LayerBar, Relationships, RelationEdge } from './matrix'
 import { ActivityPanel, WorkBadge, workLabel } from './activity'
+import { timingNames } from '../plugins/codex-council/lib/cadence.mjs'
 import { AuditNow } from './audit'
 import { workByRole } from './work'
 import {
@@ -680,7 +681,9 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
               <p className="subtle">
                 {o.policy.mode === 'off'
                   ? '按需召开决策会议'
-                  : `每完成 ${o.policy.every} 项任务复盘一次 · ${modeName[o.policy.mode]}`}
+                  : o.policy.timing
+                    ? timingNames[o.policy.timing] + ' · ' + modeName[o.policy.mode]
+                    : `每完成 ${o.policy.every} 项任务复盘一次 · ${modeName[o.policy.mode]}`}
               </p>
               <button className="btn full" onClick={() => open('send', { kind: 'audit' })}>
                 <UsersRound />

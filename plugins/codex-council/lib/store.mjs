@@ -1,3 +1,4 @@
+import { indexStudy } from './study.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { seed, trim } from './domain.mjs'
@@ -38,6 +39,12 @@ export function openStore(home, models) {
           .filter((j) => j.org === o.id && j.study && j.status === 'done')
           .flatMap((j) => j.study.threads)
         if (previous.length) o.sources = [...new Map(previous.map((t) => [t.id, t])).values()]
+      }
+      if (!o.studyHistory) {
+        for (const job of d.jobs
+          .filter((j) => j.org === o.id && j.study && j.status === 'done')
+          .sort((a, b) => a.ended - b.ended))
+          indexStudy(o, job)
       }
       loadTree(o)
     }

@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react'
+import { timingNames } from '../plugins/codex-council/lib/cadence.mjs'
 import { stringify } from 'yaml'
 import { Building2, Landmark, Castle, Shield, Plus, Upload, Check, Trash2, Code } from 'lucide-react'
 import { blueprint } from '../plugins/codex-council/lib/blueprint.mjs'
@@ -65,7 +66,15 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
     role = roles[index]
   const label = (r, i) => r.title.trim() || '角色 ' + (i + 1)
   function edit(props) {
-    update({ ...data, roles: roles.map((r, i) => (i === index ? { ...r, ...props } : r)) })
+    const nextPolicy =
+      policy.timing === 'named' && policy.decider === role.title && props.title !== undefined
+        ? { ...policy, decider: props.title }
+        : policy
+    update({
+      ...data,
+      policy: nextPolicy,
+      roles: roles.map((r, i) => (i === index ? { ...r, ...props } : r)),
+    })
     fail('')
   }
   function add() {
@@ -82,6 +91,9 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
     const shift = (n) => (n > index ? n - 1 : n)
     update({
       ...data,
+      ...(policy.timing === 'named' && policy.decider === role.title
+        ? { policy: { mode: policy.mode, every: policy.every, timing: 'chief' } }
+        : {}),
       roles: roles.filter((_, i) => i !== index).map((r) => ({ ...r, parent: shift(r.parent) })),
       links: links.map((l) => ({ ...l, source: shift(l.source), target: shift(l.target) })),
     })
@@ -318,8 +330,12 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
             </details>
             <p>
               定期复盘{modeName[policy.mode]}
-              {policy.mode !== 'off' ? '，每完成 ' + policy.every + ' 个任务复盘一次' : ''}。
-              {links.length ? '另有 ' + links.length + ' 条协作关系。' : ''}创建后可在组织架构中调整。
+              {policy.mode === 'off'
+                ? ''
+                : policy.timing
+                  ? '，' + timingNames[policy.timing]
+                  : '，每完成 ' + policy.every + ' 个任务复盘一次'}
+              。{links.length ? '另有 ' + links.length + ' 条协作关系。' : ''}创建后可在组织架构中调整。
             </p>
           </div>
         ) : (

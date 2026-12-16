@@ -1880,7 +1880,9 @@ summary {
   margin-top: 5px;
   color: var(--fg);
 }
-.study small {
+.study small,
+.local-usage small {
+  color: var(--fg);
   line-height: 1.6;
 }
 .study .picked-other {
@@ -1984,4 +1986,104 @@ summary {
   font-size: 11px;
   user-select: all;
   overflow-wrap: anywhere;
+}
+.modal:has(.study) {
+  width: 720px;
+}
+.study-tabs {
+  display: flex;
+  background: #f1f5f5;
+  border-radius: 10px;
+  padding: 4px;
+}
+.study-tabs button {
+  font-size: 13px;
+  flex: 1;
+  border-radius: 8px;
+  padding: 8px;
+}
+.study-tabs button[aria-pressed='true'] {
+  background: white;
+  color: var(--accent);
+  box-shadow: 0 1px 4px #19384612;
+}
+.study-history {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.study-history :is(th, td) {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.study-history th {
+  position: sticky;
+  top: 0;
+  background: #f5f8fa;
+}
+.study-history td:first-child {
+  white-space: normal;
+  min-width: 140px;
+}
+.study-history label.check {
+  padding: 4px;
+}
+.study-history label.check span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.study-history input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.study-history tr:has(:checked) {
+  background: #ecf8f4;
+}
+@media (max-width: 660px) {
+  .study-history,
+  .study-history tbody {
+    display: block;
+  }
+  .study-history thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .study-history tr {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 4px 12px;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+    padding: 10px;
+  }
+  .study-history td {
+    border: 0;
+    padding: 0;
+    color: var(--fg);
+  }
+  .study-history td:first-child {
+    grid-column: 1 / 3;
+    min-width: 0;
+    color: var(--fg);
+  }
+  .study-history td:nth-child(3)::after {
+    content: ' 次';
+  }
+  .study-history td:last-child {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .study-history .textlink {
+    margin: 0;
+    padding: 6px;
+  }
+  .study .actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
 }

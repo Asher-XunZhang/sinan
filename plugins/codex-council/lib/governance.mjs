@@ -255,7 +255,9 @@ export function applyTemplate(s, o, value, models) {
     }
   }
   for (const l of visible.values()) changes.push('解除' + types[l.kind].name + '关系')
-  const policyChanged = o.policy.mode !== data.policy.mode || o.policy.every !== data.policy.every
+  const policy = proposed.policy
+  if (policy.decider) policy.decider = ids.get(policy.decider)
+  const policyChanged = ['mode', 'every', 'timing', 'decider'].some((k) => o.policy[k] !== policy[k])
   if (policyChanged) changes.push('更新复盘设置')
   if (proposed.name !== o.name) changes.push('组织改名为「' + proposed.name + '」')
   check(changes.length, '组织设置没有变化。')
@@ -264,7 +266,7 @@ export function applyTemplate(s, o, value, models) {
   applyPlan(s, o, event)
   o.undo.settings = { name: o.name, policy: o.policy, lastCheck: o.lastCheck }
   o.name = proposed.name
-  o.policy = data.policy
+  o.policy = policy
   if (policyChanged) o.lastCheck = o.count
 }
 

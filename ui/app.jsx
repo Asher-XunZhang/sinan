@@ -1,3 +1,4 @@
+import { Usage } from './usage'
 import { Requests } from './requests'
 import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
 import { Sessions } from './sessions'
@@ -49,7 +50,7 @@ const tabs = [
   ['projects', '项目', FolderKanban],
   ['events', '组织决议', Scale],
 ]
-function Job({ j, act, events, nav, o, projects, talk }) {
+function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
   const report = j.steps.find((x) => x.phase === 'report')
   const decision = events.find((e) => e.job === j.id)
   return (
@@ -89,6 +90,19 @@ function Job({ j, act, events, nav, o, projects, talk }) {
       )}
       <LiveSteps j={j} />
       <Coordination cases={j.conflicts} />
+      <Usage job={j} jobs={jobs} />
+      {j.study && !['running', 'queued', 'stopping'].includes(j.status) && (
+        <button className="textlink" onClick={() => open('study', { previous: j })}>
+          <History />
+          重新复盘
+        </button>
+      )}
+      {j.learned && (
+        <button className="textlink" onClick={() => nav('events')}>
+          查看岗位学习记录
+          <ArrowUpRight />
+        </button>
+      )}
       {j.kind === 'work' &&
         events
           .filter((e) => e.origin === j.id && e.administrator)
@@ -112,7 +126,6 @@ function Job({ j, act, events, nav, o, projects, talk }) {
           <p>
             复用结果按每个方法每项任务计一次。通过 {j.learning.passed} 次，受阻 {j.learning.failed}{' '}
             次，证据不足 {j.learning.unconfirmed} 次。恢复旧版 {j.learning.reverted} 条。
-            {j.learning.tokens > 0 && '任务用量 ' + j.learning.tokens.toLocaleString() + ' tokens。'}
             {j.learning.local > 0 && '已按验收记录更新手册，省去 ' + j.learning.local + ' 次岗位复盘调用。'}
             {j.learning.external > 0 &&
               '有 ' + j.learning.external + ' 个执行步骤受环境或外部依赖影响，未判定方法失效。'}
@@ -122,7 +135,7 @@ function Job({ j, act, events, nav, o, projects, talk }) {
       {decision && (
         <button className="textlink" onClick={() => nav('events')}>
           {j.study
-            ? '查看表决和建议'
+            ? '查看组织决议'
             : decision.undone
               ? '决议已撤销'
               : decision.proposal === 'accepted'
@@ -241,10 +254,37 @@ function Decision({ e, o, act }) {
       </div>
       <h3>{only ? '建议试用 ' + e.plan.methods.length + ' 条岗位方法' : e.message}</h3>
       <VoteResult e={e} />
+      {e.learned && (
+        <>
+          <details>
+            <summary>查看 {e.participants.length} 个岗位的学习结果</summary>
+            {e.participants.map((r, i) => (
+              <p key={i}>
+                {r.role} · {r.failed ? '学习失败' : r.added ? r.added + ' 条加入试用' : '无新增方法'}
+                {r.skipped ? ' · 已跳过 ' + r.skipped + ' 条重复、无效或超出容量的方法' : ''}
+              </p>
+            ))}
+          </details>
+          {e.learned.map((m) => (
+            <div className="learning" key={m.id}>
+              <b>
+                {m.role} · {phases[m.phase]} · {m.previous ? '修订' : '新增'} · 第 {m.version} 版
+              </b>
+              <p>适用情况　{m.when}</p>
+              {m.avoid && <p>不适用　{m.avoid}</p>}
+              <p>做法　{m.how}</p>
+              <p>怎么验证　{m.verify}</p>
+              <small title={m.reference.turn}>
+                依据 · {m.reference.title} · {String(m.reference.turn).slice(-8)}
+              </small>
+            </div>
+          ))}
+        </>
+      )}
       {e.reason && <Copy block>{e.reason}</Copy>}
       {e.citations?.map((c) => (
         <small key={c.turn} className="route" title={c.turn}>
-          依据 · {c.title} · {c.turn.slice(-8)}
+          依据 · {c.title} · {String(c.turn).slice(-8)}
         </small>
       ))}
       {e.plan?.methods?.map((m) => (
@@ -267,7 +307,7 @@ function Decision({ e, o, act }) {
             <b>怎么验证</b>　<Copy>{m.verify}</Copy>
           </p>
           <small title={m.reference.turn}>
-            来自「{m.reference.title}」 · {m.reference.turn.slice(-8)}
+            来自「{m.reference.title}」 · {String(m.reference.turn).slice(-8)}
           </small>
         </div>
       ))}
@@ -440,7 +480,7 @@ function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online
           <div className="between intro decision-intro">
             <div>
               <h3>{o.roles.filter((r) => r.voter).length} 位决策者</h3>
-              <p>方案需至少两人赞成，并获得过半数支持。对话复盘只提建议，采纳后才生效。</p>
+              <p>岗位方法直接进入试用。组织调整需至少两人赞成且获得过半数支持。</p>
             </div>
             <div className="between decision-tools">
               <button className="btn" onClick={() => open('send', { kind: 'audit' })}>
@@ -471,7 +511,17 @@ function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online
         {list.map((p) =>
           office ? (
             <AttachmentScope key={p.id} org={o.id} job={p.id}>
-              <Job o={o} projects={projects} j={p} act={act} events={events} nav={nav} talk={talk} />
+              <Job
+                o={o}
+                projects={projects}
+                jobs={jobs}
+                open={open}
+                j={p}
+                act={act}
+                events={events}
+                nav={nav}
+                talk={talk}
+              />
             </AttachmentScope>
           ) : decisions ? (
             <AttachmentScope key={p.id} org={o.id} job={p.job}>

@@ -4,6 +4,13 @@
 
 所有岗位都参与用量复盘。最高负责人还会结合指令送达、会议结果和后续返工，改进响应方式。其他岗位经授权后也可提出自己的响应方法。查看[共同执行规则、用量统计和适用范围](harness.md)。
 
+## 复盘体验的设计依据
+
+- **让用户决定哪些事可以自动进行。** [Apple 的设计原则](https://developer.apple.com/design/human-interface-guidelines/design-principles)强调用户自主权和出错后的恢复。复盘的首要目标是让岗位从证据中学习。新方法先试用，验证前保留旧版。组织调整会影响其他人，单独选择是否审议、通过后是否自动执行。验收时让组织提案未通过，检查岗位仍能使用新方法。
+- **把需要判断的偏好留给用户。** [Linear 设计团队关于设置的讨论](https://linear.app/now/settings-are-not-a-design-failure)区分产品应提供的默认行为和因人而异的选择。司南沿用已有复盘间隔，另提供三种判断方式，并在选中时说明额外调用。关闭定期复盘后，界面隐藏间隔和判断人。验收时检查切换、保存、恢复设置以及实际调用次数。
+- **先显示用户用来做决定的信息。** [Linear 对信息密度和视觉层级的处理](https://linear.app/now/behind-the-latest-design-refresh)和 [Apple 的列表与表格指南](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)启发了两处设计。用量先显示本次总数，展开后再对照历史任务。已复盘会话在宽窗口按列对齐，窄窗口将时间、次数和结果排在标题下方。验收时用长标题、键盘选择和窄窗口检查可读性，并核对展开用量不会调用模型。
+- **把查找历史和授予权限分开。** [VS Code 的会话历史文档](https://code.visualstudio.com/docs/agents/run/sessions/session-history)说明了会话同步和模型上下文的不同作用。司南在本地保存已复盘会话索引，重新复盘默认仅使用本次选择。验收时核对再次学习后仍保留原有检索权限范围，重复的方法只保留一份。
+
 ## 从一次返工到下一次交付
 
 假设工程师第一次核对文件时漏查了末尾换行。复核人指出遗漏，工程师返工后通过验收。司南记录这次返工，把“检查最后一个字节”列为候选做法。后续任务实际采用、一次交付通过复核，才算取得一次正面证据。若检查时工具无法启动，应记录环境问题，暂缓评价这个方法。
@@ -28,7 +35,10 @@
 | 10. 固定用例回放 | [Anthropic 的技能评测流程](https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md) | 固定岗位和任务序列，检查首次提出、新版试用、原版保留和失败回退。另用三份不同订单检验真实复用。 |
 | 11. 识别运行条件 | [Harbor 的执行、验证与异常记录](https://github.com/Harbor-Framework/harbor/blob/main/src/harbor/models/trial/result.py) | 区分交付问题、环境限制和外部依赖。仅因后两项受阻时，该执行步骤不扣方法分，也不产生新方法。阻塞原因由角色根据证据报告，可在步骤原文中复查。 |
 | 12. 避免误用 | [技能触发条件与反例](https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md) | 除了适用条件，还可写入不适用情形。执行人先核对两者，不适用时跳过。复核人也能看到这些限制。 |
-| 13. 改进组织分工 | [Agent Lightning 的任务评测](https://github.com/microsoft/agent-lightning/tree/main/skills) | 组织复盘根据近期表现和至多 16 条岗位记录检查反复出现的问题。只改方法也能单独表决。每条候选都要关联原任务、角色和阶段，最高负责人只通过本人复盘改进方法。 |
+| 13. 改进组织分工 | [Agent Lightning 的任务评测](https://github.com/microsoft/agent-lightning/tree/main/skills) | 组织复盘根据近期表现和至多 16 条岗位记录检查反复出现的问题。方法须关联原任务、角色和阶段，独立试用。 |
+| 14. 从历史对话学习 | [Hermes Agent 的技能学习](https://github.com/NousResearch/hermes-agent) 与 [LangMem 的记忆作用域](https://langchain-ai.github.io/langmem/reference/memory/) | 各岗位分别从选定会话提出方法。司南按组织、岗位和适用范围保存，保留来源，不改全局技能或模型权重。 |
+| 15. 试用新版本 | [GEPA 的反思与评估](https://github.com/gepa-ai/gepa) | 依据失败记录提出修订，用后续任务验证。保留原有版本比较规则，未引入额外的候选搜索轮次。 |
+| 16. 决定何时复盘 | [LangGraph 的条件路由与并行工作流](https://docs.langchain.com/oss/python/langgraph/workflows-agents) | 汇报或岗位复盘返回结构化判断，由调度器校验并决定是否入队。只有轮值成员缺少可复用的轮次时才单独判断。 |
 
 ## 怎样验证
 

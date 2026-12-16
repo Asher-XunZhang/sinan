@@ -1,3 +1,5 @@
+import { indexStudy } from './study.mjs'
+import { assignTiming, timingFields } from './cadence.mjs'
 import { confirmMessage } from './intent.mjs'
 import { configure, permissions, savedTemplate } from './settings.mjs'
 import { restore } from './portable.mjs'
@@ -229,7 +231,11 @@ export function followUp(s, o, j, goal, replace) {
           administrator: j.administrator,
           revision: o.rev,
           write: false,
-          study: j.study && { threads: j.study.threads, project: j.study.project },
+          study: j.study && {
+            threads: j.study.threads,
+            project: j.study.project,
+            structure: j.study.structure,
+          },
         }
   const next = addJob(s, o, {
     ...fields,
@@ -531,7 +537,11 @@ export function change(s, a, models) {
     }
     case 'policy': {
       check(['off', 'suggest', 'auto'].includes(a.mode), '请选择调整方式。')
-      o.policy = { mode: a.mode, every: range(a.every, 1, 100) }
+      o.policy = {
+        mode: a.mode,
+        every: range(a.every, 1, 100),
+        ...timingFields(a, (id) => seats(o).some((r) => r.id === id)),
+      }
       validateSeats(o)
       o.lastCheck = o.count
       o.rev++
@@ -583,12 +593,19 @@ export function change(s, a, models) {
       if (a.type === 'shareHistory' || a.share !== false)
         o.sources = [...new Map([...(o.sources || []), ...threads].map((t) => [t.id, t])).values()]
       if (a.type === 'shareHistory') break
-      const last = o.lastCheck
-      const j = audit(s, o, true, a.goal || '根据已选对话审议组织分工与岗位方法。')
-      o.lastCheck = last
-      j.source = '对话复盘'
-      j.mode = 'suggest'
-      j.study = { threads, project: a.project || null }
+      const structure = a.structure === true
+      check(!s.jobs.some((x) => x.org === o.id && x.kind === 'audit' && pending(x)), '组织复盘已在队列中。')
+      if (structure) check(seats(o).length >= 2, '请先设置至少两位决策者。')
+      const j = addJob(s, o, {
+        kind: 'audit',
+        source: '对话复盘',
+        owner: executive(o).id,
+        write: false,
+        revision: o.rev,
+        goal: str(a.goal || '各岗位从所选对话中学习，改进自己的工作方法。', 4000),
+        mode: structure && o.policy.mode === 'auto' ? 'auto' : 'suggest',
+        study: { threads, project: a.project || null, structure },
+      })
       if (a.project) check(item(s.projects, a.project).org === o.id, '项目不属于当前组织。')
       return j.id
     }
@@ -679,6 +696,7 @@ export function claim(s, id) {
   Object.assign(j, { status: 'running', started: Date.now(), snapshot: structuredClone(o.roles) })
   if (j.kind === 'work') {
     j.revision = o.rev
+    assignTiming(o, j)
     const p = item(s.projects, j.project)
     j.manager = p.manager || null
     j.links = structuredClone(o.links.filter((l) => inScope(l, p, j.started)))
@@ -696,6 +714,7 @@ export function finish(s, id, status, message) {
   learn(s, j)
   delete j.snapshot
   const o = item(s.orgs, j.org)
+  if (j.study && (j.status === 'done' || j.learned)) indexStudy(o, j)
   if (j.kind === 'work' && ['done', 'blocked'].includes(j.status)) {
     finishHandoffs(s, o, j)
     o.count++
@@ -710,13 +729,27 @@ export function finish(s, id, status, message) {
       }
       organize(s, o, actor, goal, j.id)
     }
+    const progress = o.count - o.lastCheck
+    const timing = j.timing
+    const current = timing && j.revision === o.rev && o.policy.mode !== 'off'
+    const interval = (current && timing.interval) || o.policy.every
+    if (timing) {
+      timing.progress = progress
+      timing.target = interval
+      if (!current) timing.stale = true
+    }
     if (
       o.policy.mode !== 'off' &&
-      o.count - o.lastCheck >= o.policy.every &&
+      progress >= interval &&
       !s.jobs.some((x) => x.org === o.id && x.kind === 'audit' && pending(x)) &&
       s.jobs.filter(pending).length < 200
-    )
-      audit(s, o, false)
+    ) {
+      const review = audit(s, o, false)
+      if (current) {
+        timing.triggered = review.id
+        review.source = '自动复盘 · ' + (timing.interval ? timing.role : '备用间隔')
+      }
+    }
   }
 }
 export function trim(s) {

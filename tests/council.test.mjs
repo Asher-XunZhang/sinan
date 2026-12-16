@@ -1100,7 +1100,7 @@ function slate(o) {
     handoffs: [{ id: removed.id, to: 'new-1', note: 'handoff pending checklist' }],
   }
 }
-test('ordinary review can improve work without changing the roster and the next task actually tries the voted method', async (t) => {
+test('ordinary review can improve work without changing the roster and the next task tries the method without an adoption step', async (t) => {
   const h = harness(t),
     worker = h.org().roles[4],
     p = h.project()
@@ -1132,7 +1132,7 @@ test('ordinary review can improve work without changing the roster and the next 
         ],
       }
     }
-    if (phase === 'vote') return { approve: true, reason: '有核验步骤' }
+    if (phase === 'vote') assert.fail('A method does not need a vote')
     if (phase === 'work' && adopted) {
       assert.equal(role.id, worker.id)
       assert.match(prompt, /正反核对/)
@@ -1147,11 +1147,14 @@ test('ordinary review can improve work without changing the roster and the next 
   h.act({ type: 'audit' })
   await h.drain()
   const event = h.state().events[0]
-  assert.equal(event.proposal, 'pending')
-  assert.equal(event.plan.methods[0].reference.job, first)
-  assert.equal(h.org().books[worker.id].methods.length, 0)
-  h.act({ type: 'decide', id: event.id, accept: true })
-  assert.equal(decisionFacts(h.state().events[0]).organizationChanged, false)
+  assert.equal(event.proposal, undefined)
+  assert.equal(event.learned[0].reference.job, first)
+  assert.equal(event.votes, undefined)
+  assert.equal(h.state().jobs[0].status, 'done')
+  assert.deepEqual(
+    h.state().jobs[0].steps.map((step) => step.phase),
+    ['propose'],
+  )
   const method = h.org().books[worker.id].methods[0]
   assert.ok(method.candidate)
   adopted = method.id
@@ -1784,7 +1787,7 @@ test('workspace writes are exclusive and accepted prerequisites reach their depe
   assert.ok(waiting.since >= job.started)
   assert.deepEqual(job.live, [])
 })
-test('selected history is data, not a running instruction; proposals require votes and adoption before recall', async (t) => {
+test('all roles independently learn from selected evidence, even if a separate reorganization fails', async (t) => {
   assert.equal(
     extract({
       status: 'completed',
@@ -1809,28 +1812,38 @@ test('selected history is data, not a running instruction; proposals require vot
     worker = h.org().roles[5],
     thread = { id: '00000000-0000-0000-0000-000000000001', title: 'test' }
   h.act({ type: 'policy', mode: 'auto', every: 3 })
+  const actors = new Set()
+  let proposal = false
+  const method = {
+    phase: 'work',
+    when: 'optional field',
+    how: 'three cases',
+    verify: 'different results',
+    source: 'T1',
+  }
   h.start(
     async (spec) => {
-      if (spec.phase === 'propose')
+      if (spec.phase === 'learn') {
+        actors.add(spec.role.id)
+        assert.equal(spec.write, false)
+        assert.ok(!spec.outputSchema.properties.roster)
+        const own = spec.role.id === worker.id
         return {
-          keep: false,
-          roster: [],
-          relations: [],
-          handoffs: [],
-          reason: 'cases',
-          evidence: ['T1'],
+          summary: 'tested',
           methods: [
-            {
-              role: worker.id,
-              phase: 'work',
-              when: 'optional field',
-              how: 'three cases',
-              verify: 'different results',
-              source: 'T1',
-            },
+            ...(own ? [method] : []),
+            ...(!spec.role.parent ? [{ ...method, phase: 'report' }] : []),
+            { ...method, role: 'other' },
+            { ...method, source: 'T99' },
           ],
         }
-      if (spec.phase === 'vote') return { approve: true, reason: 'verifiable' }
+      }
+      if (spec.phase === 'propose') {
+        proposal = true
+        assert.ok(!spec.outputSchema.properties.methods)
+        return { ...slate(h.org()), evidence: ['T1'] }
+      }
+      if (spec.phase === 'vote') return { approve: false, reason: 'do not reorganize' }
       return done
     },
     async ({ threads }) => {
@@ -1838,23 +1851,42 @@ test('selected history is data, not a running instruction; proposals require vot
       return [{ ...thread, thread: thread.id, turn: 'case-one', key: 'T1', text: input }]
     },
   )
-  h.act({ type: 'study', threads: [thread] })
+  const request = { type: 'study', threads: [thread], share: false }
+  h.act({ ...request, structure: true })
   await h.drain()
-  const event = h.state().events[0]
-  assert.equal(event.proposal, 'pending')
-  assert.equal(h.state().jobs[0].steps.at(-1).ballot.proposesOrganizationChange, false)
-  assert.equal(h.org().books, undefined)
+  assert.equal(actors.size, h.org().roles.length)
+  assert.ok(proposal)
+  assert.equal(decisionFacts(h.state().events[0]).passed, false)
+  const event = h.state().events.find((e) => e.learned)
+  assert.equal(event.learned.length, 2)
+  assert.equal(event.learned[0].reference.turn, 'case-one')
   assert.ok(!JSON.stringify(h.state()).includes('cover missing fields'))
-  h.act({ type: 'decide', id: event.id, accept: true })
-  assert.equal(decisionFacts(h.state().events[0]).organizationChanged, false)
+  assert.equal(h.org().roles.length, 9)
+  assert.equal(h.org().sources?.length || 0, 0)
   const methods = () => recall(h.org(), worker, { project: 'new-project' }, 'work').methods
   assert.ok(methods()[0].candidate)
   assert.equal(methods()[0].good, 0)
   assert.equal(h.org().links.length, 2)
   assert.ok(!JSON.stringify(pack(h.state(), h.org().id)).includes(thread.id))
-  h.act({ type: 'undo', id: event.id })
-  assert.equal(methods().length, 0)
-  assert.match(h.state().events[0].message, /组织架构未变/)
+  proposal = false
+  h.act(request)
+  await h.drain()
+  assert.equal(proposal, false)
+  assert.equal(h.state().jobs[0].learned.added, 0)
+  assert.equal(methods().length, 1)
+  assert.equal(h.org().studyHistory[0].count, 2)
+  assert.equal(h.org().studyHistory.length, 1)
+  method.revise = methods()[0].id
+  method.how = 'check three cases independently'
+  h.act(request)
+  await h.drain()
+  assert.equal(methods().length, 2)
+  const newer = h.org().books[worker.id].methods.find((x) => x.version === 2)
+  assert.ok(newer.candidate)
+  assert.equal(newer.previous, method.revise)
+  assert.equal(h.org().studyHistory[0].count, 3)
+  h.reset()
+  assert.equal(h.org().studyHistory[0].count, 3)
 })
 
 function split(...targets) {
@@ -2247,4 +2279,92 @@ test('threads belong to one role and one job and expose failures to archive', as
     ['archive_failed', 'archived', 'archived', 'closed'],
   )
   assert.match(log.find((x) => x.status === 'archive_failed').error, /archive unavailable/)
+})
+test('adaptive timing reuses the report or role reflection and isolates rotation from adoption authority', async (t) => {
+  for (const mode of ['chief', 'rotation', 'named', 'absent', 'fixed', 'off', 'invalid']) {
+    const h = harness(t)
+    const [chief, head, ops] = h.org().roles
+    const p = h.project({ owner: head.id, review: 'none' })
+    const decisions = []
+    let reflections = 0
+    const timing =
+      mode === 'absent' ? 'named' : mode === 'invalid' ? 'chief' : mode === 'off' ? 'rotation' : mode
+    h.act({
+      type: 'policy',
+      mode: mode === 'off' ? 'off' : 'suggest',
+      timing,
+      decider: mode === 'absent' ? ops.id : head.id,
+      every: 5,
+    })
+    function output(spec) {
+      if (!spec.outputSchema.properties.reviewTiming) return {}
+      decisions.push([spec.role.id, spec.phase])
+      return {
+        reviewTiming: {
+          interval: mode === 'invalid' ? 0 : mode === 'rotation' ? 9 : 1,
+          reason: '跨岗反复返工',
+        },
+      }
+    }
+    h.start(
+      async (spec) => {
+        if (spec.phase === 'propose') {
+          assert.doesNotMatch(spec.prompt, /近期任务用量|阶段用量|meanTokens|12345678/)
+          return { ...slate(h.org()) }
+        }
+        if (spec.phase === 'vote') return { approve: true, reason: 'ok' }
+        return { ...done, tokens: 12345678, ...output(spec) }
+      },
+      undefined,
+      async (spec, steps) => {
+        reflections++
+        assert.doesNotMatch(spec.prompt, /12345678/)
+        return {
+          entries: steps.map((x) => ({ step: x.step, lesson: 'evidence', next: 'check' })),
+          tokens: 20,
+          ...output(spec),
+        }
+      },
+    )
+    const job = h.enqueue(p)
+    await h.drain()
+    const first = h.state().jobs.find((j) => j.id === job)
+    assert.ok(reflections > 0)
+    assert.ok(first.learning.tokens > 0, mode)
+    if (['fixed', 'off'].includes(mode)) assert.deepEqual(decisions, [])
+    else if (mode === 'rotation') {
+      h.enqueue(p)
+      await h.drain()
+      assert.deepEqual(decisions, [
+        [head.id, 'reflect'],
+        [ops.id, 'timing'],
+      ])
+      assert.equal(h.state().jobs[0].timing.receipt.tokens, 12345678)
+    } else {
+      assert.deepEqual(decisions, [mode === 'named' ? [head.id, 'reflect'] : [chief.id, 'report']])
+      if (mode === 'invalid') assert.equal(first.timing.target, 5)
+      else {
+        assert.equal(h.state().jobs[0].id, first.timing.triggered)
+        assert.equal(h.state().events[0].proposal, 'pending')
+        assert.equal(h.org().roles.length, 9)
+      }
+    }
+  }
+})
+test('named timing round trips without retaining role ids in templates or dangling ids after import', (t) => {
+  const h = harness(t),
+    voter = h.org().roles[1]
+  const policy = { type: 'policy', mode: 'suggest', every: 8, timing: 'named' }
+  assert.throws(() => h.act({ ...policy, decider: h.org().roles[0].id }), /决策成员/)
+  h.act({ ...policy, decider: voter.id })
+  const yaml = templateFor(h.org())
+  assert.equal(yaml.policy.decider, voter.title)
+  const copy = h.act({ type: 'importOrg', bundle: pack(h.state(), h.org().id) })
+  const other = h.state().orgs.find((o) => o.id === copy)
+  assert.notEqual(other.policy.decider, voter.id)
+  assert.equal(other.roles.find((r) => r.id === other.policy.decider).title, voter.title)
+  yaml.policy.timing = 'rotation'
+  delete yaml.policy.decider
+  h.act({ type: 'applyTemplate', definition: yaml })
+  assert.equal(h.org().policy.timing, 'rotation')
 })

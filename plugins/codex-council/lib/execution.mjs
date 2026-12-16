@@ -57,7 +57,7 @@ export async function execute(store, id, stage, broker, signal) {
       模型: r.model,
       档位: r.effort,
       忙碌: s.jobs.some((x) => x.status === 'running' && x.actor === r.id),
-      近期执行: last.map((x) => [x.outcome, x.seconds, x.tokens, x.rework ? '返工' : '', x.grade]),
+      近期执行: last.map((x) => [x.outcome, x.seconds, x.rework ? '返工' : '', x.grade]),
       可复用方法:
         b?.methods.filter(
           (c) =>

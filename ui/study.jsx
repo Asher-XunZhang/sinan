@@ -3,16 +3,29 @@ import { Search, MessageSquareText, History } from 'lucide-react'
 import { Modal, fmt } from './common'
 import { request, headers } from './request'
 
-export function Study({ projects, act, close, navigate, o }) {
+export function Study({ projects, act, close, navigate, o, initial }) {
   const [threads, set] = useState([]),
-    [chosen, select] = useState([]),
+    [chosen, select] = useState(initial?.study.threads || []),
     [cursor, page] = useState(null)
   const [search, filter] = useState(''),
     [error, warn] = useState(''),
     [busy, load] = useState(false)
-  const [share, setShare] = useState(true)
-  const [project, scope] = useState(''),
-    [goal, describe] = useState('')
+  const [share, setShare] = useState(!initial)
+  const [reviewed, showReviewed] = useState(false)
+  const [structure, setStructure] = useState(false)
+  const [query, find] = useState('')
+  const history = o.studyHistory || []
+  const matches = history.filter((t) =>
+    (t.title + ' ' + t.id).toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  const visible = reviewed ? matches : threads
+  const visibleIds = new Set(visible.map((t) => t.id))
+  const picked = new Set(chosen.map((t) => t.id))
+  function toggle(t) {
+    select(picked.has(t.id) ? chosen.filter((x) => x.id !== t.id) : [...chosen, t])
+  }
+  const [project, scope] = useState(projects.find((p) => p.id === initial?.study.project)?.id || ''),
+    [goal, describe] = useState(initial?.study.structure !== undefined ? initial.goal : '')
   async function list(next) {
     load(true)
     warn('')
@@ -43,11 +56,12 @@ export function Study({ projects, act, close, navigate, o }) {
       {
         type: only ? 'shareHistory' : 'study',
         share,
+        structure,
         goal: goal.trim(),
         project,
         threads: chosen.map(({ id, title }) => ({ id, title })),
       },
-      only ? '已加入本组织的会话检索范围。' : '已交给决策成员独立审议',
+      only ? '已加入本组织的会话检索范围。' : '已安排全员学习。',
     )
     if (result) {
       close()
@@ -59,62 +73,132 @@ export function Study({ projects, act, close, navigate, o }) {
     <Modal name="从对话复盘" close={close}>
       <div className="study">
         <p>
-          不用接入项目也能复盘。决策成员会查看所选对话，提出改进建议，由 CEO
-          汇报。只有你采纳后，组织或岗位手册才会更新。
+          全员学习 · {o.roles.length}{' '}
+          个岗位各自调用模型，依据所选会话改进本人方法。新方法直接试用，验证通过前保留旧版。
         </p>
-        <div className="group">
-          <input
-            placeholder="搜索 Codex 对话"
-            aria-label="搜索 Codex 对话"
-            value={search}
-            onChange={(e) => filter(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && !busy) list()
+        <div className="study-tabs">
+          <button aria-pressed={!reviewed} onClick={() => showReviewed(false)}>
+            选择会话
+          </button>
+          <button
+            aria-pressed={reviewed}
+            onClick={() => {
+              showReviewed(true)
+              setShare(false)
             }}
-          />
-          <button type="button" className="btn" disabled={busy} onClick={() => list()}>
-            <Search />
-            搜索
+          >
+            已复盘会话（{history.length}）
           </button>
         </div>
-        {error && (
-          <p role="alert" className="issue">
-            {error}
-          </p>
+        {reviewed ? (
+          <>
+            <input
+              placeholder="搜索已复盘会话"
+              aria-label="搜索已复盘会话"
+              value={query}
+              onChange={(e) => find(e.target.value)}
+            />
+            <div className="thread-list">
+              <table className="study-history" aria-label="已复盘会话">
+                <thead>
+                  <tr>
+                    <th>会话</th>
+                    <th>最近复盘</th>
+                    <th>次数</th>
+                    <th>结果</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {matches.map((t) => (
+                    <tr key={t.id}>
+                      <td>
+                        <label className="check">
+                          <input type="checkbox" checked={picked.has(t.id)} onChange={() => toggle(t)} />
+                          <span>
+                            {t.title}
+                            <small>{t.id.slice(-8)}</small>
+                          </span>
+                        </label>
+                      </td>
+                      <td>{fmt(t.at)}</td>
+                      <td>{t.count}</td>
+                      <td>{t.result}</td>
+                      <td>
+                        <button
+                          className="textlink"
+                          aria-describedby="replay-instructions"
+                          title="仅选择这条会话，核对后点开始复盘"
+                          onClick={() => {
+                            select([t])
+                            setShare(false)
+                          }}
+                        >
+                          重新复盘
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!matches.length && <p>{history.length ? '没有匹配的会话' : '还没有复盘记录'}</p>}
+            </div>
+            <small id="replay-instructions">
+              可勾选多条，也可点「重新复盘」只选该行。点「开始复盘」后再调用模型。已有记录保留，相同方法只收录一次。
+            </small>
+          </>
+        ) : (
+          <>
+            <div className="group">
+              <input
+                placeholder="搜索 Codex 对话"
+                aria-label="搜索 Codex 对话"
+                value={search}
+                onChange={(e) => filter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && !busy) list()
+                }}
+              />
+              <button type="button" className="btn" disabled={busy} onClick={() => list()}>
+                <Search />
+                搜索
+              </button>
+            </div>
+            {error && (
+              <p role="alert" className="issue">
+                {error}
+              </p>
+            )}
+            <div className="thread-list">
+              {!threads.length && !error && <p>{busy ? '正在读取对话列表…' : '没有匹配的对话'}</p>}
+              {threads.map((t) => {
+                const on = picked.has(t.id)
+                return (
+                  <label key={t.id} className={'check ' + (on ? 'picked' : '')}>
+                    <input type="checkbox" checked={on} onChange={() => toggle(t)} />
+                    <span>
+                      {t.title}
+                      <small>
+                        {fmt(t.updated)} · {t.id.slice(-8)}
+                      </small>
+                    </span>
+                  </label>
+                )
+              })}
+              {cursor && (
+                <button type="button" className="textlink" disabled={busy} onClick={() => list(cursor)}>
+                  载入更多
+                </button>
+              )}
+            </div>
+          </>
         )}
-        <div className="thread-list">
-          {!threads.length && !error && <p>{busy ? '正在读取对话列表…' : '没有匹配的对话'}</p>}
-          {threads.map((t) => {
-            const on = chosen.some((x) => x.id === t.id)
-            return (
-              <label key={t.id} className={'check ' + (on ? 'picked' : '')}>
-                <input
-                  type="checkbox"
-                  checked={on}
-
-                  onChange={() => select(on ? chosen.filter((x) => x.id !== t.id) : [...chosen, t])}
-                />
-                <span>
-                  {t.title}
-                  <small>
-                    {fmt(t.updated)} · {t.id.slice(-8)}
-                  </small>
-                </span>
-              </label>
-            )
-          })}
-          {cursor && (
-            <button type="button" className="textlink" disabled={busy} onClick={() => list(cursor)}>
-              载入更多
-            </button>
-          )}
-        </div>
         <div className="between">
-          <small>已选 {chosen.length} 条</small>
+          <small role="status">已选 {chosen.length} 条</small>
           <button
             className="textlink"
-            disabled={busy || !threads.length}
-            onClick={() => select([...new Map([...chosen, ...threads].map((t) => [t.id, t])).values()])}
+            disabled={busy || !visible.length}
+            onClick={() => select([...new Map([...chosen, ...visible].map((t) => [t.id, t])).values()])}
           >
             全选已加载
           </button>
@@ -125,7 +209,7 @@ export function Study({ projects, act, close, navigate, o }) {
           )}
         </div>
         {chosen
-          .filter((c) => !threads.some((t) => t.id === c.id))
+          .filter((c) => !visibleIds.has(c.id))
           .map((c) => (
             <button
               key={c.id}
@@ -165,7 +249,17 @@ export function Study({ projects, act, close, navigate, o }) {
           <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
           允许本组织所有角色日后检索所选会话
         </label>
-        {!enough && <p className="issue">请先设置至少两位决策成员。</p>}
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={structure}
+            disabled={!enough}
+            onChange={(e) => setStructure(e.target.checked)}
+          />
+          同时审议组织调整（
+          {!enough ? '需要两位决策者' : o.policy.mode === 'auto' ? '表决通过后自动执行' : '通过后由你确认'}
+          ）
+        </label>
         <div className="actions">
           <button type="button" className="btn" onClick={close}>
             取消
@@ -181,7 +275,7 @@ export function Study({ projects, act, close, navigate, o }) {
           <button
             type="button"
             className="btn primary"
-            disabled={busy || !chosen.length || !enough}
+            disabled={busy || !chosen.length || (structure && !enough)}
             onClick={() => submit()}
           >
             <History />

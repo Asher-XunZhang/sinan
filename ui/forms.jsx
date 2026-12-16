@@ -1,5 +1,6 @@
 import { Settings } from './settings'
 import { Copy } from './briefs'
+import { portablePolicy, timingNames } from '../plugins/codex-council/lib/cadence.mjs'
 import { Study } from './study'
 import { DirectoryPicker } from './directory'
 import { RelationshipForm, localDate, stamp } from './matrix'
@@ -35,7 +36,14 @@ export function Forms({
         book: {},
         edit: { ...data },
         add: { ...data, model: models[1]?.name || '', effort: 'medium', title: '', duty: '' },
-        policy: { ...o.policy },
+        policy: {
+          timing: 'fixed',
+          ...portablePolicy(o),
+          decider:
+            o.roles.find((r) => r.voter && r.id === o.policy.decider)?.id ||
+            o.roles.find((r) => r.voter)?.id ||
+            '',
+        },
         project: {
           name: '',
           directory: '',
@@ -124,7 +132,7 @@ export function Forms({
     )
   }
   if (type === 'settings') return <Settings {...{ o, state, jobs, projects, open, act, notify, close }} />
-  if (type === 'study') return <Study {...{ o, act, projects, navigate, close }} />
+  if (type === 'study') return <Study initial={data.previous} {...{ o, act, projects, navigate, close }} />
   if (browsing)
     return (
       <DirectoryPicker
@@ -215,7 +223,7 @@ export function Forms({
               )}
               {m.reference && (
                 <small title={m.reference.turn}>
-                  来自「{m.reference.title}」 · {m.reference.turn.slice(-8)}
+                  来自「{m.reference.title}」 · {String(m.reference.turn).slice(-8)}
                 </small>
               )}
               <p>
@@ -530,17 +538,40 @@ export function Forms({
         {type === 'policy' && (
           <>
             {select('mode', '定期复盘后的处理方式', Object.entries(modeName))}
-            <label>
-              每完成多少项任务复盘一次
-              <input
-                type="number"
-                min="1"
-                max="100"
-                required
-                value={d.every}
-                onChange={(e) => setOne('every', Number(e.target.value))}
-              />
-            </label>
+            {d.mode !== 'off' && select('timing', '复盘时机', Object.entries(timingNames))}
+            {d.mode !== 'off' &&
+              d.timing === 'named' &&
+              select(
+                'decider',
+                '指定决策者',
+                o.roles.filter((r) => r.voter).map((r) => [r.id, r.title]),
+              )}
+            {d.mode !== 'off' && d.timing !== 'fixed' && (
+              <p>
+                {
+                  {
+                    chief: '最高负责人在任务汇报时判断，无需额外调用。',
+                    rotation: '决策者轮流判断。轮值成员没有岗位复盘轮次时，会额外调用一次模型。',
+                    named: '指定成员在岗位复盘时判断。没有参与时，由最高负责人在汇报时代判。',
+                  }[d.timing]
+                }
+                根据任务内容、交接与返工情况决定本轮累计多少项后复盘，可提前或延后，最多 100 项。
+              </p>
+            )}
+            {d.mode !== 'off' && (
+              <label>
+                {d.timing === 'fixed' ? '每完成多少项任务复盘一次' : '无法判断时，每多少项任务复盘一次'}
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  required
+                  value={d.every}
+                  onChange={(e) => setOne('every', Number(e.target.value))}
+                />
+              </label>
+            )}
+            {d.mode === 'off' && <p>已关闭定期组织复盘。仍可手动复盘，岗位学习不受影响。</p>}
             <p>
               当前决策者为{' '}
               {o.roles
@@ -549,10 +580,15 @@ export function Forms({
                 .join('、') || '无'}
               。编辑角色可增减席位。
             </p>
-            <p>
-              一人拟案，其余成员独立表决。至少两人赞成且超过半数才通过。自动执行可调整岗位、人数、模型、上下级和协作关系，CEO
-              和锁定角色保留原配置。关闭后仍可手动发起讨论。
-            </p>
+            {d.mode !== 'off' && (
+              <p>
+                组织调整须至少两人赞成且超过半数。
+                {d.mode === 'auto'
+                  ? '通过后自动调整岗位、人数、模型、上下级和协作关系。CEO 和锁定角色保留原配置。'
+                  : '通过后由你确认是否执行。'}
+                岗位学习无需表决。
+              </p>
+            )}
           </>
         )}
         {type === 'send' && (

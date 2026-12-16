@@ -63,9 +63,11 @@ export function guidance(jobs, org, project) {
     suggestions.push('有受阻记录，先核对前置条件和分工依赖，缺少依据时明确说明。')
   if (current.failed || current.reverted)
     suggestions.push('有方法复用受阻，本轮核对适用条件，优先选择同类任务中已通过验证的做法。')
+  // Keep numerical usage on the dashboard. Agents get the local comparison above.
+  const quality = ({ meanTokens, metered, ...metrics }) => metrics
   return {
-    最近一组: current,
-    上一组: previous || undefined,
+    最近一组: quality(current),
+    上一组: previous ? quality(previous) : undefined,
     建议: suggestions,
     说明: '每组按任务完成时间统计。复用次数不代表效果，任务难度可能不同。',
   }

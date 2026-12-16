@@ -16,6 +16,8 @@ export const phases = {
   coordinate: '指令响应',
   dispatch: '拟定分工',
   reflect: '岗位复盘',
+  timing: '判断复盘时机',
+  learn: '会话学习',
   negotiate: '提出方案',
   respond: '回应方案',
   arbitrate: '协调裁决',
