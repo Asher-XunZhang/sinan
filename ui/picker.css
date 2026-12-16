@@ -121,7 +121,8 @@ button.picker[data-popup-open] > svg {
   margin-top: 3px;
   font-weight: 400;
 }
-.wide .picker-caption > span {
+.wide .picker-caption .picker-label {
+  white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

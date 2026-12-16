@@ -21,7 +21,7 @@ const options = {
 }
 const streamingOptions = { ...options, optimizeForStreaming: true }
 
-export const Reply = memo(function Reply({ children, streaming = false }) {
+export const Reply = memo(function Reply({ children, streaming = false, response, turn }) {
   if (!children) return null
   let content
   try {
@@ -29,5 +29,9 @@ export const Reply = memo(function Reply({ children, streaming = false }) {
   } catch {
     content = <p>{children}</p>
   }
-  return <div className="reply-markdown">{content}</div>
+  return (
+    <div className="reply-markdown" data-response={response} data-turn={turn}>
+      {content}
+    </div>
+  )
 })

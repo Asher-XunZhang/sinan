@@ -1,9 +1,82 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useMemo, useEffect, useRef, useState } from 'react'
 import { Search, Trash2, X, ChevronLeft, ChevronRight } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { fmt, statuses } from './common'
+import { request, headers } from './request'
 import { findRecord } from './history.mjs'
 import './history.css'
+
+// Only the current selection and records actually seen in the list need backfilling.
+export function useRecordTitles(org, rows, scope) {
+  const [seen, mark] = useState(new Set())
+  const [saved, save] = useState(new Map())
+  const observer = useMemo(
+    () =>
+      new IntersectionObserver((entries) => {
+        const visible = entries.filter((e) => e.isIntersecting).map((e) => e.target.dataset.value)
+        if (visible.length)
+          mark((prev) => (visible.every((id) => prev.has(id)) ? prev : new Set([...prev, ...visible])))
+      }),
+    [],
+  )
+  useEffect(() => () => observer.disconnect(), [observer])
+  const observe = useMemo(
+    () => (node) => {
+      if (!node) return
+      observer.observe(node)
+      return () => observer.unobserve(node)
+    },
+    [observer],
+  )
+  const key = (id) => org + ':' + id
+  const ids = rows
+    .filter((row) => row.needsTitle && !saved.has(key(row.id)) && (scope === row.id || seen.has(row.id)))
+    .slice(0, 10)
+    .map((row) => row.id)
+  const body = ids.length ? JSON.stringify({ org, ids }) : ''
+  useEffect(() => {
+    if (!body) return
+    const control = new AbortController()
+    const { signal } = control
+    let timer,
+      attempts = 0
+    async function load() {
+      let titles = []
+      try {
+        const res = await request('/api/titles', { method: 'POST', headers, body, signal })
+        if (res.ok) {
+          const data = await res.json()
+          titles = data.titles
+          if (data.pending && ++attempts < 65 && !signal.aborted) {
+            timer = setTimeout(load, 1100)
+            return
+          }
+        }
+      } catch {
+        /* The original searchable request stays available offline. */
+      }
+      if (signal.aborted) return
+      const found = new Map(titles)
+      save((prev) => {
+        const next = new Map(prev)
+        for (const id of ids) next.set(key(id), found.get(id))
+        return next
+      })
+    }
+    timer = setTimeout(load, 160)
+    return () => {
+      clearTimeout(timer)
+      control.abort()
+    }
+  }, [body])
+  return {
+    observe,
+    records: rows.map((row) => {
+      const title = row.needsTitle && saved.get(key(row.id))
+      return title ? { ...row, title } : row
+    }),
+  }
+}
 
 export function recordLabel(row) {
   const { job, messages, at } = row
@@ -107,7 +180,7 @@ export function DeleteRecord({ row, org, act, done, compact }) {
 }
 
 const size = 8
-export function HistoryBrowser({ rows, scope, org, act, select, done, close }) {
+export function HistoryBrowser({ rows, observe, scope, org, act, select, done, close }) {
   const [filter, setFilter] = useState('全部'),
     [q, setQ] = useState(''),
     [page, to] = useState(1)
@@ -203,6 +276,8 @@ export function HistoryBrowser({ rows, scope, org, act, select, done, close }) {
             key={row.id}
             className={'history-result' + (scope === row.id ? ' selected' : '')}
             data-id={row.id}
+            ref={row.needsTitle ? observe : undefined}
+            data-value={row.id}
           >
             <button
               className="history-open"

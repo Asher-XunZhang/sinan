@@ -24,9 +24,9 @@ import { AttachmentScope } from './attachment'
 import { Reply } from './reply'
 import './workspace.css'
 
-export function Assignment({ choice }) {
+export function Assignment({ choice, job }) {
   return (
-    <p className="assignment">
+    <p className="assignment" data-response={job && job + ':assignment'} data-turn={job}>
       <strong>
         {choice.from === choice.to
           ? choice.toTitle + (choice.team ? ' · 安排团队' : ' · 自行执行')
@@ -206,6 +206,7 @@ function RoleTree({ linked, actor, roles, choose, treeOpen, expandTree }) {
   )
 }
 function Task({
+  titles,
   org,
   current,
   root,
@@ -234,7 +235,13 @@ function Task({
           {current.projectName || '组织复盘'} · {current.id.slice(0, 8)}
         </small>
       </div>
-      <h3>{current.goal}</h3>
+      <h3>{titles.get(current.id) || current.goal}</h3>
+      {titles.get(current.id) && titles.get(current.id) !== current.goal && (
+        <details>
+          <summary>完整任务要求</summary>
+          <p>{current.goal}</p>
+        </details>
+      )}
       <div className="ws-row ws-actions">
         <button
           className="textlink"
@@ -290,7 +297,7 @@ function Task({
                 <small>
                   {fmt(j.created)} · {statuses[j.status]}
                 </small>
-                {j.goal}
+                {titles.get(j.id) || j.goal}
               </span>
               <ChevronRight />
             </button>

@@ -1,3 +1,10 @@
+import { displayTitle, needsTitle, titleSource } from '../plugins/codex-council/lib/titles.mjs'
+
+function heading(record) {
+  const source = titleSource(record)
+  return { title: displayTitle(record, source), needsTitle: needsTitle(record, source) }
+}
+
 // One activity order for the compact picker and paged history. Reading is not activity.
 function time(x) {
   return Math.max(x.at || 0, x.started || 0, x.ended || 0, x.created || 0, x.updated || 0)
@@ -12,8 +19,7 @@ export function threads(messages = []) {
   return Array.from(groups, ([id, messages]) => ({
     id,
     messages,
-    title:
-      id === 'legacy' ? '早期独立对话' : messages[0].text || messages[0].files?.[0]?.name || '选文批注',
+    ...(id === 'legacy' ? { title: '早期独立对话' } : heading(messages[0])),
     at: messages.reduce((max, m) => Math.max(max, time(m)), 0),
   }))
 }
@@ -26,7 +32,7 @@ export function timeline(o, jobs) {
       let at = Math.max(time(j), j.routingFeedback?.at || 0)
       for (const group of [messages, j.steps, j.live, j.updates, j.meetings, j.sessions])
         for (const x of group || []) at = Math.max(at, time(x))
-      return { id: j.id, title: j.goal, job: j, messages, at }
+      return { id: j.id, ...heading(j), job: j, messages, at }
     })
   return [...tasks, ...threads(o.dialogue)].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
 }

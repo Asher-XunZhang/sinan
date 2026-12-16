@@ -1,5 +1,6 @@
 import { choose } from './picker.mjs'
 import { embedded } from './embedded.mjs'
+import { chatSelection } from './chat-selection.mjs'
 import { activity } from './activity.mjs'
 import { chromium } from 'playwright-core'
 import { spawn, execFileSync } from 'node:child_process'
@@ -131,6 +132,7 @@ try {
   }
   if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
   await activity(ctx, url, await state())
+  await chatSelection(ctx, url, await state())
   await page.goto(url)
   await card('首席执行官').waitFor()
   await wait(500)

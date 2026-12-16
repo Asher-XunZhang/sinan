@@ -15,6 +15,7 @@ export function Picker({
   disabled,
   required,
   wide = false,
+  observeItem,
   placeholder = '请选择',
 }) {
   const items = options.map(([id, title, detail]) => ({ value: String(id), label: title, detail }))
@@ -53,14 +54,20 @@ export function Picker({
           <Select.Popup className={'picker-popup' + (wide ? ' wide' : '') + (multiple ? ' multi' : '')}>
             <Select.List className="picker-list">
               {items.map((x) => (
-                <Select.Item className="picker-item" key={x.value} value={x.value} data-value={x.value}>
+                <Select.Item
+                  ref={observeItem}
+                  className="picker-item"
+                  key={x.value}
+                  value={x.value}
+                  data-value={x.value}
+                >
                   <span className="picker-mark">
                     <Select.ItemIndicator>
                       <Check />
                     </Select.ItemIndicator>
                   </span>
                   <span className="picker-caption">
-                    <Select.ItemText>{x.label}</Select.ItemText>
+                    <Select.ItemText className="picker-label">{x.label}</Select.ItemText>
                     {x.detail && <small>{x.detail}</small>}
                   </span>
                 </Select.Item>

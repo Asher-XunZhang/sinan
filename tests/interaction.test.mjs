@@ -1112,3 +1112,107 @@ test('chief may convene an explicit organization discussion even with project se
     ).outputSchema.properties.route.enum.includes('audit'),
   )
 })
+
+test('the intake title survives confirmation without replacing the instruction, search or thread topic', async () => {
+  const { timeline, findRecord } = await import('../ui/history.mjs')
+  const h = setup(),
+    conversation = randomUUID()
+  const a = {
+    type: 'roleMessage',
+    org: h.org().id,
+    actor: h.ops.id,
+    conversation,
+    text: '请对照 feature/history-widget 检查搜索结果的顺序，修复后给出证据。',
+  }
+  const id = h.act(a)
+  const req = roleRequest(h.read(), h.org(), null, h.org().dialogue[0], {})
+  assert.ok(req.outputSchema.required.includes('shortTitle'))
+  const title = '修复历史搜索排序'
+  h.update((s) =>
+    applyRoleReply(s, a, id, {
+      route: 'confirm',
+      shortTitle: '「' + title + '」',
+      questions: [],
+      answer: '请选择项目',
+      assignee: h.tech.id,
+      reason: '负责项目交付',
+      delivery: 'team',
+    }),
+  )
+  h.act({ type: 'confirmMessage', id, project: h.project, allow: true })
+  assert.equal(h.job().goal, a.text + '\n用户已明确确认以上请求。')
+  const o = h.org()
+  o.dialogue.push({ conversation, text: '进展如何', shortTitle: '询问进度' })
+  const rows = timeline(o, h.read().jobs)
+  assert.equal(rows.length, 2)
+  for (const row of rows) {
+    assert.equal(row.title, title)
+    assert.ok(findRecord(row, 'history-widget'))
+    assert.ok(findRecord(row, title))
+  }
+})
+
+test('legacy titles are read-only, organization scoped and cached by normalized source across restarts', async (t) => {
+  const { presenter } = await import('../plugins/codex-council/lib/presentation.mjs')
+  const { titleSource, displayTitle } = await import('../plugins/codex-council/lib/titles.mjs')
+  const { annotated } = await import('../plugins/codex-council/lib/annotations.mjs')
+  const { mkdir } = await import('node:fs/promises')
+  const dir = await mkdtemp(join(tmpdir(), 'sinan-names-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, 'review'))
+  const text = '检查导出时的空字段，统一文件内各行的排序。'
+  const o = {
+    id: 'a',
+    roles: [{ model: 'test' }],
+    dialogue: [
+      { text, conversation: 'c' },
+      { text: 'never-send-later', conversation: 'c' },
+      { text: 'never-send-pending-'.repeat(3), conversation: 'waiting', status: 'thinking' },
+    ],
+  }
+  const original = {
+    orgs: [o],
+    jobs: [
+      { id: 'task', org: o.id, goal: text + '\n用户已明确确认以上请求。' },
+      { id: 'other', org: 'b', goal: 'never-send-secret-'.repeat(3) },
+    ],
+  }
+  const store = { read: () => structuredClone(original) }
+  let calls = 0
+  const opts = { org: o.id, ids: ['task', 'other', 'waiting', 'c', 'arbitrary'] }
+  const run = async (spec) => {
+    calls++
+    assert.equal(spec.write, false)
+    assert.doesNotMatch(spec.prompt, /never-send|用户已明确确认|arbitrary/)
+    assert.deepEqual(JSON.parse(spec.prompt.split('\n').at(-1)), [{ index: '0', text }])
+    return { titles: [{ index: '0', title: '核查导出排序' }] }
+  }
+  const first = presenter(store, dir, run)
+  try {
+    assert.ok(first.lookupTitles(opts).pending)
+    assert.ok(first.lookupTitles(opts).pending)
+  } finally {
+    await first.stop()
+  }
+  const cache = presenter(store, dir, run)
+  try {
+    assert.deepEqual(cache.lookupTitles(opts), {
+      pending: false,
+      titles: [
+        ['task', '核查导出排序'],
+        ['c', '核查导出排序'],
+      ],
+    })
+    assert.equal(calls, 1)
+  } finally {
+    await cache.stop()
+  }
+  assert.equal(
+    titleSource({
+      goal: annotated({ text: '', annotations: [{ text: '原文', annotation: '缩短开关名' }] }),
+    }),
+    '缩短开关名',
+  )
+  assert.equal(displayTitle({ shortTitle: '过长'.repeat(50), text: '问候' }), '问候')
+  assert.ok(Array.from(displayTitle({ goal: text.repeat(8) })).length <= 18)
+})

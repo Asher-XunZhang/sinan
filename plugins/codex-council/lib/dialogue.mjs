@@ -306,7 +306,7 @@ export function questions(store, root, open = taskSessions, queue) {
           const outcome = await consider(store, a, id, output, run, controller.signal)
           controller.signal.throwIfAborted()
           if (outcome) {
-            const action = store.update((s) => commitConversation(s, a, id, outcome))
+            const action = store.update((s) => commitConversation(s, a, id, outcome, output.shortTitle))
             if (action?.next) queue.tick()
             return
           }

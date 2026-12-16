@@ -1,7 +1,7 @@
 import { branch } from '../plugins/codex-council/lib/lineage.mjs'
 import { FileChips, useUploads } from './uploads'
 import { Assignment, Workspace, WorkspaceButton } from './workspace'
-import { HistoryBrowser, recordLabel, DeleteRecord } from './history'
+import { HistoryBrowser, recordLabel, DeleteRecord, useRecordTitles } from './history'
 import { timeline } from './history.mjs'
 import { Usage } from './usage'
 import { SendKey } from './settings'
@@ -45,6 +45,23 @@ const labels = {
 }
 const stage = (x) =>
   x?.phase === 'waiting' ? '等待' + (phases[x.waitingFor] || '执行') : phases[x?.phase] || '执行中'
+
+// Keep offsets relative to the instruction. The live status prefix disappears on completion.
+function taskAnchor(job, step) {
+  return [job, step.actor, step.waitingFor || step.phase, step.branch, step.attempt, 'task'].join(':')
+}
+
+function RunningTask({ job, step, team }) {
+  return (
+    <p className="chat-running">
+      {team && step.role + ' · '}
+      {stage(step)} ·{' '}
+      <span data-response={taskAnchor(job.id, step)} data-turn={step.turnId || job.id}>
+        {step.task || job.goal}
+      </span>
+    </p>
+  )
+}
 
 function Records({ org, job, actor }) {
   const [result, show] = useState(null),
@@ -117,7 +134,9 @@ function Meeting({ entry }) {
       <b>
         {entry.topic} · {meetingStates[entry.status]}
       </b>
-      <Reply>{entry.final || entry.error || entry.names.join('、')}</Reply>
+      <Reply response={entry.id + ':minutes'} turn={entry.id}>
+        {entry.final || entry.error || entry.names.join('、')}
+      </Reply>
       {!!entry.lines.length && (
         <details open={entry.status === 'discussing'}>
           <summary>查看讨论 · {entry.lines.length} 条</summary>
@@ -126,7 +145,9 @@ function Meeting({ entry }) {
               <strong>
                 {x.role} · {x.phase}
               </strong>
-              <Reply>{x.text}</Reply>
+              <Reply response={entry.id + ':line:' + i} turn={entry.id}>
+                {x.text}
+              </Reply>
             </div>
           ))}
         </details>
@@ -225,6 +246,7 @@ function RoutingFeedback({ j, act, select, jobs }) {
   )
 }
 function Conversation({
+  titles,
   fileDrafts,
   panel,
   setPanel,
@@ -332,20 +354,30 @@ function Conversation({
       ...(!all && node !== j ? [{ boundary: node, at: node.created }] : []),
       ...node.steps
         .filter((x) => includes(x) && (!all || (node === current && x.phase !== 'coordinate')))
-        .map((x) => ({ ...x, jobId: node.id, at: x.at || node.started || node.created })),
+        .map((x) => ({
+          ...x,
+          jobId: node.id,
+          response: x.turnId || [node.id, x.actor, x.at, x.phase].join(':'),
+          at: x.at || node.started || node.created,
+        })),
       ...(node === current || (hit && !hit.kind)
-        ? (node.updates || []).filter(
-            (x) => includes(x) && (node === current || (x.turnId === hit.turnId && x.at === hit.at)),
-          )
+        ? (node.updates || [])
+            .filter(
+              (x) => includes(x) && (node === current || (x.turnId === hit.turnId && x.at === hit.at)),
+            )
+            .map((x) => ({ ...x, jobId: node.id, response: [node.id, 'update', x.actor, x.at].join(':') }))
         : []),
     ]),
     ...messages,
   ].sort((a, b) => a.at - b.at)
-  useEffect(() => {
-    const box = feed.current
-    box.scrollTop = box.scrollHeight
-  }, [entries.length, messages.at(-1)?.status])
   const pinned = useRef(true)
+  function followLatest() {
+    const box = feed.current
+    const selection = window.getSelection()
+    if (!box || !pinned.current || (!selection?.isCollapsed && box.contains(selection?.anchorNode))) return
+    box.scrollTop = box.scrollHeight
+  }
+  useEffect(followLatest, [entries.length, messages.at(-1)?.status, partial])
   useEffect(() => {
     if (!hit) return
     const target = feed.current.querySelector('[data-match="true"]')
@@ -354,9 +386,6 @@ function Conversation({
       target.scrollIntoView({ block: 'center' })
     }
   }, [hit])
-  useEffect(() => {
-    if (pinned.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
-  }, [partial])
   const disabled =
     busy ||
     (thinking && all && !group) ||
@@ -420,13 +449,13 @@ function Conversation({
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
       narrow(entry.contentRect.width < 760)
-      if (pinned.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
+      followLatest()
     })
     observer.observe(stageRef.current)
     return () => observer.disconnect()
   }, [])
   useEffect(() => {
-    if (pinned.current) feed.current.scrollTop = feed.current.scrollHeight
+    followLatest()
   }, [!!panel, panel?.big])
   const overlay = !!panel && (compact || panel.big)
   const roleState = live
@@ -515,8 +544,10 @@ function Conversation({
               <small>
                 {j.projectName || '组织复盘'} · {fmt(j.created)} · {j.id}
               </small>
-              <p>{j.goal}</p>
-              {j.assignment && <Assignment choice={j.assignment} />}
+              <p data-response={j.id + ':goal'} data-turn={j.id}>
+                {j.goal}
+              </p>
+              {j.assignment && <Assignment choice={j.assignment} job={j.id} />}
               {j.kind === 'work' &&
                 ['running', 'done', 'blocked'].includes(j.status) &&
                 (j.assignment || j.steps.some((x) => ['dispatch', 'work', 'review'].includes(x.phase))) && (
@@ -534,7 +565,9 @@ function Conversation({
                   {j.direction.assignments.map((x) => (
                     <div key={x.role}>
                       <strong>{x.role}</strong>
-                      <Reply>{x.instruction}</Reply>
+                      <Reply response={j.id + ':direction:' + x.role} turn={j.id}>
+                        {x.instruction}
+                      </Reply>
                     </div>
                   ))}
                 </div>
@@ -565,11 +598,9 @@ function Conversation({
           )}
           {session && !j.study && <Records org={o.id} job={j.id} actor={actor} />}
           {all &&
-            current?.live?.filter(includes).map((x) => (
-              <p className="chat-running" key={x.key}>
-                {x.role} · {stage(x)} · {x.task || current.goal}
-              </p>
-            ))}
+            current?.live
+              ?.filter(includes)
+              .map((x) => <RunningTask key={x.key} job={current} step={x} team />)}
           {!all && !entries.length && !live && (
             <p className="chat-welcome">
               {j
@@ -581,9 +612,12 @@ function Conversation({
             m.boundary ? (
               <details className="chat-run" key={m.boundary.id}>
                 <summary>
-                  {fmt(m.boundary.created)} · {statuses[m.boundary.status]} · {m.boundary.goal}
+                  {fmt(m.boundary.created)} · {statuses[m.boundary.status]} ·{' '}
+                  {titles.get(m.boundary.id) || m.boundary.goal}
                 </summary>
-                <p>{m.boundary.goal}</p>
+                <p data-response={m.boundary.id + ':goal'} data-turn={m.boundary.id}>
+                  {m.boundary.goal}
+                </p>
                 {m.boundary.sessions?.some((x) => x.actor === actor) && !m.boundary.study && (
                   <Records org={o.id} job={m.boundary.id} actor={actor} />
                 )}
@@ -654,7 +688,9 @@ function Conversation({
                 {m.status === 'thinking' && partial.find((x) => x.id === m.id)?.text && (
                   <article className="live-step">
                     <b>{m.role} · 生成中</b>
-                    <Reply streaming>{partial.find((x) => x.id === m.id).text}</Reply>
+                    <Reply streaming response={m.id} turn={m.turnId || job}>
+                      {partial.find((x) => x.id === m.id).text}
+                    </Reply>
                   </article>
                 )}
                 {m.authorization && (
@@ -715,11 +751,15 @@ function Conversation({
                     </div>
                     {m.order && (
                       <div className="team-order">
-                        <Reply>{m.order}</Reply>
+                        <Reply response={m.id + ':order'} turn={m.turnId || m.id}>
+                          {m.order}
+                        </Reply>
                         {m.assignments.map((x) => (
                           <div key={x.role}>
                             <strong>{x.role}</strong>
-                            <Reply>{x.instruction}</Reply>
+                            <Reply response={m.id + ':direction:' + x.role} turn={m.turnId || m.id}>
+                              {x.instruction}
+                            </Reply>
                           </div>
                         ))}
                         {owners.get(m.id).dialogue.some((x) => x.broadcast === m.id) && (
@@ -815,7 +855,15 @@ function Conversation({
                   {m.role || role.title} · {stage(m)}
                   {m.status ? ' · ' + statuses[m.status] : ''}
                 </small>
-                {m.task && <p className="task-note">{m.task}</p>}
+                {m.task && (
+                  <p
+                    className="task-note"
+                    data-response={taskAnchor(m.jobId, m)}
+                    data-turn={m.turnId || m.jobId}
+                  >
+                    {m.task}
+                  </p>
+                )}
                 {m.image ? (
                   <Picture
                     src={encodeURI(m.image.replaceAll('\\', '/')).replaceAll('#', '%23')}
@@ -823,7 +871,8 @@ function Conversation({
                   />
                 ) : (
                   <div
-                    data-response={m.turnId || [m.actor, m.at, i].join('-')}
+                    data-response={m.response}
+                    data-legacy-response={!m.turnId ? [m.actor, m.at, i].join('-') : undefined}
                     data-turn={m.turnId || m.jobId}
                   >
                     <Reply>{m.summary || m.text}</Reply>
@@ -832,7 +881,12 @@ function Conversation({
                 {m.assignments?.map((x, k) => (
                   <div key={k}>
                     <strong>{x.title}</strong>
-                    <Reply>{x.task}</Reply>
+                    <Reply
+                      response={m.response + ':assignment:' + (x.role || k)}
+                      turn={m.turnId || m.jobId}
+                    >
+                      {x.task}
+                    </Reply>
                   </div>
                 ))}
               </article>
@@ -840,11 +894,7 @@ function Conversation({
           )}
           <LiveSteps j={current} includes={includes} />
           {role === team && current?.meetings?.map((m) => <Meeting key={m.id} entry={m} />)}
-          {live && (
-            <p className="chat-running">
-              {stage(live)} · {live.task || current.goal}
-            </p>
-          )}
+          {live && <RunningTask job={current} step={live} />}
         </div>
       </div>
       <div className="chat-bottom">
@@ -916,6 +966,7 @@ function Conversation({
       {chat}
       {panel && (
         <Workspace
+          titles={titles}
           key={job || 'empty'}
           root={j}
           org={o.id}
@@ -959,7 +1010,8 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
   const selectedJob = jobs.find((x) => x.id === scope)
   const [browser, browse] = useState(false)
   const [hit, locate] = useState(null)
-  const records = timeline(o, jobs)
+  const { records, observe } = useRecordTitles(o.id, timeline(o, jobs), scope)
+  const titles = new Map(records.map((row) => [row.id, row.title]))
   const selected = records.find((row) => row.id === scope)
   const previous = useRef()
   useEffect(() => {
@@ -1089,6 +1141,7 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
           <div className="history-picker">
             <Picker
               label="当前任务"
+              observeItem={observe}
               wide
               value={scope}
               onChange={(id) => select(id)}
@@ -1111,6 +1164,7 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
               {...{ scope, select, act, done }}
               org={o.id}
               rows={records}
+              observe={observe}
               close={() => browse(false)}
             />
           )}
@@ -1204,6 +1258,7 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
       )}
       <AttachmentScope org={o.id} job={j?.id}>
         <Conversation
+          titles={titles}
           fileDrafts={fileDrafts}
           key={JSON.stringify([scope, current.id, current.members])}
           {...{

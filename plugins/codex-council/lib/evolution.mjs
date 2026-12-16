@@ -1,3 +1,4 @@
+import { cleanTitle } from './titles.mjs'
 import { check, item, organize } from './domain.mjs'
 import { uid } from './templates.mjs'
 import { needsConfirmation } from './annotations.mjs'
@@ -188,12 +189,14 @@ function remember(o, r, m, j, p) {
   return '已加入本人技能试用。'
 }
 
-export function commitConversation(s, a, id, result) {
+export function commitConversation(s, a, id, result, shortTitle) {
   if (!result) return
   const o = item(s.orgs, a.org),
     j = a.job ? item(s.jobs, a.job) : null,
     m = item((j || o).dialogue, id)
   if (m.status !== 'thinking' || m.actor !== a.actor || (j && j.org !== o.id)) return
+  const title = cleanTitle(shortTitle)
+  if (title) m.shortTitle = title
   const { p, right, subject, request } = result
   const complete = (reply, extra = {}) =>
     Object.assign(m, { status: 'answered', updated: Date.now(), route: 'answer', reply, ...extra })
@@ -219,6 +222,7 @@ export function commitConversation(s, a, id, result) {
   } else if (p.kind === 'structure') {
     if (request) grant(s, o, request)
     const job = organize(s, o, m.actor, m.text, j?.id, request?.decision === 'once' ? request : undefined)
+    if (title) job.shortTitle = title
     message = '已提交架构调整，实际结果请查看组织决议。'
     extra = { next: job.id, route: 'structure' }
   } else {

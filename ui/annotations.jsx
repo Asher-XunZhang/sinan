@@ -34,7 +34,8 @@ function selected(feed) {
 }
 function findRange(note, root = document) {
   const origin = [...root.querySelectorAll('[data-response]')].find(
-    (el) => el.dataset.response === note.source.messageId,
+    (el) =>
+      el.dataset.response === note.source.messageId || el.dataset.legacyResponse === note.source.messageId,
   )
   if (!origin) return
   const walk = document.createTreeWalker(origin, NodeFilter.SHOW_TEXT)
@@ -118,13 +119,15 @@ export function Selection({ feed, add }) {
     document.addEventListener('touchend', read, options)
     document.addEventListener('scroll', hide, options)
     window.addEventListener('resize', hide, options)
+    // Pressing on text blurs the previously focused role button or composer.
+    // Only losing the window itself cancels a drag.
     window.addEventListener(
       'blur',
       () => {
         dragging = false
         hide()
       },
-      options,
+      { signal: events.signal },
     )
     return () => {
       events.abort()

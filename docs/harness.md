@@ -2,6 +2,20 @@
 
 交给司南一个目标，首先要能核实交付结果。团队可以自己选择分工、沟通方式和岗位方法。节省时间和 token 的前提是完成用户要求、保留必要核验。
 
+## 怎样在历史里认出一项工作
+
+同一项目下多条指令常以相同的长分支名开头。[Apple 的文字指南](https://developer.apple.com/design/human-interface-guidelines/writing)和[列表指南](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)建议突出能区分条目的内容。司南把动作和目标放在第一行，把状态、项目或角色、时间留在第二行。右侧工作区可以展开原始要求，原文仍参与搜索。
+
+[Open WebUI 的标题模板](https://github.com/open-webui/open-webui/blob/main/backend/open_webui/config.py)让模型从对话中提炼结构化标题。司南将 `shortTitle` 放进已有的收件决策中，省去单独一轮调用。对话取第一条消息的标题，后续执行取对应交办消息的标题。拟标题不改写目标、授权证据、派工依据或活动时间。模型可能遗漏限定条件，验收仍以原文为准。
+
+旧长记录按需补齐。界面只发当前组织和可见记录的编号，服务端取已保存的目标或首条消息，去掉确认提示与批注格式，长文保留开头 600 和末尾 200 个字符。每批最多 10 条，以独立、只读的临时调用生成，按组织和原文摘要缓存在本机。不能用这个入口传入任意指令。模型失败或标题不合格时保留本地摘录。额外用量与界面简报一样，不计入项目任务。
+
+## 选文和批注
+
+浏览器在捕获阶段也会传递[子控件的失焦事件](https://developer.mozilla.org/en-US/docs/Web/API/Element/blur_event)。从输入框或角色按钮移到正文时，只有窗口本身失焦才取消拖选。松开左键后用[选区范围](https://developer.mozilla.org/en-US/docs/Web/API/Selection/getRangeAt)记录文字和偏移。分工按交办轮次和接收岗位定位，执行中的说明和结束后的任务原文共用同一标记，偏移不含状态前缀。重新定位时还要比对原文，内容变化时保留摘录。
+
+[交互测试](../tests/interaction.test.mjs)检查标题、确认原文、检索、缓存和组织隔离。[浏览器测试](../tests/chat-selection.mjs)在相同分工的主管与执行人视图中分别拖选、保存并重新编辑，执行结束后比对高亮原文。另用真实模型在临时组织验证直接答复与派工，核对旧长记录的标题和去重结果。
+
 ## 如何从对话发起和跟进工作
 
 [Apple 的侧栏指南](https://developer.apple.com/design/human-interface-guidelines/sidebars)提醒设计者考虑侧栏占用的空间。[VS Code 的辅助侧栏](https://code.visualstudio.com/docs/configure/custom-layout#_secondary-side-bar)允许在主内容两侧同时查看不同资料。司南左边保留角色列表，右边按需展开任务、文件和终端。考虑到用户常常只需要发消息，工作区默认收起，窄窗口一次显示一块内容。停止操作留在对话标题栏，无需先打开工作区。

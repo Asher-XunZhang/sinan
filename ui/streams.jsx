@@ -89,7 +89,9 @@ export function LiveSteps({ j, includes = () => true }) {
         <small>
           {x.role} · {x.phase === 'meeting' ? '会议发言' : phases[x.phase]} · 生成中
         </small>
-        <Reply streaming>{x.text}</Reply>
+        <Reply streaming response={x.id} turn={j.id}>
+          {x.text}
+        </Reply>
       </article>
     ))
 }

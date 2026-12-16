@@ -31,6 +31,20 @@ const tools = [
     _meta: { ui: { visibility: ['app'] } },
   },
   {
+    name: 'council_titles',
+    description: 'Read or prepare short display titles for visible organization records.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        org: { type: 'string' },
+        ids: { type: 'array', maxItems: 10, items: { type: 'string' } },
+      },
+      required: ['org', 'ids'],
+    },
+    annotations: { ...ro, readOnlyHint: false },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
     name: 'council_briefs',
     description: 'Read or prepare display copies of existing organization records.',
     inputSchema: {

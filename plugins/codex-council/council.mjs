@@ -97,6 +97,7 @@ async function serve() {
           '/api/attachment',
           '/api/replies',
           '/api/briefs',
+          '/api/titles',
           '/api/threads',
           '/api/directories',
           '/api/yaml',
@@ -156,6 +157,7 @@ async function serve() {
           })
           return
         }
+        if (req.url === '/api/titles') return send(200, screen.lookupTitles(action))
         if (req.url === '/api/briefs') return send(200, screen.lookup(action))
         if (req.url === '/api/threads') return send(200, await listThreads(action))
         if (req.url === '/api/attachment') return send(200, await attachment(db.read(), action))
