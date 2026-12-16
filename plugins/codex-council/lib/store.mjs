@@ -33,8 +33,15 @@ export function openStore(home, models) {
     }
     for (const o of d.orgs) {
       o.links ??= []
+      if (!d.historySourcesMigrated && !o.sources) {
+        const previous = d.jobs
+          .filter((j) => j.org === o.id && j.study && j.status === 'done')
+          .flatMap((j) => j.study.threads)
+        if (previous.length) o.sources = [...new Map(previous.map((t) => [t.id, t])).values()]
+      }
       loadTree(o)
     }
+    d.historySourcesMigrated = true
     for (const scope of [...d.orgs, ...d.jobs])
       for (const m of scope.dialogue || [])
         if (m.status === 'thinking')

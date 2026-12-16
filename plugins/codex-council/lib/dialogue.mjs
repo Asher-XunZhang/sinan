@@ -1,3 +1,5 @@
+import { historyAccess } from './history.mjs'
+import { annotated, annotations, needsConfirmation } from './annotations.mjs'
 import { roleRequest, applyRoleReply } from './intent.mjs'
 import { streamsFor } from './replies.mjs'
 import { uid } from './templates.mjs'
@@ -24,7 +26,7 @@ export function recipient(s, a) {
   }
   return { o, j, role, scope: j || o }
 }
-export const pendingReply = (x) => x.dialogue?.some((m) => m.status === 'thinking')
+export const pendingReply = (x) => x.dialogue?.some((m) => ['thinking', 'confirming'].includes(m.status))
 export function endOrders(j) {
   for (const m of j.meetings || []) if (m.status === 'discussing') m.status = 'canceled'
   for (const m of j.dialogue || []) {
@@ -34,6 +36,8 @@ export function endOrders(j) {
       m.status === 'thinking'
     )
       Object.assign(m, { status: 'canceled', error: '原任务已结束，未下发指令。' })
+    if (m.status === 'confirming' && m.active)
+      Object.assign(m, { status: 'canceled', error: '原任务已结束，未执行。' })
     if (m.status === 'waiting')
       Object.assign(m, { status: 'missed', error: '任务已结束，该角色没有新的执行轮次。' })
     if (m.status === 'sending') m.status = 'unknown'
@@ -42,7 +46,11 @@ export function endOrders(j) {
 export function post(s, a) {
   const { o, j, role, scope } = recipient(s, a)
   check(a.rev === o.rev, '组织配置已更新，请刷新页面后重新操作。')
-  check(typeof a.text === 'string' && a.text.trim() && a.text.length <= 4000, '请填写 1 至 4000 个字符。')
+  const refs = annotations(a.annotations)
+  check(
+    typeof a.text === 'string' && (a.text.trim() || refs?.length) && a.text.length <= 4000,
+    '请填写 1 至 4000 个字符。',
+  )
   const messages = (scope.dialogue ??= [])
   const order = a.type === 'directRole',
     team = a.type === 'teamRequest'
@@ -52,6 +60,8 @@ export function post(s, a) {
     actor: role.id,
     role: role.title,
     text: a.text.trim(),
+    annotations: refs,
+    sequence: (scope.messageSeq = (scope.messageSeq || 0) + 1),
     at: Date.now(),
     kind: team ? 'team' : order ? 'order' : a.type === 'roleMessage' ? 'message' : 'ask',
   }
@@ -74,6 +84,10 @@ export function post(s, a) {
     })
   }
   if (order) {
+    check(
+      !needsConfirmation([m.text, ...(refs || []).map((x) => x.annotation)].join(' ')),
+      '需要先确认，请用普通发送。',
+    )
     check(j && ['queued', 'running'].includes(j.status), '只能向排队或执行中的任务下达指令。')
     const live = j.live?.find((x) => x.actor === role.id)
     check(!a.turnId || live?.turnId === a.turnId, '该轮任务已经结束，请核对最新进度后重新下达指令。')
@@ -85,7 +99,10 @@ export function post(s, a) {
     m.status = 'waiting'
   } else {
     check(
-      !messages.some((x) => x.actor === role.id && x.status === 'thinking' && (x.kind === 'team') === team),
+      m.kind === 'message' ||
+        !messages.some(
+          (x) => x.actor === role.id && x.status === 'thinking' && (x.kind === 'team') === team,
+        ),
       '请等当前回复完成，或先撤回。',
     )
     check(
@@ -98,9 +115,31 @@ export function post(s, a) {
     m.status = 'thinking'
   }
   if (messages.length >= 300) {
-    const old = messages.findIndex((x) => !['thinking', 'waiting', 'sending'].includes(x.status))
+    const old = messages.findIndex(
+      (x) => !['thinking', 'waiting', 'sending', 'confirming'].includes(x.status),
+    )
     check(old !== -1, '待处理的消息过多，请稍后再试。')
     messages.splice(old, 1)
+  }
+  if (
+    m.kind === 'message' &&
+    j &&
+    !m.active &&
+    /^(?:请|麻烦|帮我|先|现在|立即|马上|\s)*(?:中止|终止|停止|取消)(?:当前|本次|这个|该|此|这次|整个|的|\s)*(?:任务|执行|工作)?[。！!]*$/u.test(
+      m.text,
+    )
+  ) {
+    const reason =
+      j.status === 'blocked'
+        ? '本次任务已因阻塞结束，没有仍在运行的角色，无需中止。'
+        : j.status === 'stopping'
+          ? '任务正在停止，请等待角色退出。'
+          : j.status === 'interrupted'
+            ? '服务曾中断，请先在 CEO 办公室核实旧进程和目录，再解除占用。'
+            : j.status === 'running'
+              ? '执行已结束，仍在复盘。可点「立即终止」停止复盘。'
+              : '本次任务已结束，无需中止。'
+    Object.assign(m, { status: 'answered', route: 'answer', reply: reason })
   }
   messages.push(m)
   return m.id
@@ -120,7 +159,10 @@ export function instruction(m) {
     '\n指令编号 ' +
     m.id +
     '。用户向当前岗位下达了新的决定。请立即调整本次任务的执行，遵守现有读写权限、复核要求和返回格式，在结果中说明落实情况或阻碍。\n' +
-    m.text
+    '消息序号 ' +
+    m.sequence +
+    '，冲突时以较新的用户消息为准。\n' +
+    annotated(m)
   )
 }
 
@@ -152,7 +194,8 @@ export function questions(store, root, open = taskSessions, queue) {
         updates: j.updates?.filter((x) => x.actor === role.id).slice(-5),
       },
       messages: thread
-        .slice(-13, -1)
+        .slice(0, thread.indexOf(question))
+        .slice(-12)
         .map(({ text, reply, kind, status }) => ({ text, reply, kind, status })),
     }
     const prompt =
@@ -161,7 +204,14 @@ export function questions(store, root, open = taskSessions, queue) {
       '\n用户询问：' +
       question.text
     const memory = team && j.kind === 'work' ? responseMemory(o, j, question.text) : { methods: [] }
-    const pool = open({ id, study: true }, root, undefined, undefined, controller.signal)
+    const pool = open(
+      { id, study: true },
+      root,
+      undefined,
+      undefined,
+      controller.signal,
+      historyAccess(store, o.id),
+    )
     let result
     try {
       const output = await pool.run(

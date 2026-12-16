@@ -111,6 +111,8 @@ export function StudyResult({ j, e, o, projects }) {
         {decision && <b>方案{decision}</b>}
         <span>
           已选 {j.study.threads.length} 条对话{j.study.turns ? ' · 读取 ' + j.study.turns + ' 轮' : ''}
+          {!!j.study.excerpts && ' · 选取 ' + j.study.excerpts + ' 轮'}
+          {!!j.study.skipped && ' · ' + j.study.skipped + ' 条未完整读取'}
         </span>
         <span>{scope}</span>
         <span>只读</span>

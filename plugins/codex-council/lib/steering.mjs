@@ -1,0 +1,157 @@
+import { item, check } from './domain.mjs'
+import { instruction } from './dialogue.mjs'
+import { confirmOrder, relayOrders, reports } from './handoff.mjs'
+
+const field = { type: 'string' }
+const outputSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['receipt', 'handoffs'],
+  properties: {
+    receipt: field,
+    handoffs: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['message', 'target', 'mode', 'task'],
+        properties: {
+          message: field,
+          target: field,
+          mode: { type: 'string', enum: ['adjust', 'delegate'] },
+          task: field,
+        },
+      },
+    },
+  },
+}
+
+// One task/thread per actor. The read-only turn has no project slot, so a
+// manager can receive changes while a descendant owns the writer slot.
+export function steering(store, id, sessions, cwd, signal, run) {
+  const wakes = new Map(),
+    deliveries = new Set()
+  const read = () => item(store.read().jobs, id)
+  const update = (fn) => store.update((s) => fn(item(s.jobs, id), s))
+  function mark(ids, live, error) {
+    const informed = update((j) =>
+      ids.flatMap((key) => {
+        const m = j.dialogue.find((x) => x.id === key)
+        if (!m || m.status !== 'sending') return []
+        if (!error) return confirmOrder(j, m, live.turnId, live.phase)
+        Object.assign(m, {
+          status: 'unknown',
+          error: String(error.message).slice(0, 300),
+          turnId: live.turnId,
+          phase: live.phase,
+        })
+        return []
+      }),
+    )
+    for (const actor of new Set(informed)) deliver(actor)
+  }
+  function deliver(actor) {
+    const j = read()
+    if (signal.aborted || j.status !== 'running' || j.outcome) return
+    const orders = (j.dialogue || []).filter(
+      (m) => m.actor === actor && (m.status === 'waiting' || m.status === 'noted'),
+    )
+    if (!orders.length) return
+    const wake = wakes.get(actor)
+    const live = wake?.live || j.live?.find((x) => x.actor === actor && x.phase !== 'waiting')
+    if (live && (!live.turnId || live.phase === 'reflect')) return // turn/start will flush
+    if (!live && !orders.some((m) => m.kind === 'order')) {
+      if (orders.some((m) => m.status === 'waiting'))
+        update((j) => {
+          for (const m of orders) item(j.dialogue, m.id).status = 'noted'
+        })
+      return
+    }
+    const role = j.snapshot.find((r) => r.id === actor)
+    if (!role) return
+    update((j) => {
+      for (const m of orders) item(j.dialogue, m.id).status = 'sending'
+    })
+    if (live) {
+      for (const m of orders) {
+        const completion = sessions
+          .steer(live, instruction(m))
+          .then(
+            () => mark([m.id], live),
+            (e) => mark([m.id], live, e),
+          )
+          .finally(() => deliveries.delete(completion))
+        deliveries.add(completion)
+      }
+      return
+    }
+    const entry = { live: { actor, phase: 'coordinate' } }
+    wakes.set(actor, entry)
+    entry.done = respond(j, role, entry.live, orders).finally(() => {
+      wakes.delete(actor)
+      deliver(actor)
+    })
+  }
+  async function respond(j, role, live, orders) {
+    const ids = orders.map((x) => x.id)
+    try {
+      const spec = {
+        role,
+        jobId: id,
+        cwd,
+        phase: 'coordinate',
+        write: false,
+        outputSchema,
+        prompt: [
+          '你是' +
+            role.title +
+            '，职责是' +
+            role.duty +
+            '。现在只处理本次指令，如需检索只调用 sinan_search_history。receipt 用一句话直接回答用户，说明谁在处理、下一步或阻碍，不能声称工作已完成。保持原任务的权限、分工和复核。',
+          '下属在执行时会同步收到原文。只有需要补充分工时填写 handoffs，message 为本轮指令编号、target 为授权下属名称、task 为具体要求。调整在做的工作用 adjust，已结束且需要重新执行用 delegate。无需转交用空数组。不为知会、已转交或团队消息重复派工。',
+          JSON.stringify({
+            任务: j.goal,
+            授权下属: j.kind === 'work' ? reports(j, role.id).map((x) => x.title) : [],
+            执行中: j.live?.map((x) => [x.role, x.phase, x.task]),
+            最近交付: j.steps.slice(-6).map((x) => [x.role, x.phase, x.summary?.slice(0, 300)]),
+          }),
+          ...orders.map(instruction),
+        ].join('\n'),
+      }
+      const notify = (info) => {
+        if (!info?.turnId) return
+        Object.assign(live, info)
+        mark(ids, live)
+        deliver(role.id)
+      }
+      const native = () => sessions.run(spec, signal, notify)
+      const result = await (run ? run(spec, signal, notify, native) : native())
+      signal.throwIfAborted()
+      check(live.turnId && result.turnId === live.turnId && result.receipt?.trim(), '未收到本轮指令答复。')
+      const actors = update((job, s) => {
+        if (job.status !== 'running' || job.outcome) return []
+        ;(job.routing ??= []).push({ tokens: result.tokens })
+        const last = job.dialogue.findLast(
+          (m) =>
+            m.actor === role.id && m.turnId === live.turnId && m.status === 'sent' && m.kind === 'order',
+        )
+        if (last) last.reply = result.receipt.trim().slice(0, 2000)
+        return relayOrders(s, job, role, live.turnId, result.handoffs)
+      })
+      for (const actor of actors) deliver(actor)
+    } catch (e) {
+      mark(ids, live, e)
+      if (live.turnId)
+        update((job) => {
+          for (const m of job.dialogue || [])
+            if (m.turnId === live.turnId && m.actor === role.id && m.status === 'sent')
+              m.error = '已送达，未能取得答复。' + String(e.message).slice(0, 200)
+        })
+    }
+  }
+  async function drain() {
+    while (wakes.size || deliveries.size)
+      await Promise.allSettled([...deliveries, ...[...wakes.values()].map((x) => x.done)])
+  }
+  return { deliver, drain, busy: (actor) => wakes.get(actor)?.done }
+}

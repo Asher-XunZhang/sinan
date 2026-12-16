@@ -38,7 +38,7 @@ export const statuses = {
   failed: '执行失败',
   canceled: '已取消',
   stopping: '停止中',
-  blocked: '有阻塞',
+  blocked: '已结束（受阻）',
   interrupted: '中断待核对',
 }
 export const fmt = (t) =>

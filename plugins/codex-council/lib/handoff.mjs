@@ -1,3 +1,4 @@
+import { annotated } from './annotations.mjs'
 import { uid } from './templates.mjs'
 import { item, followUp } from './domain.mjs'
 import { post } from './dialogue.mjs'
@@ -39,10 +40,18 @@ export function confirmOrder(j, m, turnId, phase) {
     if (recipients.has(r.id) || j.dialogue.some((x) => x.notice === source && x.actor === r.id)) continue
     const up = manages(j, r.id, target),
       down = participants.has(r.id) && manages(j, target.id, r)
-    if (!up && !down) continue
+    // A validated task path may contain intermediate managers who are
+    // waiting for their children. Inform the running branch at the same ACK.
+    const branch = j.live?.some(
+      (x) => x.actor === r.id && x.route?.includes(target.title) && x.route.at(-1) === r.title,
+    )
+    if (!up && !down && !branch) continue
     if (j.dialogue.length >= 300) {
       const index = j.dialogue.findIndex(
-        (x) => x !== m && !['thinking', 'waiting', 'sending'].includes(x.status) && x.group !== source,
+        (x) =>
+          x !== m &&
+          !['thinking', 'waiting', 'sending', 'confirming'].includes(x.status) &&
+          x.group !== source,
       )
       if (index === -1) {
         m.notificationLimit = true
@@ -62,7 +71,7 @@ export function confirmOrder(j, m, turnId, phase) {
       notice: source,
       at: Date.now(),
       status: 'waiting',
-      text: '用户向「' + names + '」下达指令：' + m.text,
+      text: '用户向「' + names + '」下达指令：' + annotated(m),
     })
     informed.push(r.id)
   }
@@ -122,7 +131,12 @@ export function relayOrders(s, j, role, turnId, requests) {
 }
 export function finishHandoffs(s, o, j) {
   for (const m of j.dialogue || []) {
-    if (!m.relay || m.mode !== 'delegate' || m.status !== 'missed') continue
+    if (
+      !m.relay ||
+      m.mode !== 'delegate' ||
+      !(m.status === 'missed' || (m.phase === 'coordinate' && m.status === 'sent' && !m.execution))
+    )
+      continue
     const project = s.projects.find((p) => p.id === j.project && p.org === o.id)
     const r = o.roles.find((x) => x.id === m.actor)
     if (

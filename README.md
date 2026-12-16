@@ -68,6 +68,7 @@ node plugins/codex-council/council.mjs start
 
 ## 用自己的团队开工
 
+- **设置司南**　点右上角齿轮管理项目联网和写入权限、对话偏好、模板、岗位资料、会话检索和 Codex 登录。[司南设置](docs/guide.md#司南设置)
 - **从模板开始**　在「新建组织」里直接查看和编辑 [公司](plugins/codex-council/templates/company.yaml)、[政府](plugins/codex-council/templates/government.yaml)、[王朝](plugins/codex-council/templates/dynasty.yaml)或[军队](plugins/codex-council/templates/military.yaml)的 YAML。也能从空白组织搭建自己的角色、层级和职责。[自定义组织](docs/guide.md#自定义组织)
 - **随时找人沟通**　点选一人或多人，直接问进展、改安排，回复边生成边显示。选「全体成员」让最高负责人协调。想马上叫停整项任务，点「立即终止」。[角色对话](docs/guide.md#角色对话)
 - **决定谁能调整团队**　「管理组织架构」与「优化指令响应」可以分别授权。打开「组织决议」查看分工和交接记录。[调整组织结构](docs/guide.md#调整组织结构)

@@ -6,6 +6,12 @@ if (!process.argv.includes('app-server')) process.exit(1)
 const emit = (value) => console.log(JSON.stringify(value))
 const current = new Map()
 let steered = false
+const callbacks = new Map()
+function ask(method, p, turnId, extra, then) {
+  const id = randomUUID()
+  callbacks.set(id, then)
+  emit({ id, method, params: { turnId, threadId: p.threadId, itemId: id, ...extra } })
+}
 function finish(threadId, result) {
   const turn = current.get(threadId)
   emit({
@@ -22,18 +28,75 @@ function finish(threadId, result) {
   current.delete(threadId)
 }
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method, params: p } = JSON.parse(line)
+  const { id, method, params: p, result: response } = JSON.parse(line)
   if (id === undefined) continue
   const ok = (result) => emit({ id, result })
-  if (method === 'thread/start') ok({ thread: { id: randomUUID() } })
+  if (!method && callbacks.has(id)) {
+    callbacks.get(id)(response)
+    callbacks.delete(id)
+    continue
+  }
+  if (method === 'account/read')
+    ok({ account: { type: 'chatgpt', email: 'alice@example.com', planType: 'plus' } })
+  else if (method === 'account/login/start')
+    ok({ type: 'chatgpt', loginId: 'fixture', authUrl: 'https://auth.openai.com/fixture' })
+  else if (method === 'thread/list')
+    ok({
+      data: Array.from({ length: 6 }, (_, i) => ({
+        id: randomUUID(),
+        name: '研发讨论 ' + i,
+        updatedAt: 1763300000 + i,
+      })),
+    })
+  else if (method === 'thread/start') ok({ thread: { id: randomUUID() } })
   else if (method === 'thread/turns/list')
-    ok({ data: [{ items: [{ type: 'userMessage', content: [{ type: 'text', text: '核对交付标准' }] }] }] })
+    ok({
+      data: [
+        {
+          id: 'previous-turn',
+          status: 'completed',
+          items: [{ type: 'userMessage', content: [{ type: 'text', text: '核对交付标准' }] }],
+        },
+      ],
+    })
   else if (method === 'turn/start') {
     const turnId = randomUUID()
     current.set(p.threadId, turnId)
     ok({ turn: { id: turnId } })
-    if (p.outputSchema.properties.route) {
+    if (p.outputSchema.properties.receipt)
+      finish(p.threadId, { receipt: '指令已收到，正在协调', handoffs: [] })
+    else if (p.outputSchema.properties.route) {
       const text = p.input[0].text.split('本次消息：').at(-1)
+      if (text.includes('先向我确认')) {
+        finish(p.threadId, {
+          route: 'confirm',
+          questions: ['起止时间是什么？'],
+          answer: '确认操作前请补充时间。',
+          evidence: '',
+        })
+        continue
+      }
+      if (text === '检索已选会话') {
+        ask(
+          'item/tool/call',
+          p,
+          turnId,
+          { tool: 'sinan_search_history', arguments: { query: '交付标准', offset: 0 } },
+          (response) => {
+            const hits = JSON.parse(response.contentItems[0].text).matches
+            finish(p.threadId, {
+              route: 'answer',
+              answer: '命中 ' + hits.length + ' 条授权会话',
+              evidence: '',
+            })
+          },
+        )
+        continue
+      }
+      if (text.includes('<response-annotations>')) {
+        finish(p.threadId, { route: 'answer', answer: '已收到选文与批注', evidence: '' })
+        continue
+      }
       const route = text === '新建检查任务' ? 'assign' : text === '先检查文档' ? 'direct' : 'answer'
       const prefix = '正在核对清单\n\n1. **交付质量**：提前明确验收标准。\n2. **协作'
       const answer =
@@ -92,7 +155,43 @@ for await (const line of createInterface({ input: process.stdin })) {
     })
     current.delete(p.threadId)
   } else if (method === 'turn/steer') {
-    if (current.get(p.threadId) === p.expectedTurnId && p.input[0].text.includes('向团队下发指示'))
+    if (current.get(p.threadId) === p.expectedTurnId && p.input[0].text.includes('测试原生确认')) {
+      ok({ turnId: p.expectedTurnId })
+      ask(
+        'item/tool/requestUserInput',
+        p,
+        p.expectedTurnId,
+        {
+          questions: [
+            {
+              id: 'scope',
+              question: '核查哪份文档？',
+              options: [{ label: '安装手册', description: '只读' }],
+            },
+          ],
+        },
+        (response) => {
+          if (response?.answers.scope.answers[0] === '安装手册')
+            ask(
+              'item/commandExecution/requestApproval',
+              p,
+              p.expectedTurnId,
+              { command: 'echo sample', reason: '测试命令' },
+              (decision) => {
+                if (decision?.decision === 'decline')
+                  emit({
+                    method: 'item/completed',
+                    params: {
+                      threadId: p.threadId,
+                      turnId: p.expectedTurnId,
+                      item: { phase: 'commentary', type: 'agentMessage', text: '已收到拒绝决定' },
+                    },
+                  })
+              },
+            )
+        },
+      )
+    } else if (current.get(p.threadId) === p.expectedTurnId && p.input[0].text.includes('向团队下发指示'))
       ok({ turnId: p.expectedTurnId })
     else if (
       !p.expectedTurnId ||

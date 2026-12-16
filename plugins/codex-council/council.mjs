@@ -3,6 +3,7 @@ import { attachment } from './lib/attachment.mjs'
 import { presenter } from './lib/presentation.mjs'
 import { savePackage, previewYaml } from './lib/portable.mjs'
 import { listThreads, roleHistory } from './lib/history.mjs'
+import { needsConfirmation } from './lib/annotations.mjs'
 import { questions } from './lib/dialogue.mjs'
 import { directories } from './lib/directories.mjs'
 import { login } from './lib/login.mjs'
@@ -10,6 +11,8 @@ import { createServer } from 'node:http'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
+import { requestBroker } from './lib/requests.mjs'
+import { accounts } from './lib/account.mjs'
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { codexCommand } from './lib/cli.mjs'
@@ -39,13 +42,15 @@ const assets = new Map([
 async function serve() {
   const models = modelCatalog()
   const db = openStore(home, models),
-    queue = scheduler(db, home),
+    account = accounts(),
+    requests = requestBroker(db),
+    queue = scheduler(db, home, undefined, models, undefined, undefined, requests),
     messages = questions(db, realpathSync(join(home, 'review')), undefined, queue),
     screen = presenter(db, home)
   const snapshot = () => {
     const s = db.read()
     const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
-    return { ...s, events, models, version }
+    return { ...s, requests: requests.list(), events, models, version }
   }
   const streams = new Set()
   const server = createServer(async (req, res) => {
@@ -150,8 +155,22 @@ async function serve() {
           return send(200, { path: await savePackage(db.read(), action, models) })
         if (req.url === '/api/yaml') return send(200, { source: await previewYaml(db.read(), action) })
         if (req.url === '/api/directories') return send(200, await directories(action))
+        if (action.type === 'respond') {
+          requests.answer(action)
+          return send(200, { state: snapshot() })
+        }
+        if (action.type === 'account')
+          return send(200, { result: await account.handle(action), state: snapshot() })
+        if (
+          (action.type === 'directRole' || (action.type === 'batch' && action.op === 'directRole')) &&
+          needsConfirmation([action.text, ...(action.annotations || []).map((n) => n.annotation)].join(' '))
+        ) {
+          if (action.type === 'batch') action.op = 'roleMessage'
+          else action.type = 'roleMessage'
+        }
         const result = db.update((d) => change(d, action, models))
         if (['askRole', 'roleMessage', 'teamRequest'].includes(action.type)) messages.ask(action, result)
+        if (action.type === 'confirmMessage' && result?.actor) queue.deliver(action.job, result.actor)
         if (action.type === 'withdraw') messages.cancel(action.id)
         if (action.type === 'directRole') queue.deliver(action.job, action.actor)
         const stopJob = (id) => {
@@ -189,7 +208,7 @@ async function serve() {
     clearInterval(timer)
     for (const closeStream of streams) closeStream()
     await new Promise((resolve) => server.close(resolve))
-    await Promise.all([queue.stop(), screen.stop(), messages.stop()])
+    await Promise.all([account.stop(), queue.stop(), screen.stop(), messages.stop()])
     db.close()
   }
   process.on('SIGTERM', close)

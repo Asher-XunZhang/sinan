@@ -1,3 +1,5 @@
+import { SendKey } from './settings'
+import { Selection, Annotations } from './annotations'
 import { Reply } from './reply'
 import { AttachmentScope, Picture } from './attachment'
 import React, { useState, useRef, useEffect } from 'react'
@@ -10,7 +12,9 @@ import { LiveSteps, useStreams } from './streams'
 import './dialogue.css'
 
 const labels = {
-  waiting: '等待该角色执行',
+  waiting: '已接收，待送达',
+  noted: '已留存知会',
+  confirming: '待确认',
   sending: '正在送达',
   sent: '已送达',
   assigned: '已另行派工',
@@ -112,7 +116,7 @@ function Meeting({ entry }) {
     </article>
   )
 }
-function Conversation({ o, j, jobs, projects, role, act, online, toggle, select, open }) {
+function Conversation({ config, o, j, jobs, projects, role, act, online, toggle, select, open }) {
   const group = role.members
   const all = role === team || !!group
   const chief = o.roles.find((r) => !r.parent)
@@ -124,9 +128,24 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
       select(request.next)
   }, [request?.next])
   const includes = (x) => (group ? group.includes(x.actor) : all || x.actor === role.id)
-  const [text, write] = useState(''),
+  const draftKey = 'sinan:compose:' + JSON.stringify([o.id, j?.id, role.id, group])
+  const [draft] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(draftKey))
+    } catch {
+      return null
+    }
+  })
+  const [notes, edit] = useState(draft?.notes || [])
+  const [text, write] = useState(draft?.text || ''),
     [assignment, target] = useState(''),
     [busy, wait] = useState(false)
+  useEffect(() => {
+    try {
+      if (text || notes.length) sessionStorage.setItem(draftKey, JSON.stringify({ text, notes }))
+      else sessionStorage.removeItem(draftKey)
+    } catch {}
+  }, [text, notes])
   const actor = role.id,
     job = j?.id,
     live = j?.live?.find((x) => x.actor === actor)
@@ -196,12 +215,12 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
   }, [partial])
   const disabled =
     busy ||
-    thinking ||
+    (thinking && all && !group) ||
     !online ||
-    !text.trim() ||
+    (!text.trim() && !notes.length) ||
     (all && !canDirect) ||
     (group && (!group.length || group.some((id) => !canReceive(j, id))))
-  async function send(e) {
+  async function send(e, immediate = false) {
     e.preventDefault()
     if (disabled) return
     wait(true)
@@ -209,18 +228,28 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
       group
         ? {
             type: 'batch',
-            op: 'roleMessage',
+            op: immediate ? 'directRole' : 'roleMessage',
             ids: group,
+            annotations: notes,
             job,
             text,
             turns: Object.fromEntries((j.live || []).map((x) => [x.actor, x.turnId])),
           }
         : all
-          ? { type: 'teamRequest', job, text }
-          : { type: 'roleMessage', actor, job, text, project: newProject?.id, turnId: live?.turnId },
+          ? { type: 'teamRequest', job, text, annotations: notes }
+          : {
+              type: immediate ? 'directRole' : 'roleMessage',
+              actor,
+              job,
+              text,
+              annotations: notes,
+              project: newProject?.id,
+              turnId: live?.turnId,
+            },
     )
     if (ok) {
       write('')
+      edit([])
       pinned.current = true
       if (!group) track(ok)
     }
@@ -228,6 +257,15 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
   }
   return (
     <section className="conversation">
+      <Selection
+        feed={feed}
+        add={(note) => {
+          edit((old) => [...old, note])
+          requestAnimationFrame(() =>
+            feed.current?.parentElement?.querySelector('.chat-bottom .quote-row:last-child input')?.focus(),
+          )
+        }}
+      />
       <div className="chat-head">
         <button className="icon" aria-label="切换角色列表" onClick={toggle}>
           <PanelLeft />
@@ -236,8 +274,14 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
         <div>
           <h2>{role.title}</h2>
           <small>
-            {live ? stage(live) : j ? statuses[j.status] : '未选择任务'} ·{' '}
-            {all ? '当前任务团队' : role.model || 'Codex 默认'}
+            {live
+              ? stage(live)
+              : !all && j?.status === 'running' && !j.outcome
+                ? '可接收指令'
+                : j
+                  ? statuses[j.status]
+                  : '未选择任务'}{' '}
+            · {all ? '当前任务团队' : role.model || 'Codex 默认'}
           </small>
         </div>
         {active && (
@@ -255,6 +299,21 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
           </button>
         )}
       </div>
+      {j?.status === 'blocked' && (
+        <details className="task-ended">
+          <summary>{fmt(j.ended)} 因阻塞结束，无需中止 · 查看原因</summary>
+          <Reply>
+            {j.message ||
+              j.steps.findLast((x) => x.status === 'blocked')?.summary ||
+              '未记录具体原因，请查看原始对话。'}
+          </Reply>
+        </details>
+      )}
+      {j?.status === 'stopping' && (
+        <div className="task-ended" role="status">
+          正在停止，等待角色退出…
+        </div>
+      )}
       <div
         className="chat-feed"
         ref={feed}
@@ -338,6 +397,7 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                               : '询问'}{' '}
                     · {fmt(m.at)}
                   </small>
+                  <Annotations notes={m.annotations} />
                   <p>{m.command || m.text}</p>
                   <small>
                     {m.kind === 'team' && m.status === 'thinking' ? m.role + '正在研判…' : labels[m.status]}
@@ -385,7 +445,12 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                         ? m.role + ' · ' + m.topic + ' · ' + results[m.decision]
                         : m.role || role.title}
                     </b>
-                    <Reply>{m.reply}</Reply>
+                    <div data-response={m.id} data-turn={m.turnId || j?.id || o.id}>
+                      <Reply>{m.reply}</Reply>
+                      {j?.status === 'blocked' && m.reply.includes('立即终止') && (
+                        <small className="issue">当前任务已结束，无需再点击终止。</small>
+                      )}
+                    </div>
                     {m.order && (
                       <div className="team-order">
                         <Reply>{m.order}</Reply>
@@ -435,7 +500,12 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
                     alt="生成图片"
                   />
                 ) : (
-                  <Reply>{m.summary || m.text}</Reply>
+                  <div
+                    data-response={m.turnId || [m.actor, m.at, i].join('-')}
+                    data-turn={m.turnId || j?.id}
+                  >
+                    <Reply>{m.summary || m.text}</Reply>
+                  </div>
                 )}
                 {m.assignments?.map((x, k) => (
                   <div key={k}>
@@ -492,6 +562,7 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
               )}
             </div>
           )}
+          <Annotations notes={notes} edit={edit} />
           <textarea
             rows={3}
             maxLength={4000}
@@ -507,21 +578,37 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
             disabled={busy || (all && !canDirect)}
             onChange={(e) => write(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) send(e)
+              if (
+                e.key !== 'Enter' ||
+                e.nativeEvent.isComposing ||
+                e.nativeEvent.keyCode === 229 ||
+                e.shiftKey ||
+                e.altKey ||
+                e.repeat
+              )
+                return
+              if (config?.sendKey === 'enter' ? !e.metaKey && !e.ctrlKey : e.ctrlKey || e.metaKey) send(e)
             }}
           />
           <div className="between">
-            <small>Ctrl / ⌘ + Enter 发送</small>
-            <button className="btn primary" disabled={disabled}>
-              <Send />
-              {group
-                ? '发送给 ' + group.length + ' 人'
-                : all
-                  ? thinking
-                    ? '正在研判…'
-                    : '发给' + chief.title
-                  : '发送'}
-            </button>
+            <SendKey {...{ config, act }} />
+            <div className="inline">
+              {canDirect && (!all || group) && (
+                <button type="button" className="btn" disabled={disabled} onClick={(e) => send(e, true)}>
+                  立即下发
+                </button>
+              )}
+              <button className="btn primary" disabled={disabled}>
+                <Send />
+                {group
+                  ? '发送给 ' + group.length + ' 人'
+                  : all
+                    ? thinking
+                      ? '正在研判…'
+                      : '发给' + chief.title
+                    : '发送'}
+              </button>
+            </div>
           </div>
         </form>
       </div>
@@ -529,7 +616,7 @@ function Conversation({ o, j, jobs, projects, role, act, online, toggle, select,
   )
 }
 
-export function Dialogue({ o, jobs, projects, act, online, initial, open }) {
+export function Dialogue({ config, o, jobs, projects, act, online, initial, open }) {
   const [scope, select] = useState(
     initial?.job ??
       jobs.find((x) => x.status === 'running' && !x.outcome)?.id ??
@@ -711,13 +798,14 @@ export function Dialogue({ o, jobs, projects, act, online, initial, open }) {
       )}
       <AttachmentScope org={o.id} job={j?.id}>
         <Conversation
-          key={(j?.id || '') + current.id}
+          key={(j?.id || '') + current.id + (current.members?.join(',') || '')}
           {...{
             o,
             j,
             jobs,
             projects,
             open,
+            config,
             role: current,
             act,
             online,

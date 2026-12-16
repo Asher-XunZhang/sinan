@@ -194,7 +194,10 @@ export function yamlText(data) {
 export async function previewYaml(s, { org, template, output = 'template' }) {
   if (template !== undefined) {
     check(['company', 'government', 'dynasty', 'military'].includes(template), '请选择内置的组织示例。')
-    return readFile(new URL('../templates/' + template + '.yaml', import.meta.url), 'utf8')
+    return (
+      s.settings?.templates?.[template] ??
+      readFile(new URL('../templates/' + template + '.yaml', import.meta.url), 'utf8')
+    )
   }
   check(['template', 'yaml'].includes(output), '请选择 YAML 格式。')
   return yamlText(output === 'template' ? templateFor(item(s.orgs, org)) : pack(s, org))

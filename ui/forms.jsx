@@ -1,3 +1,4 @@
+import { Settings } from './settings'
 import { Copy } from './briefs'
 import { Study } from './study'
 import { DirectoryPicker } from './directory'
@@ -44,6 +45,7 @@ export function Forms({
           review: 'parent',
           interval: 0,
           write: false,
+          network: 'inherit',
           ...data,
         },
         send: { kind: projects.length ? 'work' : 'audit', id: projects[0]?.id, goal: '', ...data },
@@ -121,6 +123,7 @@ export function Forms({
       </Modal>
     )
   }
+  if (type === 'settings') return <Settings {...{ o, state, jobs, projects, open, act, notify, close }} />
   if (type === 'study') return <Study {...{ o, act, projects, navigate, close }} />
   if (browsing)
     return (
@@ -512,6 +515,11 @@ export function Forms({
               ]),
               Number,
             )}
+            {select('network', '项目联网', [
+              ['inherit', '跟随司南默认 · ' + (state.settings?.network ? '开启' : '关闭')],
+              ['on', '开启'],
+              ['off', '关闭'],
+            ])}
             {checkbox('write', '允许执行角色修改项目文件')}
             <p>
               {d.write ? '执行阶段使用 workspace-write，复核和汇报阶段只读。' : '当前仅允许检查和汇报。'}

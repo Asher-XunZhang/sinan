@@ -10,6 +10,7 @@ export function Study({ projects, act, close, navigate, o }) {
   const [search, filter] = useState(''),
     [error, warn] = useState(''),
     [busy, load] = useState(false)
+  const [share, setShare] = useState(true)
   const [project, scope] = useState(''),
     [goal, describe] = useState('')
   async function list(next) {
@@ -36,20 +37,21 @@ export function Study({ projects, act, close, navigate, o }) {
   useEffect(() => {
     list()
   }, [])
-  async function submit() {
+  async function submit(only = false) {
     load(true)
     const result = await act(
       {
-        type: 'study',
+        type: only ? 'shareHistory' : 'study',
+        share,
         goal: goal.trim(),
         project,
         threads: chosen.map(({ id, title }) => ({ id, title })),
       },
-      '已交给决策成员独立审议',
+      only ? '已加入本组织的会话检索范围。' : '已交给决策成员独立审议',
     )
     if (result) {
       close()
-      navigate('office')
+      if (!only) navigate('office')
     } else load(false)
   }
   const enough = o.roles.filter((r) => r.voter && r.parent).length >= 2
@@ -89,7 +91,7 @@ export function Study({ projects, act, close, navigate, o }) {
                 <input
                   type="checkbox"
                   checked={on}
-                  disabled={!on && chosen.length >= 4}
+
                   onChange={() => select(on ? chosen.filter((x) => x.id !== t.id) : [...chosen, t])}
                 />
                 <span>
@@ -108,7 +110,14 @@ export function Study({ projects, act, close, navigate, o }) {
           )}
         </div>
         <div className="between">
-          <small>已选 {chosen.length} / 4 条</small>
+          <small>已选 {chosen.length} 条</small>
+          <button
+            className="textlink"
+            disabled={busy || !threads.length}
+            onClick={() => select([...new Map([...chosen, ...threads].map((t) => [t.id, t])).values()])}
+          >
+            全选已加载
+          </button>
           {!!chosen.length && (
             <button type="button" className="textlink" onClick={() => select([])}>
               清空所选
@@ -150,19 +159,30 @@ export function Study({ projects, act, close, navigate, o }) {
           />
         </label>
         <small>
-          开始后，每条对话最多读取最近 24
-          轮中的用户文本和最终回复，交给当前组织的模型分析。跳过工具输出和附件。不续写原对话，不修改项目文件。
+          分页检索已完成的用户消息和最终答复，节选相关内容供复盘。跳过工具输出和附件。可在司南设置中移除授权。
         </small>
+        <label className="check">
+          <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+          允许本组织所有角色日后检索所选会话
+        </label>
         {!enough && <p className="issue">请先设置至少两位决策成员。</p>}
         <div className="actions">
           <button type="button" className="btn" onClick={close}>
             取消
           </button>
           <button
+            className="btn"
+            type="button"
+            disabled={!share || busy || !chosen.length}
+            onClick={() => submit(true)}
+          >
+            仅授权检索
+          </button>
+          <button
             type="button"
             className="btn primary"
             disabled={busy || !chosen.length || !enough}
-            onClick={submit}
+            onClick={() => submit()}
           >
             <History />
             开始复盘

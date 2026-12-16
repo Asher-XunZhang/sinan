@@ -3,6 +3,10 @@ const app = new App({ name: 'sinan-console', version: '0.6.2' }, {}, { autoResiz
 app.ontoolresult = () => {}
 app.ontoolinput = () => {}
 const ready = app.connect()
+window.sinanOpen = async (url) => {
+  await ready
+  return app.openLink({ url })
+}
 window.sinanRequest = async (url, opts) => {
   await ready
   const endpoint = url.slice('/api/'.length)

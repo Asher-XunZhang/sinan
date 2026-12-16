@@ -1,3 +1,4 @@
+import { Requests } from './requests'
 import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
 import { Sessions } from './sessions'
 import { OrganizationList } from './batch'
@@ -22,6 +23,7 @@ import {
   Send,
   ChevronDown,
   Plus,
+  Settings,
   Settings2,
   Pencil,
   BriefcaseBusiness,
@@ -370,7 +372,7 @@ function LearningSummary({ org, jobs, project }) {
     </details>
   )
 }
-function Pages({ tab, nav, o, projects, jobs, events, open, act, online, talk }) {
+function Pages({ network, tab, nav, o, projects, jobs, events, open, act, online, talk }) {
   const office = tab === 'office',
     decisions = tab === 'events'
   const [filter, choose] = useState('')
@@ -485,6 +487,24 @@ function Pages({ tab, nav, o, projects, jobs, events, open, act, online, talk })
               </div>
               <small>{p.directory}</small>
               <p>{p.goal}</p>
+              {jobs
+                .filter((j) => j.project === p.id && ['queued', 'running', 'stopping'].includes(j.status))
+                .map((j) => (
+                  <div className="between project-stop" key={j.id}>
+                    <span>
+                      {statuses[j.status]} · {j.goal.slice(0, 60)}
+                    </span>
+                    <button
+                      className="btn destructive"
+                      disabled={!online || j.status === 'stopping'}
+                      onClick={() =>
+                        act({ type: 'cancel', id: j.id }, '已请求停止该任务，保留已写入的文件。')
+                      }
+                    >
+                      {j.status === 'stopping' ? '停止中…' : '立即终止'}
+                    </button>
+                  </div>
+                ))}
               <div className="inline">
                 <Clock3 />
                 {!p.interval ? '手动' : p.paused ? '周期已暂停' : '下次 ' + fmt(p.next)} ·{' '}
@@ -494,7 +514,8 @@ function Pages({ tab, nav, o, projects, jobs, events, open, act, online, talk })
                     teamFor(o.links, p).length +
                     ' 位成员'
                   : o.roles.find((r) => r.id === p.owner)?.title || 'CEO 逐级派工'}{' '}
-                · {priorityNames[p.priority ?? 1]}优先级 · {p.write ? '允许写入' : '只读'}
+                · {priorityNames[p.priority ?? 1]}优先级 · {p.write ? '允许写入' : '只读'} ·{' '}
+                {p.network === 'on' || (!p.network && network) ? '可联网' : '离线'}
               </div>
               <div className="group">
                 <button className="btn" onClick={() => open('send', { id: p.id, goal: p.goal })}>
@@ -614,6 +635,10 @@ function App() {
       const result = await response.json()
       if (!response.ok) throw Error(result.error)
       accept(result.state)
+      if (action.type === 'settings' && action.section === 'permissions')
+        modal((d) =>
+          d?.type === 'settings' ? { ...d, rev: result.state.orgs.find((r) => r.id === d.org)?.rev } : d,
+        )
       if (msg) notify(msg)
       return result.result ?? true
     } catch (e) {
@@ -663,7 +688,20 @@ function App() {
     focusChat({ org: o.id, job, actor })
     nav('chat')
   }
-  const props = { o, jobs, projects, events, open, act, notify, nav, tab, online, talk }
+  const props = {
+    network: state.settings?.network,
+    o,
+    jobs,
+    projects,
+    events,
+    open,
+    act,
+    notify,
+    nav,
+    tab,
+    online,
+    talk,
+  }
   return (
     <div className="shell" onClick={() => expand(false)}>
       <header>
@@ -739,6 +777,10 @@ function App() {
             <i />
             {online ? '服务在线' : '离线'}
           </span>
+          <Requests state={state} act={act} />
+          <IconBtn title="司南设置" onClick={() => open('settings')}>
+            <Settings />
+          </IconBtn>
           <button className="btn primary" onClick={() => open('send')}>
             <Send />
             交给 CEO
@@ -758,7 +800,12 @@ function App() {
           {tab === 'graph' ? (
             <Graph key={o.id} {...props} />
           ) : tab === 'chat' ? (
-            <Dialogue key={o.id} {...props} initial={conversation?.org === o.id ? conversation : null} />
+            <Dialogue
+              config={state.settings}
+              key={o.id}
+              {...props}
+              initial={conversation?.org === o.id ? conversation : null}
+            />
           ) : (
             <Pages key={o.id + tab} {...props} />
           )}

@@ -1,3 +1,5 @@
+import { confirmMessage } from './intent.mjs'
+import { configure, permissions, savedTemplate } from './settings.mjs'
 import { restore } from './portable.mjs'
 import { finishHandoffs } from './handoff.mjs'
 import { post, pendingReply, endOrders } from './dialogue.mjs'
@@ -112,6 +114,7 @@ function dispatch(s, o, p, goal, owner, source, opts = {}) {
     owner,
     source,
     write: p.write,
+    ...permissions(s, p),
     review: p.review,
     priority: range(opts.priority ?? p.priority ?? 1, 0, 2),
     deadline,
@@ -183,6 +186,11 @@ function project(s, o, a) {
     paused: !!a.paused,
     next: interval ? Date.now() + interval * 60000 : null,
   }
+  if (a.network !== undefined) {
+    check(['inherit', 'on', 'off'].includes(a.network), '请核对项目联网权限。')
+    if (a.network !== 'inherit') p.network = a.network
+    else if (old) delete old.network
+  }
   if (old) {
     check(old.directory === directory, '更换目录请新建项目，避免混用历史记录。')
     Object.assign(old, p)
@@ -211,6 +219,8 @@ export function followUp(s, o, j, goal, replace) {
           projectName: j.projectName,
           review: j.review,
           write: j.write,
+          networkAccess: j.networkAccess === true,
+          ask: j.ask === true,
           priority: replace ? 2 : j.priority,
           blocking: replace,
         }
@@ -239,7 +249,8 @@ export function change(s, a, models) {
   if (a.type === 'createOrg') {
     check(Object.hasOwn(templates, a.template), '请选择组织模板。')
     check(!a.definition || a.template === 'blank', '请在空白组织中配置自定义角色。')
-    const definition = a.definition === undefined ? undefined : blueprint(a.definition, models)
+    const definition =
+      a.definition === undefined ? savedTemplate(s, a.template, models) : blueprint(a.definition, models)
     const o = organization(str(a.name), a.template, models, definition)
     validateSeats(o)
     s.orgs.push(o)
@@ -260,6 +271,10 @@ export function change(s, a, models) {
     return v
   }
   switch (a.type) {
+    case 'confirmMessage':
+      return confirmMessage(s, o, a)
+    case 'settings':
+      return configure(s, o, a, models)
     case 'teamRequest':
       return post(s, { ...a, actor: executive(o).id })
     case 'roleMessage':
@@ -312,6 +327,7 @@ export function change(s, a, models) {
             job: a.job,
             actor,
             text: a.text,
+            annotations: a.annotations,
             turnId: a.turns?.[actor],
             group,
             targets: ids,
@@ -405,6 +421,7 @@ export function change(s, a, models) {
               job: a.job,
               actor: id,
               text: a.text,
+              annotations: a.annotations,
               turnId: a.turns?.[id],
             })
             Object.assign(item(item(s.jobs, a.job).dialogue, mid), { group, targets: ids })
@@ -555,16 +572,17 @@ export function change(s, a, models) {
       check(a.owner !== p.review, '复核人不能同时执行。')
       return dispatch(s, o, p, a.goal || p.goal, a.owner || p.owner, '手动', a).id
     }
+    case 'shareHistory':
     case 'study': {
-      check(
-        Array.isArray(a.threads) && a.threads.length >= 1 && a.threads.length <= 4,
-        '请选 1 到 4 条对话。',
-      )
+      check(Array.isArray(a.threads) && a.threads.length >= 1, '请至少选择一条对话。')
       const threads = a.threads.map((t) => {
         check(typeof t.id === 'string' && /^[a-f0-9-]{36}$/i.test(t.id), '对话标识无效。')
         return { id: t.id, title: str(t.title, 100) }
       })
       check(new Set(threads.map((t) => t.id)).size === threads.length, '同一对话不能重复选择。')
+      if (a.type === 'shareHistory' || a.share !== false)
+        o.sources = [...new Map([...(o.sources || []), ...threads].map((t) => [t.id, t])).values()]
+      if (a.type === 'shareHistory') break
       const last = o.lastCheck
       const j = audit(s, o, true, a.goal || '根据已选对话审议组织分工与岗位方法。')
       o.lastCheck = last

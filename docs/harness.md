@@ -2,6 +2,16 @@
 
 交给司南一个目标，首先要能核实交付结果。团队可以自己选择分工、沟通方式和岗位方法。节省时间和 token 的前提是完成用户要求、保留必要核验。
 
+## 执行中怎样接收新指令
+
+假设最高负责人已经分工，研发总监正等工程师交付。这时用户发来“用最新的远程提交核对”。等待工程师交付后才发送这句话，会让本次核验失去意义。
+
+- [Pi RPC](https://docs.pi.dev/latest/rpc-commands) 把执行中调整和下一轮追加分开。[LangGraph](https://docs.langchain.com/langsmith/double-texting) 区分排队、中断、回滚和拒绝。司南把当前指令送到正在工作的岗位，只有用户明确切换方案才进入原有的替换流程。收到普通指令不会停止整组角色。
+- [Codex App Server](https://learn.chatgpt.com/docs/app-server) 的 `turn/steer` 需要目标线程和当前轮次。活跃岗位按这两个标识送达。等待中的岗位用原任务线程启动只读轮次，不获取项目写锁。一个岗位只允许一个活跃轮次。收到回执后，实际汇报路径上的在岗执行人可以同步看到原指令。
+- 参考 [DSPy GEPA](https://github.com/stanfordnlp/dspy/blob/main/docs/docs/api/optimizers/GEPA/overview.md) 的反馈和验证方式，把收到指令、采用方法和交付成功分开记录。回执只证明接收。是否查到最新提交，还要看远程引用、提交号和复核记录。没有访问权限时要说明受阻原因。
+
+测试见 [interaction.test.mjs](../tests/interaction.test.mjs)。核对的情形包括下属尚未结束时连续发送两条要求、已完成的工作经明确转交后补派一次、旧轮次不能批准新操作，以及撤销会话授权后过滤尚未返回的查询结果。
+
 ## 哪些规则固定，哪些可以调整
 
 | 工作环节 | 司南固定检查的内容 | 团队可以优化的内容 |
