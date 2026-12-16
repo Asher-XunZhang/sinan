@@ -1,3 +1,4 @@
+import { mayCombine, contextKey } from './collaboration.mjs'
 import { item } from './domain.mjs'
 
 const stop = (summary) => ({ status: 'blocked', summary })
@@ -61,11 +62,31 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
   // asking the root to decide again. Subsequent branches use the frozen links.
   const selected = j.assignment?.team ? j.owner : null
   let remaining = 32
-  async function visit(leader, task, ancestors, branch, write, prior = [], via = '直属', conflictId) {
+  async function visit(
+    leader,
+    task,
+    ancestors,
+    branch,
+    write,
+    prior = [],
+    via = '直属',
+    conflictId,
+    single = true,
+  ) {
     const path = [...ancestors, leader.id],
       route = path.map((id) => item(roles, id).title)
-    const meta = { conflictId, branch, route, via, task, assignedBy: ancestors.at(-1) }
+    const meta = {
+      conflictId,
+      branch,
+      route,
+      via,
+      task,
+      assignedBy: ancestors.at(-1),
+      single,
+      accountable: ancestors.length > 1 ? ancestors.at(-1) : leader.id,
+    }
     const root = leader === ceo
+    const canWork = root && !selected && j.review !== 'parent' && j.review !== leader.id
     const forwarded = root && selected && selected !== ceo.id
     const allowed = forwarded
       ? [item(roles, selected)]
@@ -78,13 +99,39 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       if (leader.id === selected)
         return root ? summarize([stop('接单岗位已无可派工成员。')]) : stop('接单岗位已无可派工成员。')
       if (!root) return work()
-      if (roles.length === 1) {
+      if (roles.length === 1 || canWork) {
         const result = await work()
         return summarize([result])
       }
       return summarize([stop('没有可用的下一级成员。')])
     }
     async function summarize(results) {
+      if (!root && single && results.length === 1 && results[0].status === 'done') {
+        const current = store.read()
+        const job = item(current.jobs, j.id)
+        const org = item(current.orgs, job.org)
+        const review = job.steps.findLast(
+          (x) => x.phase === 'review' && x.branch === branch + '.1' && x.actor === leader.id,
+        )
+        if (
+          review?.jointDecision &&
+          org.rev === job.revision &&
+          contextKey(org, item(current.projects, job.project), job) === job.contextKey &&
+          mayCombine(current.jobs, job, item(roles, review.subject), leader)
+        ) {
+          store.update((s) => {
+            const r = item(s.jobs, j.id).steps.findLast(
+              (x) => x.phase === 'review' && x.branch === branch + '.1' && x.actor === leader.id,
+            )
+            r.acceptedTogether = r.jointDecision
+          })
+          return {
+            role: leader.title,
+            summary: review.jointDecision + '\n' + review.summary,
+            status: 'done',
+          }
+        }
+      }
       const delivery = results.map(brief)
       const blocked = results.some((r) => r.status !== 'done')
       const result = await stage(
@@ -126,7 +173,10 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
             (leader.id === selected
               ? '收件人选择了团队分工。请按本次要求在授权候选中派工，不能改为本人执行。'
               : root
-                ? '你接收用户目标，必须从候选的直属部门开始逐级派工，不越级。'
+                ? '你接收用户目标，按职责和历史结果选择授权范围内的交付负责人。' +
+                  (canWork
+                    ? '本人最适合且符合复核要求时可返回空 assignments 自行执行。'
+                    : '请从下列候选中派工。')
                 : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
               '先把目标转成可核验的交付标准，优先一次完成。一个岗位能完成就不拆分，确需分工时按能力、负荷、成本和依赖拆为最多四项，每项只设一位责任人。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
               'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。独立任务必须并行，after 填空数组。仅真正依赖其他同层交付时才在 after 填同层 role ID。' +
@@ -142,6 +192,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
     const parts = decision.assignments
     const problem = validate(parts, allowed)
     if (problem) return summarize([stop(problem)])
+    if (!parts.length && canWork) return summarize([await work()])
     if (!parts.length)
       return root
         ? summarize([stop('最高负责人没有下发任务。')])
@@ -176,7 +227,17 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
             ? []
             : allowed.filter((r) => !parts.some((x) => x.role === r.id) && !outgoing(r).length),
           run: (target, task, inputs, caseId) =>
-            visit(target, task, path, number, permitted, inputs, item(candidates, target.id).路径, caseId),
+            visit(
+              target,
+              task,
+              path,
+              number,
+              permitted,
+              inputs,
+              item(candidates, target.id).路径,
+              caseId,
+              single && parts.length === 1 && !caseId,
+            ),
         })
       }
       const promise = dispatch().catch((e) => ({

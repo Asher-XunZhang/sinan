@@ -1480,6 +1480,10 @@ test('two managers on separate projects share one engineer; withdrawing scoped a
     ['accept', other.id],
     ['report', ceo.id],
   ])
+  const delivery = h.state().jobs[0].cooperation.delivered[0]
+  assert.equal(delivery.owner, other.id)
+  assert.deepEqual(delivery.review, [lead.id])
+  assert.equal(delivery.joint, false)
   h.enqueue(b)
   await h.drain()
   assert.equal(h.state().jobs[0].status, 'blocked')
@@ -2649,4 +2653,147 @@ test('an executor can seek a one-use mandate at task end without obtaining a las
   assert.equal(audit?.administrator, worker.id)
   assert.equal(audit.status, 'done', audit.message)
   assert.ok(!h.org().roles.find((x) => x.id === worker.id).canManageOrg)
+})
+
+test('cooperation follows each template and imported role graph, not titles or the position of a role', async (t) => {
+  const custom = blueprint(
+    {
+      roles: [
+        { title: '茶盏', duty: '核算', parent: '木架' },
+        { title: '沙漏', duty: '接洽', parent: null },
+        { title: '木架', duty: '分配核算', parent: '沙漏' },
+      ],
+    },
+    models,
+  )
+  for (const type of ['company', 'government', 'military', 'dynasty', 'blank', 'custom']) {
+    const h = harness(t)
+    const o = organization(
+      '样本',
+      type === 'custom' ? 'blank' : type,
+      models,
+      type === 'custom' ? custom : undefined,
+    )
+    o.policy.mode = 'off'
+    h.update((s) => {
+      s.orgs = [o]
+    })
+    const root = o.roles.find((r) => !r.parent)
+    const lead = o.roles.find((r) => r.parent === root.id && o.roles.some((x) => x.parent === r.id))
+    const worker = lead ? o.roles.find((r) => r.parent === lead.id) : root
+    const id = h.act({ type: 'project', directory: h.dir, name: 'A', goal: '核对原始数据与摘要' })
+    const questions = []
+    let lateCorrection
+    h.start(async ({ phase, role, outputSchema, prompt }) => {
+      if (phase === 'dispatch')
+        return {
+          assignments: [
+            { role: role.id === root.id ? lead.id : worker.id, task: '核对原件', after: [], write: false },
+          ],
+          reason: '能力匹配',
+        }
+      if (phase === 'work')
+        return { ...done, evidence: { verified: '核对过', source: '本轮原件', gaps: '' } }
+      if (phase === 'review') {
+        questions.push([!!outputSchema.properties.acceptance, prompt])
+        if (lateCorrection)
+          h.act({
+            type: 'routingFeedback',
+            id: lateCorrection,
+            previous: '',
+            note: '复核进行时才发现前次漏项',
+            kind: 'miss',
+          })
+        return {
+          ...done,
+          checks: { mode: 'targeted', method: '对照原件', verified: '独立验证', gaps: '' },
+          acceptance: '验收完成',
+        }
+      }
+      return done
+    })
+    const next = async () => {
+      h.enqueue(id)
+      await h.drain()
+      const job = h.state().jobs[0]
+      assert.equal(job.status, 'done', type + ' ' + job.message)
+      assert.equal(job.cooperation.delivered[0].worker, worker.id)
+      assert.equal(job.cooperation.delivered[0].owner, lead?.id || root.id)
+      assert.equal(job.cooperation.reporter, root.id)
+      return job
+    }
+    const first = await next()
+    const second = await next()
+    assert.deepEqual(second.baseline.sources, [first.id])
+    if (!lead) {
+      assert.equal(second.cooperation.verified, false)
+      assert.equal(questions.length, 0)
+      assert.equal((await next()).baseline.plan, undefined)
+      continue
+    }
+    assert.equal(first.cooperation.delivered[0].joint, false)
+    assert.equal(second.cooperation.delivered[0].joint, true)
+    assert.equal(second.steps.filter((x) => x.phase === 'accept').length, 0)
+    assert.equal(second.steps.filter((x) => x.phase === 'review').length, 1)
+    h.act({ type: 'routingFeedback', id: second.id, previous: '', note: '漏掉了末列', kind: 'miss' })
+    const third = await next()
+    assert.equal(third.cooperation.delivered[0].joint, false)
+    assert.deepEqual(
+      questions.map((x) => x[0]),
+      [false, true, false],
+    )
+    assert.match(questions[2][1], /漏掉了末列/)
+    if (type === 'custom') {
+      lateCorrection = third.id
+      const fourth = await next()
+      assert.equal(questions[3][0], true)
+      assert.equal(fourth.cooperation.delivered[0].joint, false)
+      assert.ok(fourth.steps.some((s) => s.phase === 'accept'))
+    }
+  }
+})
+
+test('multiple branches and an extra audit never use a successful single delivery to bypass acceptance', async (t) => {
+  const h = harness(t)
+  const [root, lead, , other, worker, , , sibling] = h.org().roles
+  const id = h.project({ owner: 'auto' })
+  let split = false
+  h.start(async ({ role, phase, outputSchema }) => {
+    if (phase === 'dispatch') {
+      const choices =
+        role.id === root.id ? (split ? [lead, other] : [lead]) : [role.id === lead.id ? worker : sibling]
+      return {
+        assignments: choices.map((r) => ({ role: r.id, task: r.title, after: [], write: false })),
+        reason: '分工',
+      }
+    }
+    if (phase === 'work') return { ...done, evidence: { verified: '检查原件', source: '原件', gaps: '' } }
+    if (phase === 'review') {
+      assert.equal(outputSchema.properties.acceptance, undefined)
+      return {
+        ...done,
+        checks: { mode: 'full', method: '核对', verified: '通过', gaps: '' },
+        acceptance: '无视门槛',
+      }
+    }
+    return done
+  })
+  for (const i of [0, 1, 2]) {
+    split = i === 1
+    if (i === 2)
+      h.update((s) => {
+        s.orgs[0].links.push({ id: 'check', source: other.id, target: worker.id, kind: 'audit' })
+      })
+    h.enqueue(id)
+    await h.drain()
+    const j = h.state().jobs[0]
+    assert.equal(
+      j.status,
+      'done',
+      JSON.stringify([i, j.message, j.steps.map((s) => [s.phase, s.role, s.summary])]),
+    )
+    assert.ok(j.steps.some((x) => x.phase === 'accept' && x.actor === lead.id))
+    assert.equal(j.cooperation.delivered.length, split ? 2 : 1)
+    if (i === 2) assert.ok(j.steps.some((x) => x.phase === 'inspect' && x.actor === other.id))
+  }
 })

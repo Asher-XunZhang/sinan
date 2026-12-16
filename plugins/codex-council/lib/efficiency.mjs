@@ -185,3 +185,30 @@ export function preferEfficient(list, history, role) {
   }
   return list
 }
+
+// Late corrections are read from the source job. A removed task or retracted
+// comment leaves no hidden positive/negative vote in an organization counter.
+export function cooperationOutcome(j) {
+  const c = j.cooperation
+  if (c.missed || c.external) return 'unknown'
+  const kind = j.routingFeedback?.kind
+  if (['miss', 'unnecessary', 'route'].includes(kind)) return 'corrected'
+  if (c.rework) return 'rework'
+  if (j.status !== 'done') return 'blocked'
+  if (j.routingFeedback && kind !== 'verified') return 'unknown'
+  return c.verified || kind === 'verified' ? 'passed' : 'unknown'
+}
+
+// The comparison is prospective: only count a match if the plan existed at
+// claim time. Late corrections still affect the verdict on that match.
+export function followThrough(jobs) {
+  const tested = jobs.filter((j) => j.baseline?.plan && j.cooperation?.plan === j.baseline.plan)
+  const counts = { tested: tested.length, passed: 0, unknown: 0, issues: 0 }
+  for (const j of tested) {
+    const result = cooperationOutcome(j)
+    if (result === 'passed') counts.passed++
+    else if (result === 'unknown') counts.unknown++
+    else counts.issues++
+  }
+  return counts
+}

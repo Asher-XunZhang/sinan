@@ -1,3 +1,4 @@
+import { comparable, lostOrders } from './collaboration.mjs'
 import { personal } from './methodology.mjs'
 import { tokenReview, actions, stageUsage, preferEfficient } from './efficiency.mjs'
 import { uid } from './templates.mjs'
@@ -47,6 +48,7 @@ export function dispatchMemory(s, o, r, j) {
   // finish() discards the role snapshot. Use the matching book edition;
   // a legacy decision can only be replayed under its original roster revision.
   const history = new Set(bookFor(o, r)?.history.map((row) => row.job))
+  const matches = new Set(comparable(s.jobs, j))
   const past = s.jobs
     .filter(
       (x) =>
@@ -54,6 +56,7 @@ export function dispatchMemory(s, o, r, j) {
         x.project === j.project &&
         x.kind === 'work' &&
         x.id !== j.id &&
+        (!j.contextKey || !x.contextKey || matches.has(x)) &&
         ['done', 'blocked'].includes(x.status) &&
         (history.has(x.id) || (x.revision !== undefined && x.revision === o.rev)) &&
         (x.assignment?.from === r.id || x.steps.some((t) => t.actor === r.id && t.phase === 'dispatch')),
@@ -194,7 +197,7 @@ export const focus = {
   propose: '组织调整的证据、人数依据和后续可验证的效果',
   vote: '独立审议依据、盲点和反例',
 }
-export function coaching(memory, phase, loaded) {
+export function coaching(memory, phase) {
   return (
     '\n本轮只完成' +
     focus[phase] +
@@ -208,9 +211,7 @@ export function coaching(memory, phase, loaded) {
     (phase === 'review' ? '若执行人实际复用的方法通用、无项目细节且证据充分，portable 才填 true。' : '') +
     (!memory.methods.length && !memory.feedback?.length && !memory.traces?.length
       ? ''
-      : loaded
-        ? '方法与反馈见本阶段上一轮。'
-        : '本阶段方法与反馈 ' + JSON.stringify(memory))
+      : '本阶段方法与反馈 ' + JSON.stringify(memory))
   )
 }
 
@@ -345,6 +346,8 @@ export function reflectionGroups(s, j, status) {
           ).strategy
         ],
       feedback: followUp(s, { ...j, status }, step),
+      ...(step.checks ? { 核验: step.checks } : {}),
+      ...(step.acceptedTogether ? { 同轮验收: step.acceptedTogether } : {}),
       used: step.usedMethod?.id || '',
       offered: step.offered,
       rework: step.phase === 'work' && step.attempt === 2,
@@ -445,6 +448,12 @@ export function reflectionPrompt(j, status, steps) {
     'usage 是本机根据可比任务生成的复盘提示。economy 用一句话写下次省去哪项重复工作和必须保留的核验，不复述用量数字。若受阻或返工，先写防止再犯的动作。无用量或任务难度不同，不声称节省。建议不含业务数据。' +
     (steps.some((x) => x.phase === 'dispatch')
       ? '派工复盘请区分结果正确和分工合理。对照实际执行、复核、汇报、返工和用户反馈，判断哪些环节重复或缺失。比较直接交付和由团队分工的适用条件，记录职责和反例，不记固定人名、岗位名或固定路径。尚未尝试的替代做法仅作为待验证假设。'
+      : '') +
+    (lostOrders(j).length
+      ? '存在未确认送达的指令，先核对交接，不能把未获知的新要求归咎于执行人或复核人。'
+      : '') +
+    (steps.some((x) => x.phase === 'review')
+      ? '结合实际发现、未覆盖项、返工依据与验收意见，总结检查方法的适用范围。区分漏检、误退与发现真实错误，不能从无退回推断准确。'
       : '') +
     '首次遇到可复现且可迁移的做法，用 when、how、verify 表达条件、做法和验收标准。已有方法无需修改时不要重复新增。确有证据修订才在 revise 填本步骤 offered 中的方法 ID，并提供完整新版。无需修订留空。无新方法时三个字段全留空。不要把客户、路径、项目标识和业务数据记入方法。' +
     'avoid 写清不适用情形或容易误用的相近任务，无依据则留空。环境或依赖受阻只记录前置条件，不能把未执行的做法当成方法。' +
@@ -725,13 +734,16 @@ export function learn(s, j) {
               !j.steps.some((x) => x.phase === 'work' && x.attempt === 2) &&
               j.steps.some((x) => x.phase === 'work' && x.at >= step.at && x.status === 'done') &&
               !j.dialogue?.some((m) => m.broadcast === step.request && m.status === 'unknown')))
-        const grade = external
-          ? 'unconfirmed'
-          : outcome === 'blocked' || (route && blockers.some((x) => x.blockedBy === 'delivery'))
-            ? 'failed'
-            : eligible
-              ? 'passed'
-              : 'unconfirmed'
+        const grade =
+          external ||
+          (!!j.cooperation?.missed &&
+            ['work', 'review', 'dispatch', 'delegate', 'accept'].includes(step.phase))
+            ? 'unconfirmed'
+            : outcome === 'blocked' || (route && blockers.some((x) => x.blockedBy === 'delivery'))
+              ? 'failed'
+              : eligible
+                ? 'passed'
+                : 'unconfirmed'
         const score = scores.get(key) || { book, c: reused, grade: 'passed', portable: true, rows: [] }
         // Count one result per method and job. A successful sibling cannot mask a rejected delivery.
         if (grade === 'failed' || score.grade === 'passed') score.grade = grade

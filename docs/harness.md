@@ -2,7 +2,13 @@
 
 交给司南一个目标，首先要能核实交付结果。团队可以自己选择分工、沟通方式和岗位方法。节省时间和 token 的前提是完成用户要求、保留必要核验。
 
-## 新对话与新任务如何分开
+## 如何从对话发起和跟进工作
+
+[Telegram 的置顶栏](https://telegram.org/blog/pinned-messages-locations-playlists)把检索入口放在聊天顶部，[Slack 的会话标签](https://slack.com/help/articles/32562841868307-Add-and-manage-tabs-in-channels-and-direct-messages)把消息和相关资料分开呈现。司南在聊天标题下单列当前任务，点开才显示分工和结果。输入框只处理消息。按照 [Apple 的反馈指南](https://developer.apple.com/design/human-interface-guidelines/feedback)，回执区分待确认、已派工和已完成。界面验收覆盖原对话续办、回复后重新编辑、宽窄窗口展开和再次发消息的实际收件任务。
+
+同一段对话可以先讨论再执行。明确要求执行且未选项目时由用户在确认框选项目。已结束的项目工作只沿用同组织、同项目、同目录的目标，派工和确认时按照当前授权检查。新任务首次向岗位提供有限的原目标和汇报作为背景，旧指令没有执行效力。不会自动重放旧消息。撤回授权不会删除已经产生的回复。
+
+历史检索按相关度排序，同分时优先较新的轮次。参考 [Claude 的引用设计](https://platform.claude.com/docs/en/build-with-claude/citations)，角色返回检索编号，由司南核对本次检索命中和当前授权，再展示会话标题、时间和轮次。来源存在不保证推断正确。预约回执、实测记录和当前可用性要分别核对。
 
 在角色对话里向主管提交技术核验任务，过去会把主管直接写成执行人。参考 [OpenAI Agents SDK 的交接设计](https://openai.github.io/openai-agents-python/handoffs/)，司南先根据项目成员、复核分工和有效管理关系列出候选岗位。收件人根据职责，在原有的意图判断中一并给出执行岗位和理由。候选信息增加输入长度，但不为选人单独调用模型。创建任务或确认执行时重新检查授权。判断结果可能受岗位描述影响，可从任务记录核对实际分工。
 

@@ -1,5 +1,10 @@
 import React from 'react'
-import { stageUsage, tokenBreakdown } from '../plugins/codex-council/lib/efficiency.mjs'
+import {
+  stageUsage,
+  tokenBreakdown,
+  cooperationOutcome,
+  followThrough,
+} from '../plugins/codex-council/lib/efficiency.mjs'
 import { phases } from './common'
 import './usage.css'
 
@@ -26,6 +31,105 @@ function Stages({ title, stages }) {
   )
 }
 
+const scopes = { full: '全面复核', targeted: '针对性复核', other: '独立复核' }
+function Cooperation({ job, jobs }) {
+  const c = job.cooperation
+  const b = job.baseline
+  const names = new Map(job.steps.map((x) => [x.actor, x.role]))
+  const past = jobs.filter(
+    (x) => x.org === job.org && x.project === job.project && x.cooperation && b?.sources.includes(x.id),
+  )
+  const trials = followThrough([...past, job])
+  const count = (fn) => past.filter(fn).length
+  const reused = job.steps.reduce((n, x) => n + (x.contextReuse?.chars || 0), 0)
+  const metered = job.steps.filter((x) => !x.advisory && x.usage)
+  const sum = (k) => number(metered.reduce((n, x) => n + x.usage[k], 0))
+  const corrected = (x) => ['route', 'miss', 'unnecessary'].includes(x.routingFeedback?.kind)
+  return (
+    <details className="local-usage cooperation">
+      <summary>
+        协作记录 · {c.delivered.length} 项交付{c.delivered.some((d) => d.joint) ? ' · 同轮验收' : ''}
+      </summary>
+      {c.delivered.map((d) => (
+        <section key={d.branch}>
+          <b>
+            {names.get(d.owner)}负责 · {names.get(d.worker)}执行
+          </b>
+          <div>
+            {d.review.length
+              ? '独立复核 · ' + d.review.map((id) => names.get(id)).join('、')
+              : '无独立复核记录'}
+            {d.providers.length ? ' · 其他参与者 ' + d.providers.map((id) => names.get(id)).join('、') : ''}
+          </div>
+          {job.steps
+            .filter((x) => x.branch === d.branch && x.phase === 'work' && x.evidence)
+            .map((x, i) => (
+              <div key={i}>
+                <b>{x.attempt === 2 ? '返工后交付' : '交付证据'}</b> {x.evidence.source}
+                {x.evidence.verified && <div>已核实 · {x.evidence.verified}</div>}
+                {x.evidence.gaps && <div>未覆盖 · {x.evidence.gaps}</div>}
+              </div>
+            ))}
+          {job.steps
+            .filter((x) => x.branch === d.branch && x.phase === 'review' && x.checks)
+            .map((x, i) => (
+              <div key={i}>
+                <b>
+                  {scopes[x.checks.mode] || '核验'} · {x.role}
+                  {x.returnForCorrection ? ' · 退回' : x.status === 'blocked' ? ' · 受阻' : ''}
+                </b>{' '}
+                {x.checks.method}
+                {x.checks.verified && <div>依据 · {x.checks.verified}</div>}
+                {x.checks.gaps && <div>未覆盖 · {x.checks.gaps}</div>}
+                {x.acceptedTogether && <div>同轮验收 · {x.acceptedTogether}</div>}
+              </div>
+            ))}
+        </section>
+      ))}
+      <section>
+        {c.reporter && <div>{names.get(c.reporter)}汇报</div>}
+        <div>
+          派工与转交 {c.coordination} 次 · 复核退回后返工 {c.reviewReturns} 次
+          {c.maxAckMs != null ? ' · 指令最慢送达 ' + number(c.maxAckMs) + ' 毫秒' : ''}
+        </div>
+        {!!c.missed && <div>{c.missed} 条指令或知会未确认落实，暂不评价协作效果。</div>}
+        {c.external && <div>有环境或外部依赖阻碍，暂不评价协作效果。</div>}
+        {past.length ? (
+          <>
+            <div>
+              此前 {past.length} 项相近任务中，
+              {count((x) => x.cooperation.verified && cooperationOutcome(x) === 'passed')}{' '}
+              项一次交付并通过独立复核，{count(corrected)} 项收到纠正。
+            </div>
+            {trials.tested > 0 && (
+              <div>
+                含本次在内，共 {trials.tested} 项沿用派工前已有的参考方案。一次通过 {trials.passed}{' '}
+                项，有返工、纠正或受阻 {trials.issues} 项，待核实 {trials.unknown} 项。
+              </div>
+            )}
+            {b.plan && (
+              <div>
+                派工前的参考方案有 {b.wins} 项通过记录。本次
+                {b.plan === c.plan ? '采用相同分工与复核方式' : '采用了其他安排'}。
+              </div>
+            )}
+          </>
+        ) : (
+          <div>暂无可对照的同类任务。</div>
+        )}
+        {reused > 0 && <div>同一会话少发送 {number(reused)} 个背景字符，未折算为 token。</div>}
+        {!!metered.length && (
+          <div>
+            有明细的 {metered.length} 个执行阶段共输入 {sum('input')} tokens，其中缓存 {sum('cached')}
+            ，非缓存 {number(metered.reduce((n, x) => n + x.usage.input - x.usage.cached, 0))}。
+          </div>
+        )}
+      </section>
+      <small>仅对照本组织同项目、职责和权限匹配的记录。复核通过不代表零遗漏。</small>
+    </details>
+  )
+}
+
 // Render directly from the board. Never send these rows through the model-backed brief editor.
 export function Usage({ job, jobs }) {
   if (!['done', 'blocked'].includes(job.status)) return null
@@ -34,9 +138,10 @@ export function Usage({ job, jobs }) {
   const { stages, total, complete } = stageUsage(job)
   const recent = !work && tokenBreakdown(jobs, job.org, job.started || job.created)
   const t = job.timing
-  if (!total && !recent && !t) return null
+  if (!total && !recent && !t && !job.cooperation) return null
   return (
     <>
+      {job.cooperation && <Cooperation job={job} jobs={jobs} />}
       {t && (
         <details className="local-usage">
           <summary>

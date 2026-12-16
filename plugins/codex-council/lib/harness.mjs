@@ -45,6 +45,7 @@ export function deliveryIssue(j) {
           actor === work.actor ||
           entry?.status !== 'done' ||
           !entry.summary?.trim() ||
+          (entry.checks && (!entry.checks.method || !entry.checks.verified)) ||
           entry.returnForCorrection
         )
           return role.title + '的最终交付缺少有效的' + label + '记录。'

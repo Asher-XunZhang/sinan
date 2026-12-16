@@ -68,6 +68,11 @@ test('a positive executive report cannot replace independent checks on the final
   assert.match(deliveryIssue(job), /监督审计/)
   job.steps.splice(-1, 0, step('inspect', 'auditor'))
   assert.equal(deliveryIssue(job), undefined)
+  const latest = job.steps.findLast((s) => s.phase === 'review')
+  latest.checks = { mode: 'targeted', method: '检查变更', verified: '' }
+  assert.match(deliveryIssue(job), /技术复核/)
+  latest.checks.verified = '已对照新版原始清单'
+  assert.equal(deliveryIssue(job), undefined)
   job.review = 'engineer'
   assert.match(deliveryIssue(job), /技术复核/)
   job.review = 'none'

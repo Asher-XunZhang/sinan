@@ -313,6 +313,51 @@ test('history search goes past old page and selection limits, excludes tools, an
   wait.resolve(rows)
   assert.deepEqual(JSON.parse((await promise).contentItems[0].text).matches, [])
 })
+test('history distinguishes dated resource records and cites only authorized results from this call', async () => {
+  const h = setup()
+  const threads = ['续期回执', '上机记录'].map((title) => ({ id: randomUUID(), title }))
+  h.act({ type: 'shareHistory', threads })
+  const open = (fn) =>
+    fn(async (_, { threadId }) => ({
+      data: [
+        {
+          id: randomUUID(),
+          status: 'completed',
+          startedAt: threadId === threads[0].id ? 1000 : 2000,
+          items: [
+            {
+              type: 'userMessage',
+              content: [{ type: 'text', text: '账号：\n```\nprivate-credential\n```' }],
+            },
+            { type: 'agentMessage', text: '主机 192.0.2.8' },
+          ],
+        },
+      ],
+    }))
+  const access = historyAccess(h, h.org().id, null, (opts) => readHistory(opts, undefined, open))
+  const response = await access.call({ tool: access.tool.name, arguments: { query: '主机', offset: 0 } })
+  const { matches } = JSON.parse(response.contentItems[0].text)
+  assert.deepEqual(
+    matches.map((r) => r.at),
+    [2000000, 1000000],
+  )
+  assert.match(matches[0].text, /192\.0\.2\.8/)
+  assert.doesNotMatch(matches[0].text, /private-credential/)
+  const a = { type: 'roleMessage', org: h.org().id, actor: h.chief.id, text: '请核对上次的主机' }
+  const id = h.act(a)
+  h.update((s) => {
+    s.orgs[0].sources = [threads[1]]
+    applyRoleReply(
+      s,
+      a,
+      id,
+      { route: 'answer', answer: '见记录', historyKeys: ['R1', 'R1', 'R2', 'R999'] },
+      undefined,
+      access.references,
+    )
+  })
+  assert.deepEqual(h.org().dialogue.at(-1).historySources, [access.references.get('R1')])
+})
 test('login notification must match and the account view never returns tokens', async () => {
   let callback
   const service = accounts(async (fn, signal, opts) => {
@@ -356,6 +401,119 @@ test('the project editor and permission panel enforce a single write grant and p
   assert.throws(() => changeWrite(1, false), /任务结束/)
   assert.equal(h.job().write, true)
   assert.equal(project().write, true)
+})
+
+test('a completed conversation can schedule exactly one successor with current project permissions', async () => {
+  const h = setup(),
+    job = h.start()
+  h.update((s) => finish(s, job, 'done'))
+  const original = h.job()
+  h.act({ type: 'project', ...h.read().projects[0], write: false, network: 'off' })
+  const a = {
+    type: 'roleMessage',
+    org: h.org().id,
+    actor: h.chief.id,
+    job,
+    text: '现在请继续实施该功能，先验证测试样例，再给出验收依据。',
+  }
+  let ticks = 0
+  const output = {
+    route: 'assign',
+    delivery: 'team',
+    reason: '专业组负责分工复核',
+    assignee: h.tech.id,
+    evidence: a.text,
+  }
+  const pool = questions(
+    h,
+    process.cwd(),
+    () => ({
+      async run({ outputSchema }) {
+        assert.ok(outputSchema.properties.route.enum.includes('assign'))
+        assert.ok(!outputSchema.properties.route.enum.includes('direct'))
+        return output
+      },
+      close: async () => {},
+    }),
+    {
+      tick() {
+        ticks++
+      },
+    },
+  )
+  const id = h.act(a)
+  await pool.ask(a, id)
+  const [next, prev] = h.read().jobs
+  assert.equal(ticks, 1)
+  assert.equal(prev.status, 'done')
+  assert.equal(prev.ended, original.ended)
+  assert.deepEqual(prev.steps, original.steps)
+  assert.equal(prev.dialogue.at(-1).next, next.id)
+  assert.equal(next.followUp, job)
+  assert.equal(next.originMessage, id)
+  assert.equal(next.owner, h.tech.id)
+  assert.equal(next.assignment.team, true)
+  assert.equal(next.goal, a.text)
+  assert.equal(next.project, h.project)
+  assert.equal(next.write, false)
+  assert.equal(next.networkAccess, false)
+  h.update((s) => applyRoleReply(s, a, id, output))
+  assert.equal(h.read().jobs.length, 2)
+})
+
+test('history answers, stale live messages and unavailable projects cannot open a new job', () => {
+  const h = setup(),
+    job = h.start()
+  h.update((s) => finish(s, job, 'blocked'))
+  const a = { type: 'roleMessage', org: h.org().id, actor: h.ops.id, job, text: '是否需要改动？' }
+  const id = h.act(a)
+  h.update((s) =>
+    applyRoleReply(s, a, id, { route: 'assign', evidence: a.text, assignee: h.worker.id, reason: '测试' }),
+  )
+  assert.equal(h.job().dialogue.at(-1).route, 'answer')
+  for (const input of [{ followUp: false }, { group: 'batch', targets: [h.ops.id] }, {}]) {
+    if (!Object.keys(input).length) h.update((s) => (s.projects[0].directory += '/other'))
+    h.act({ ...a, ...input })
+    const m = h.job().dialogue.at(-1)
+    assert.equal(m.project, undefined)
+    assert.deepEqual(roleRequest(h.read(), h.org(), h.job(), m, {}).outputSchema.properties.route.enum, [
+      'answer',
+    ])
+  }
+  assert.equal(h.read().jobs.length, 1)
+})
+
+test('a free chat asks for the project and a confirmed follow-up cannot change project underfoot', () => {
+  const h = setup()
+  const a = { type: 'roleMessage', org: h.org().id, actor: h.ops.id, text: '安排开发人员验证这份交付。' }
+  const id = h.act(a)
+  const out = {
+    route: 'confirm',
+    questions: [],
+    answer: '请选择项目',
+    assignee: h.tech.id,
+    reason: '负责项目交付',
+    delivery: 'team',
+  }
+  h.update((s) => applyRoleReply(s, a, id, out))
+  assert.equal(h.read().jobs.length, 0)
+  assert.throws(() => h.act({ type: 'confirmMessage', id, allow: true }))
+  h.act({ type: 'confirmMessage', id, project: h.project, allow: true })
+  const job = h.job().id
+  h.update((s) => {
+    claim(s, job)
+    finish(s, job, 'done')
+  })
+  const b = { ...a, job, text: '先向我确认后再继续', followUp: h.project }
+  const mid = h.act(b)
+  h.update((s) => applyRoleReply(s, b, mid, out))
+  assert.equal(h.job().dialogue.at(-1).status, 'confirming')
+  h.update((s) => (s.projects[0].directory += '/changed'))
+  assert.throws(
+    () => h.act({ type: 'confirmMessage', id: mid, job, allow: true, project: h.project }),
+    /原项目/,
+  )
+  assert.equal(h.read().jobs.length, 1)
 })
 
 test('a blocked job is terminal and a stop request cannot become a new assignment', () => {

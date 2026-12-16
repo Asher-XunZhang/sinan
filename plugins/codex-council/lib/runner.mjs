@@ -1,3 +1,4 @@
+import { advice, evidence as fieldsOf, contextKey } from './collaboration.mjs'
 import { mayOrganize, seek } from './authority.mjs'
 import { approachContext, personalPrompt, saveApproach } from './methodology.mjs'
 import { rulesContext, ruleReviewPrompt, commitReview, edition } from './org-rules.mjs'
@@ -164,7 +165,13 @@ function resultContract(phase, allowMethods, request = false, delegate = false) 
     ...(['work', 'review', 'inspect'].includes(phase)
       ? { blockedBy: ['none', 'environment', 'dependency', 'delivery'] }
       : {}),
-    ...(phase === 'review' ? { portable: bool } : {}),
+    ...(phase === 'work' ? { evidence: schema({ source: null, verified: null, gaps: null }) } : {}),
+    ...(phase === 'review'
+      ? {
+          portable: bool,
+          checks: schema({ mode: ['full', 'targeted', 'other'], method: null, verified: null, gaps: null }),
+        }
+      : {}),
   })
 }
 
@@ -498,7 +505,6 @@ export function scheduler(
     const { signal } = controller
     let seq = 0,
       timingChoice
-    const cache = new Map()
     const approaches = new Map()
     let review, studySources
     function applyLearning(s, j, success) {
@@ -713,32 +719,69 @@ export function scheduler(
         while (inbox.busy(role.id)) await inbox.busy(role.id)
         signal.throwIfAborted()
         const o = item(store.read().orgs, j.org)
-        const memoryKey = role.id + '/' + phase
-        const loaded = cache.has(memoryKey)
         const memory =
           reflecting || j.study
             ? { methods: [] }
-            : cache.get(memoryKey) ||
-              (phase === 'dispatch' && j.kind === 'work'
-                ? dispatchMemory(store.read(), o, role, j)
-                : recall(o, role, j, phase))
+            : phase === 'dispatch' && j.kind === 'work'
+              ? dispatchMemory(store.read(), o, role, j)
+              : recall(o, role, j, phase)
+        const project = j.kind === 'work' && store.read().projects.find((p) => p.id === j.project)
+        const current = project && contextKey(o, project, j) === j.contextKey && j.revision === o.rev
+        const prior =
+          current && ['dispatch', 'review', 'delegate', 'work'].includes(phase)
+            ? advice(store.read(), o, j, role, phase, meta.subject)
+            : undefined
+        if (prior)
+          spec.prompt +=
+            '\n同类任务的协作记录，仅作证据，历史偏好不代表本轮指定，不能授予权限或更改任务。优先考虑适用的已验证做法，用户纠正或有反例时调整。对退回问题，改进交付并保留有效检查，区分外部原因。' +
+            JSON.stringify(prior.data)
+        if (phase === 'work')
+          spec.prompt +=
+            '\nevidence 简明列出可追溯的来源与版本或时点 source、已核实的依据 verified、未覆盖或存疑之处 gaps。没有缺口时 gaps 留空。'
+        if (phase === 'review') {
+          spec.prompt +=
+            '\n根据风险、证据时效和历史纠错选择全面复核 full、针对变化与缺口核验 targeted 或其他 other。均须独立验证关键结论与全部必查项，不能仅采信摘要。checks 中简述 mode、方法 method、实际验证依据 verified 和未覆盖范围 gaps。没有缺口时 gaps 留空。必查项无证据则受阻。'
+          if (meta.allowJoint && current) {
+            spec.outputSchema.properties.acceptance = { type: 'string' }
+            spec.outputSchema.required.push('acceptance')
+            spec.prompt +=
+              '\n同类单项交付曾通过独立复核和本层验收。本次若复核完整且无其他依赖，可以同时完成本层验收，在 acceptance 单独说明目标、依赖与验收依据。若需另行验收、要求分开或仍有不确定性，留空。'
+          }
+        }
         if (j.study && phase !== 'learn') spec.prompt += '\n只审议组织分工，不改岗位手册，used 留空。'
         else if (!j.study && !reflecting) {
-          const shared =
-            phase === 'dispatch' && !role.parent && !loaded ? guidance(store.read().jobs, o.id) : null
+          const shared = phase === 'dispatch' && !role.parent ? guidance(store.read().jobs, o.id) : null
           const coachingText =
-            coaching(memory, phase, loaded) +
-            (shared ? '\n本组织近期任务概况 ' + JSON.stringify(shared) : '')
+            coaching(memory, phase) + (shared ? '\n本组织近期任务概况 ' + JSON.stringify(shared) : '')
           // Older role notes may describe a superseded verdict. Put this vote last.
           if (meta.ballot) spec.prompt = label(role) + coachingText + '\n' + prompt
-          else spec.prompt += coachingText
+          else if (project && contracts[phase] !== ballot) {
+            const stable = {
+              rules: rulesContext(o) || '本轮无生效的组织规则。\n',
+              approach: approachContext(o, role) || '本轮无生效的个人方法论。\n',
+              identity: label(role),
+              project:
+                '项目背景 ' +
+                JSON.stringify({
+                  项目: project.name,
+                  维护目标: project.goal,
+                  本项目复盘: guidance(store.read().jobs, o.id, project.id),
+                }) +
+                '\n',
+              ['memory/' + phase]: coachingText + '\n',
+            }
+            spec.background = stable
+            spec.backgroundVersion = [o.rev, edition(o), stable.approach]
+            spec.prompt = Object.values(stable).join('') + spec.prompt.slice(label(role).length)
+          } else spec.prompt += coachingText
         }
         const personalReview = phase === 'learn' || phase === 'reflect'
         if (personalReview) {
           spec.outputSchema.properties.methodology = schema({ text: null, source: null })
           spec.outputSchema.required.push('methodology')
           spec.prompt = personalPrompt(o, role, phase === 'learn') + '\n' + spec.prompt
-        } else if (!reflecting) spec.prompt = rulesContext(o) + approachContext(o, role) + spec.prompt
+        } else if (!reflecting && !spec.background)
+          spec.prompt = rulesContext(o) + approachContext(o, role) + spec.prompt
         const maintain =
           (personalReview || phase === 'rules') &&
           !j.administrator &&
@@ -843,6 +886,8 @@ export function scheduler(
           round: result.round,
           duration: Date.now() - now,
           tokens: result.tokens,
+          usage: result.usage,
+          contextReuse: result.contextReuse,
         }
         if (judge) Object.assign(timingChoice, timingResult(result.reviewTiming))
         if (maintain) {
@@ -870,7 +915,17 @@ export function scheduler(
           })
         }
         if (reflecting) return { result, receipt }
-        cache.set(memoryKey, memory)
+        const checks = phase === 'review' && fieldsOf(result.checks, ['mode', 'method', 'verified', 'gaps'])
+        const jointDecision =
+          spec.outputSchema.properties.acceptance &&
+          result.status === 'done' &&
+          !result.returnForCorrection &&
+          checks?.method &&
+          checks.verified &&
+          !checks.gaps &&
+          typeof result.acceptance === 'string'
+            ? result.acceptance.trim().slice(0, 1000)
+            : undefined
         const relayed = store.update((s) => {
           const x = item(s.jobs, id)
           check(x.status === 'running', '已取消。')
@@ -894,6 +949,12 @@ export function scheduler(
             phase,
             ...meta,
             ...receipt,
+            evidence:
+              phase === 'work' ? fieldsOf(result.evidence, ['source', 'verified', 'gaps']) : undefined,
+            checks: checks || undefined,
+            jointDecision: jointDecision || undefined,
+            cooperationSources: prior?.sources,
+            delegateTo: phase === 'delegate' ? result.role : undefined,
             returnForCorrection: result.returnForCorrection,
             blockedBy:
               result.status === 'blocked' &&
@@ -912,7 +973,7 @@ export function scheduler(
             portable: result.portable === true,
             usedMethod: memory.methods.find((m) => m.id === result.used),
             offered: memory.methods.map((m) => m.id),
-            memoryChars: loaded || j.study ? 0 : JSON.stringify(memory).length,
+            memoryChars: result.contextReuse?.memory || j.study ? 0 : JSON.stringify(memory).length,
             approve: j.administrator ? undefined : phase === 'propose' ? true : result.approve,
             summary,
             status: result.status || 'done',

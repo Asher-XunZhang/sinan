@@ -2,6 +2,7 @@ import { assessConversation, consider, commitConversation } from './evolution.mj
 import { approachContext } from './methodology.mjs'
 import { edition, rulesContext } from './org-rules.mjs'
 import { historyAccess } from './history.mjs'
+import { continuationProject } from './relations.mjs'
 import { annotated, annotations, needsConfirmation } from './annotations.mjs'
 import { roleRequest, applyRoleReply, intakeMemory } from './intent.mjs'
 import { streamsFor } from './replies.mjs'
@@ -81,6 +82,9 @@ export function post(s, a) {
     const live = j?.live?.find((x) => x.actor === role.id)
     check(!a.turnId || a.turnId === live?.turnId, '角色轮次已变化，请核对进度。')
     const active = !!j && ['running', 'queued'].includes(j.status) && !j.outcome
+    const follow =
+      !a.group && !a.targets && a.followUp !== false && continuationProject(o, j, role.id, s.projects)
+    if (a.followUp) check(follow && follow.id === a.followUp, '原项目或任务状态已变化，请重新核对。')
     if (a.project)
       check(
         !active && !a.group && s.projects.some((x) => x.id === a.project && x.org === o.id),
@@ -89,7 +93,8 @@ export function post(s, a) {
     Object.assign(m, {
       active,
       expectedTurn: live?.turnId,
-      project: a.project,
+      project: a.project || follow?.id,
+      followUp: follow && (!a.project || a.project === follow.id) ? j.id : undefined,
       group: a.group,
       targets: a.targets,
     })
@@ -222,14 +227,8 @@ export function questions(store, root, open = taskSessions, queue) {
       question.text
     const memory = team && j.kind === 'work' ? responseMemory(o, j, question.text) : { methods: [] }
     const routing = a.type === 'roleMessage' ? intakeMemory(state, o, question) : undefined
-    const pool = open(
-      { id, study: true },
-      root,
-      undefined,
-      undefined,
-      controller.signal,
-      historyAccess(store, o.id),
-    )
+    const access = historyAccess(store, o.id)
+    const pool = open({ id, study: true }, root, undefined, undefined, controller.signal, access)
     let result
     try {
       const conversational = team || a.type === 'roleMessage'
@@ -301,7 +300,7 @@ export function questions(store, root, open = taskSessions, queue) {
       }
       if (a.type === 'roleMessage') {
         controller.signal.throwIfAborted()
-        const applied = store.update((s) => applyRoleReply(s, a, id, output, routing))
+        const applied = store.update((s) => applyRoleReply(s, a, id, output, routing, access?.references))
         if (applied?.direct) queue.deliver(a.job, a.actor)
         if (applied?.next) queue.tick()
         return

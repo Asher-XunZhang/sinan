@@ -1,7 +1,7 @@
 import { Picker } from './picker'
 import { createPortal } from 'react-dom'
 import React, { useState } from 'react'
-import { executors } from '../plugins/codex-council/lib/relations.mjs'
+import { executors, teamCandidates } from '../plugins/codex-council/lib/relations.mjs'
 import { Modal } from './common'
 import { MessageSquareWarning } from 'lucide-react'
 const titles = {
@@ -183,8 +183,10 @@ export function Requests({ state, act }) {
             key={x.id}
             projects={
               x.kind === 'business' && !x.active
-                ? state.projects.filter((p) =>
-                    executors(o, p).some((r) => r.id === (x.assignment?.to || x.actor)),
+                ? state.projects.filter(
+                    (p) =>
+                      executors(o, p).some((r) => r.id === (x.assignment?.to || x.actor)) &&
+                      (!x.assignment?.team || teamCandidates(o, p, x.assignment.to).length),
                   )
                 : []
             }

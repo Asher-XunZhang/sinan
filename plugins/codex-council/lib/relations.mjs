@@ -129,6 +129,19 @@ export function executors(o, p, now = Date.now()) {
           ))),
   )
 }
+// The original project is a destination, never an authorization snapshot.
+export function continuationProject(o, j, actor, projects) {
+  if (
+    j?.kind !== 'work' ||
+    j.org !== o.id ||
+    !['done', 'blocked', 'failed', 'canceled'].includes(j.status) ||
+    !o.roles.some((r) => r.id === actor)
+  )
+    return
+  const project = projects.find((p) => p.id === j.project && p.directory === j.directory)
+  if (executors(o, project).length) return project
+}
+
 // An explicitly managed project already has its own scheduler. Never widen
 // its member list through the conversation intake.
 export function teamCandidates(o, p, lead, now = Date.now()) {

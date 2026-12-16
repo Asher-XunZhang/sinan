@@ -119,6 +119,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             finish(p.threadId, {
               route: 'answer',
               answer: '命中 ' + hits.length + ' 条授权会话',
+              historyKeys: [hits[0].key, hits[0].key, 'R999'],
               evidence: '',
             })
           },
@@ -129,13 +130,21 @@ for await (const line of createInterface({ input: process.stdin })) {
         finish(p.threadId, { route: 'answer', answer: '已收到选文与批注', evidence: '' })
         continue
       }
-      const route = text === '新建检查任务' ? 'assign' : text === '先检查文档' ? 'direct' : 'answer'
+      const route =
+        text === '新建检查任务'
+          ? p.outputSchema.properties.route.enum.includes('assign') && context.project
+            ? 'assign'
+            : 'confirm'
+          : text === '先检查文档'
+            ? 'direct'
+            : 'answer'
       const prefix = '正在核对清单\n\n1. **交付质量**：提前明确验收标准。\n2. **协作'
       const answer =
         prefix +
         '效率**：核对 `README` 和 [说明](https://example.org/)。\n\n| 状态 |\n| --- |\n| 已核对 |\n\n```txt\n**原样保留**\n```\n\n<img src=x> ![插图](<资料/进展 图.png>) [检查文件](<资料/检查 记录.txt>) [网页](资料/页面.html) [说明文档](资料/说明.md) [缺少的文件](不存在.txt) [不可执行](javascript:alert(1))'
       const result = { route, answer, evidence: route === 'answer' ? '' : text }
-      if (route === 'assign') {
+      if (route === 'assign' || route === 'confirm') {
+        result.questions = []
         result.assignee = context.candidates.find((r) => r.title === '运营总监').id
         result.reason = '由运营岗位核对交付清单。'
       }
@@ -173,7 +182,18 @@ for await (const line of createInterface({ input: process.stdin })) {
       })
     } else if (p.outputSchema.properties.answer)
       finish(p.threadId, { answer: p.sandboxPolicy.type === 'readOnly' ? '正在核对清单' : '权限异常' })
-    else if (steered) finish(p.threadId, { status: 'done', summary: '核验完成', entries: [] })
+    else if (steered)
+      finish(p.threadId, {
+        status: 'done',
+        summary: '核验完成',
+        entries: [],
+        ...(p.outputSchema.properties.evidence?.type === 'object'
+          ? { evidence: { source: '本次文档', verified: '逐项核对', gaps: '' } }
+          : {}),
+        ...(p.outputSchema.properties.checks
+          ? { checks: { mode: 'targeted', method: '核对变更与原件', verified: '文件内容一致', gaps: '' } }
+          : {}),
+      })
     else
       emit({
         method: 'item/completed',

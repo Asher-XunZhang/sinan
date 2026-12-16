@@ -1,3 +1,4 @@
+import { contextKey, recordCollaboration, forecast } from './collaboration.mjs'
 import { validateRequest, grant } from './authority.mjs'
 import { updateRule } from './org-rules.mjs'
 import { removeConversation, removeJob } from './history-removal.mjs'
@@ -297,12 +298,14 @@ export function change(s, a, models) {
       check(
         job.kind === 'work' &&
           ['done', 'blocked', 'running'].includes(job.status) &&
-          (job.assignment || job.steps.some((x) => x.phase === 'dispatch')),
+          (job.assignment || job.steps.some((x) => ['dispatch', 'work', 'review'].includes(x.phase))),
         '当前任务没有可反馈的分工。',
       )
       check((job.routingFeedback?.id || '') === a.previous, '反馈已更新，请重新打开。')
       const note = str(a.note, 320, true)
-      if (note) job.routingFeedback = { id: uid(), note, at: Date.now() }
+      const kind = a.kind ?? 'note'
+      check(['note', 'route', 'miss', 'unnecessary', 'verified'].includes(kind), '反馈类型无效。')
+      if (note) job.routingFeedback = { id: uid(), note, kind, at: Date.now() }
       else delete job.routingFeedback
       return true
     }
@@ -745,6 +748,8 @@ export function claim(s, id) {
     const p = item(s.projects, j.project)
     j.manager = p.manager || null
     j.links = structuredClone(o.links.filter((l) => inScope(l, p, j.started)))
+    j.contextKey = contextKey(o, p, j)
+    j.baseline = forecast(s.jobs, j)
   }
   return j
 }
@@ -756,6 +761,7 @@ export function finish(s, id, status, message) {
   endOrders(j)
   j.message = message?.slice(-2000)
   delete j.pid
+  recordCollaboration(j)
   learn(s, j)
   delete j.snapshot
   const o = item(s.orgs, j.org)

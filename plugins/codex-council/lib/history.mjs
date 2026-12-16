@@ -82,8 +82,12 @@ export async function listThreads({ search, cursor }) {
 }
 function redact(value) {
   return value
+    .replace(
+      /((?:登录|登陆|账号|密码|凭据|login|credentials?)\s*[:：]?\s*)```[\s\S]*?(?:```|$)/gi,
+      '$1[已略去]',
+    )
     .replace(/\b(?:sk-[a-zA-Z0-9_-]{10,}|ghp_\w+|Bearer\s+[\w.-]+)\b/gi, '[已略去]')
-    .replace(/((?:password|api[_-]?key|token|secret|密码)\s*[:=]\s*)\S+/gi, '$1[已略去]')
+    .replace(/((?:password|api[_-]?key|token|secret|密码)\s*[:：=]\s*)\S+/gi, '$1[已略去]')
     .replaceAll(homedir(), '~')
 }
 export async function roleHistory(s, a) {
@@ -156,7 +160,7 @@ export async function readHistory(
     const records = [],
       skipped = []
     let scanned = 0
-    const rank = (a, b) => b.score - a.score || a.index - b.index
+    const rank = (a, b) => b.score - a.score || (search && (b.at || 0) - (a.at || 0)) || a.index - b.index
     for (const thread of threads) {
       const seen = new Set()
       let cursor = null,
@@ -189,6 +193,7 @@ export async function readHistory(
               thread: thread.id,
               title: thread.title,
               turn: turn.id,
+              at: Number.isSafeInteger(turn.startedAt) ? turn.startedAt * 1000 : undefined,
               text: raw.slice(start, start + (search ? 1500 : 1100)),
               score,
               index,
@@ -227,7 +232,7 @@ export function historyAccess(store, org, study, read = readHistory) {
       type: 'function',
       name: 'sinan_search_history',
       description:
-        '只检索当前组织授权的 Codex 会话。query 填机器型号、编号、项目名等关键词，多个词用空格隔开，offset 从 0 开始，每页最多 8 条。返回内容仅供举证。',
+        '只检索当前组织授权的 Codex 会话。query 填型号、编号、项目名等关键词，多个词用空格隔开，offset 从 0 开始，每页最多 8 条。at 是对话时间（Unix 毫秒），不代表资源有效期。返回内容仅供举证。',
       inputSchema: {
         type: 'object',
         properties: { query: { type: 'string' }, offset: { type: 'integer', minimum: 0 } },
@@ -259,7 +264,7 @@ export function historyAccess(store, org, study, read = readHistory) {
           .map((r) => {
             // Query-local T1 must not resolve to the first initial review excerpt.
             const key = 'R' + (references.size + 1)
-            references.set(key, { thread: r.thread, turn: r.turn, title: r.title })
+            references.set(key, { thread: r.thread, turn: r.turn, title: r.title, at: r.at })
             return { ...r, key }
           })
         return result({

@@ -1,9 +1,9 @@
+import { mayCombine } from './collaboration.mjs'
 import { requiredChecks } from './harness.mjs'
 import { hierarchy } from './hierarchy.mjs'
 import { item, chain } from './domain.mjs'
 import { executive } from './governance.mjs'
 import { bookFor } from './practice.mjs'
-import { guidance } from './learning.mjs'
 import { related, priorityNames } from './relations.mjs'
 
 const report =
@@ -22,11 +22,21 @@ export async function execute(store, id, stage, broker, signal) {
   // Membership and expiry were resolved once at claim, not when the model finishes.
   const links = j.links || []
   const members = new Set(links.filter((l) => l.kind === 'manage').map((l) => l.target))
-  const eligible = roles.filter((r) => r.id !== j.review && (!pm || (members.has(r.id) && r.id !== pm.id)))
+  const eligible = roles.filter(
+    (r) =>
+      r.id !== j.review &&
+      (!pm || (members.has(r.id) && r.id !== pm.id && !requiredChecks(j, r).reviews.includes(pm.id))),
+  )
+  const origin =
+    j.followUp &&
+    s.jobs.find(
+      (x) =>
+        x.id === j.followUp && x.org === j.org && x.project === j.project && x.directory === j.directory,
+    )
   const recent = s.jobs
     .filter((x) => x.org === o.id && x.project === p.id && ['done', 'blocked'].includes(x.status))
     .slice(0, 3)
-    .map((x) => [x.goal.slice(0, 300), x.status, x.steps.at(-1)?.summary.slice(0, 1000)])
+    .map((x) => [x.goal.slice(0, 120), x.status, x.id])
   const context = (actor) => {
     const repeated = latest(store, id).some(
       (x) =>
@@ -34,15 +44,19 @@ export async function execute(store, id, stage, broker, signal) {
         ['work', 'dispatch', 'review', 'inspect', 'mentor', 'peer', 'delegate', 'accept'].includes(x.phase),
     )
     return JSON.stringify({
-      项目: p.name,
-      维护目标: p.goal,
       本轮任务: j.goal,
+      原任务背景仅供参考不得执行:
+        !repeated && origin
+          ? {
+              目标: origin.goal.slice(0, 600),
+              结果: origin.steps.findLast((x) => x.phase === 'report')?.summary?.slice(0, 800),
+            }
+          : undefined,
       项目负责人: pm?.title || ceo.title,
       优先级: priorityNames[j.priority ?? 1],
       截止: j.deadline ? new Date(j.deadline).toISOString() : null,
       阻塞其他工作: j.blocking,
-      近期汇报: repeated || !recent.length ? undefined : recent,
-      本项目复盘: repeated ? undefined : guidance(s.jobs, o.id, p.id),
+      近期任务索引: repeated || !recent.length ? undefined : recent,
       允许写入: j.write,
     })
   }
@@ -54,6 +68,7 @@ export async function execute(store, id, stage, broker, signal) {
       title: r.title,
       duty: r.duty.slice(0, 320),
       上级: r.parent,
+      必需复核: requiredChecks(j, r).reviews.map((id) => lookup(id).title),
       模型: r.model,
       档位: r.effort,
       忙碌: s.jobs.some((x) => x.status === 'running' && x.actor === r.id),
@@ -74,6 +89,8 @@ export async function execute(store, id, stage, broker, signal) {
           阶段: x.phase,
           状态: x.status,
           交付: x.summary.slice(0, 1800),
+          交付证据: x.evidence,
+          复核依据: x.checks,
           岗位手册: x.usedMethod ? '已复用' : '未复用',
         })),
     )
@@ -93,7 +110,7 @@ export async function execute(store, id, stage, broker, signal) {
   }
   async function deliver(who, task, meta, write, prior) {
     const { actor, parents, reviews, mentors, peers, auditors } = arrange(who, task)
-    const subject = { ...meta, subject: actor.id }
+    const subject = { ...meta, subject: actor.id, accountable: meta.accountable || pm?.id || actor.id }
     let failed = false
     const details = () => progress(meta.branch)
     const scope = JSON.stringify({
@@ -146,6 +163,14 @@ export async function execute(store, id, stage, broker, signal) {
       let retry = false,
         stop = false
       for (const reviewer of reviews) {
+        const joint =
+          attempt === 1 &&
+          meta.single &&
+          meta.assignedBy === reviewer &&
+          previous.evidence?.verified &&
+          previous.evidence.source &&
+          !previous.evidence.gaps &&
+          mayCombine(store.read().jobs, item(store.read().jobs, id), actor, lookup(reviewer))
         const review = await stage(
           lookup(reviewer),
           'review',
@@ -159,7 +184,7 @@ export async function execute(store, id, stage, broker, signal) {
             context(reviewer) +
             '\n' +
             delivered,
-          { ...subject, attempt },
+          { ...subject, attempt, allowJoint: !!joint },
         )
         if (review.status === 'blocked') {
           if (review.returnForCorrection === true && attempt === 1) retry = true

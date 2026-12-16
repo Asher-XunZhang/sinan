@@ -9,7 +9,6 @@ import React, { useState, useRef, useEffect } from 'react'
 import {
   ListFilter,
   MessageSquarePlus,
-  Plus,
   MessagesSquare,
   Send,
   PanelLeft,
@@ -22,7 +21,7 @@ import { Face, phases, statuses, fmt } from './common'
 import { rosterRows } from './roster'
 import { request, headers } from './request'
 import { Picker } from './picker'
-import { executors } from '../plugins/codex-council/lib/relations.mjs'
+import { continuationProject } from '../plugins/codex-council/lib/relations.mjs'
 import { LiveSteps, useStreams } from './streams'
 import './dialogue.css'
 
@@ -146,8 +145,14 @@ export function Assignment({ choice }) {
 }
 function RoutingFeedback({ j, act, select, jobs }) {
   const [note, edit] = useState(j.routingFeedback?.note || '')
+  const previousKind = j.routingFeedback?.kind || 'note'
+  const [kind, chooseKind] = useState(previousKind)
   const [busy, wait] = useState(false)
-  const sources = jobs.filter((x) => j.assignment?.sources?.includes(x.id))
+  const ids = new Set([
+    ...(j.assignment?.sources || []),
+    ...j.steps.flatMap((x) => x.cooperationSources || []),
+  ])
+  const sources = jobs.filter((x) => x.org === j.org && ids.has(x.id))
   const saved = j.routingFeedback?.note || ''
   async function save(value) {
     wait(true)
@@ -160,6 +165,7 @@ function RoutingFeedback({ j, act, select, jobs }) {
             org: j.org,
             previous: j.routingFeedback?.id || '',
             note: value,
+            kind,
           },
           value ? '已记录分工反馈' : '已移除反馈',
         )
@@ -172,7 +178,7 @@ function RoutingFeedback({ j, act, select, jobs }) {
   return (
     <details className="routing-feedback">
       <summary>
-        分工反馈{saved ? ' · 已记录' : ''}
+        分工反馈与复核意见{saved ? ' · 已记录' : ''}
         {j.assignment?.method ? ' · 已采用派工经验' : ''}
       </summary>
       {!!sources.length && (
@@ -186,13 +192,26 @@ function RoutingFeedback({ j, act, select, jobs }) {
         </div>
       )}
       <small>
-        岗位会自动复盘。补充的意见仅供本项目后续分工参考，不会重新执行任务。移除意见不会删除已学到的方法。
+        岗位会自动复盘。反馈会影响本项目同类任务的分工与核验建议，不会重新执行任务。移除意见不会删除已学到的方法。
       </small>
+      <Picker
+        label="反馈类型"
+        value={kind}
+        onChange={chooseKind}
+        disabled={busy}
+        options={[
+          ['note', '补充建议'],
+          ['route', '分工需要调整'],
+          ['miss', '复核有遗漏'],
+          ['unnecessary', '复核重复或误退'],
+          ['verified', '已核实交付正确'],
+        ]}
+      />
       <textarea
         aria-label="分工反馈"
         maxLength={320}
         rows={2}
-        placeholder="哪些分工值得沿用，哪些需要改进？"
+        placeholder="描述依据、遗漏或值得沿用的做法…"
         value={note}
         disabled={busy}
         onChange={(e) => edit(e.target.value)}
@@ -205,7 +224,7 @@ function RoutingFeedback({ j, act, select, jobs }) {
         )}
         <button
           className="btn"
-          disabled={busy || !note.trim() || saved === note.trim()}
+          disabled={busy || !note.trim() || (saved === note.trim() && kind === previousKind)}
           onClick={() => save(note.trim())}
         >
           记录反馈
@@ -214,6 +233,78 @@ function RoutingFeedback({ j, act, select, jobs }) {
     </details>
   )
 }
+function TaskBar({ root, current, linked, hint, select, feed }) {
+  const [expanded, toggle] = useState(false)
+  const tasks = [...linked.values()].reverse()
+  if (root) tasks.push(root)
+  const name = current.projectName || '组织复盘'
+  return (
+    <section
+      className="task-bar"
+      aria-label="当前对话的任务"
+      onKeyDown={(e) => {
+        if (expanded && e.key === 'Escape') {
+          toggle(false)
+          e.currentTarget.querySelector('button').focus()
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="task-toggle"
+        aria-expanded={expanded}
+        onClick={() => toggle(!expanded)}
+      >
+        <span>
+          <strong>
+            {name} · {statuses[current.status]}
+          </strong>
+          <span title={current.goal}>{current.goal}</span>
+        </span>
+        <small>{hint || '查看执行记录'}</small>
+        <ChevronRight />
+      </button>
+      {expanded && (
+        <div className="task-list">
+          {tasks.map((task) => {
+            const report = task.steps.findLast((x) => x.phase === 'report')?.summary
+            return (
+              <article key={task.id}>
+                <small>
+                  {fmt(task.created)} · {task.projectName || '组织复盘'} · {statuses[task.status]}
+                </small>
+                <p>{task.goal}</p>
+                {task.assignment && <Assignment choice={task.assignment} />}
+                {task.live?.length > 0 && (
+                  <small>{task.live.map((x) => x.role + ' · ' + stage(x)).join('、')}</small>
+                )}
+                {(report || task.message) && (
+                  <details>
+                    <summary>查看结果</summary>
+                    <Reply>{report || task.message}</Reply>
+                  </details>
+                )}
+                <button
+                  type="button"
+                  className="textlink"
+                  onClick={() => {
+                    toggle(false)
+                    if (task === root) feed.current?.scrollTo(0, 0)
+                    else select(task.id)
+                  }}
+                >
+                  {task === root ? '回到任务开头' : '查看执行记录'}
+                  <ChevronRight />
+                </button>
+              </article>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
 function Conversation({
   config,
   o,
@@ -227,10 +318,8 @@ function Conversation({
   dialogue,
   conversation,
   hit,
-  creating,
-  cancel,
-  eligible,
-  sent,
+  projects,
+  open,
 }) {
   const group = role.members
   const all = role === team || !!group
@@ -239,8 +328,7 @@ function Conversation({
   const partial = useStreams()
   const request = dialogue.find((x) => x.id === requestId)
   useEffect(() => {
-    if ((request?.decision === 'replace' || request?.route === 'assign') && request.next)
-      select(request.next)
+    if (request?.decision === 'replace' && request.next) select(request.next)
   }, [request?.next])
   const includes = (x) => (group ? group.includes(x.actor) : all || x.actor === role.id)
   const draftKey = 'sinan:compose:' + JSON.stringify([o.id, j?.id || conversation, role.id, group])
@@ -253,7 +341,6 @@ function Conversation({
   })
   const [notes, edit] = useState(draft?.notes || [])
   const [text, write] = useState(draft?.text || ''),
-    [assignment, target] = useState(''),
     [busy, wait] = useState(false)
   useEffect(() => {
     try {
@@ -261,35 +348,7 @@ function Conversation({
       else sessionStorage.removeItem(draftKey)
     } catch {}
   }, [text, notes])
-  const actor = role.id,
-    job = j?.id,
-    live = j?.live?.find((x) => x.actor === actor)
-  const active = j && ['running', 'queued'].includes(j.status)
-  const manager = o.roles.find((r) => r.id === actor)?.canManageOrg
-  const canDirect = all ? active : canReceive(j, actor)
-  const newProject = creating && eligible.find((p) => p.id === assignment)
-  const hint = creating
-    ? newProject
-      ? '由' +
-        role.title +
-        '按职责选择直接执行或团队分工。项目' +
-        (newProject.write ? '允许写入。' : '只读。')
-      : '请先选择执行项目。'
-    : group && active
-      ? group.length
-        ? role.names.join('、') + ' · 分别判断并回复。'
-        : '在左侧选择收件人。'
-      : canDirect
-        ? all
-          ? '由' + chief.title + '判断并指挥相关岗位。明确要求整体换方案才会停止原任务。'
-          : manager
-            ? '可询问、调整当前工作或明确要求调整架构。'
-            : '直接提问或说明你希望调整的工作。'
-        : j
-          ? active
-            ? '执行阶段已结束。'
-            : '此任务' + statuses[j.status] + '。'
-          : ''
+  const actor = role.id
   const messages = dialogue.filter((m) =>
     group
       ? includes(m) && (m.kind === 'order' || m.kind === 'message')
@@ -297,6 +356,59 @@ function Conversation({
         ? m.kind === 'team'
         : m.actor === actor && m.kind !== 'team',
   )
+  // Follow only work actually dispatched by this conversation and recipient.
+  // Keep the original scope and draft while the work runs in its own session.
+  const linked = new Map()
+  const owners = new Map()
+  let current = j
+  if (!all) {
+    const byId = new Map(jobs.map((x) => [x.id, x]))
+    for (const m of messages) {
+      const child = m.route === 'assign' && byId.get(m.next)
+      if (!child || child.org !== o.id || child.originMessage !== m.id || linked.has(child.id)) continue
+      linked.set(child.id, child)
+      current = child
+      for (const row of child.dialogue || []) {
+        if (row.actor !== actor || row.kind === 'team') continue
+        messages.push(row)
+        owners.set(row.id, child)
+      }
+    }
+  }
+  const job = current?.id,
+    live = current?.live?.find((x) => x.actor === actor)
+  const active = current && ['running', 'queued'].includes(current.status)
+  const manager = o.roles.find((r) => r.id === actor)?.canManageOrg
+  const canDirect = all ? active : canReceive(current, actor)
+  const follow = !all && continuationProject(o, current, actor, projects)
+  const composer = useRef()
+  const hint =
+    group && active
+      ? group.length
+        ? role.names.join('、') + ' · 分别判断并回复。'
+        : '在左侧选择收件人。'
+      : canDirect
+        ? all
+          ? '由' + chief.title + '判断并指挥相关岗位。明确要求整体换方案才会停止原任务。'
+          : current !== j
+            ? '可直接补充要求，点此查看分工与进度。'
+            : manager
+              ? '可询问、调整当前工作或明确要求调整架构。'
+              : '直接提问或说明你希望调整的工作。'
+        : current
+          ? active
+            ? '执行阶段已结束。'
+            : '此任务' +
+              statuses[current.status] +
+              '。' +
+              (follow
+                ? '追问会直接回复，明确要求执行会在「' +
+                  follow.name +
+                  '」另建任务（' +
+                  (follow.write ? '可写' : '只读') +
+                  '）。'
+                : '')
+          : ''
   const thinking = messages.some((m) => m.status === 'thinking')
   const session = j?.sessions?.find((x) => x.actor === actor)
   const feed = useRef()
@@ -327,7 +439,6 @@ function Conversation({
     busy ||
     (thinking && all && !group) ||
     !online ||
-    (creating && !newProject) ||
     (!text.trim() && !notes.length) ||
     (all && !canDirect) ||
     (group && (!group.length || group.some((id) => !canReceive(j, id))))
@@ -354,8 +465,8 @@ function Conversation({
               job,
               text,
               annotations: notes,
-              conversation,
-              project: newProject?.id,
+              conversation: job ? undefined : conversation,
+              followUp: follow?.id || false,
               turnId: live?.turnId,
             },
     )
@@ -364,7 +475,6 @@ function Conversation({
       edit([])
       pinned.current = true
       if (!group) track(ok)
-      if (creating) sent()
     }
     wait(false)
   }
@@ -380,13 +490,11 @@ function Conversation({
           <small>
             {live
               ? stage(live)
-              : !all && j?.status === 'running' && !j.outcome
+              : !all && current?.status === 'running' && !current.outcome
                 ? '可接收指令'
-                : j
-                  ? statuses[j.status]
-                  : creating
-                    ? '新建任务'
-                    : '独立对话'}{' '}
+                : current
+                  ? statuses[current.status]
+                  : '对话'}{' '}
             · {all ? '当前任务团队' : role.model || 'Codex 默认'}
           </small>
         </div>
@@ -405,17 +513,33 @@ function Conversation({
           </button>
         )}
       </div>
-      {j?.status === 'blocked' && (
+      {current && (
+        <TaskBar
+          key={current.id}
+          root={j}
+          current={current}
+          linked={linked}
+          hint={hint}
+          select={select}
+          feed={feed}
+        />
+      )}
+      {!online && (
+        <div role="status" className="task-ended">
+          服务离线
+        </div>
+      )}
+      {current?.status === 'blocked' && (
         <details className="task-ended">
-          <summary>{fmt(j.ended)} 因阻塞结束，无需中止 · 查看原因</summary>
+          <summary>{fmt(current.ended)} 因阻塞结束，无需中止 · 查看原因</summary>
           <Reply>
-            {j.message ||
-              j.steps.findLast((x) => x.status === 'blocked')?.summary ||
+            {current.message ||
+              current.steps.findLast((x) => x.status === 'blocked')?.summary ||
               '未记录具体原因，请查看原始对话。'}
           </Reply>
         </details>
       )}
-      {j?.status === 'stopping' && (
+      {current?.status === 'stopping' && (
         <div className="task-ended" role="status">
           正在停止，等待角色退出…
         </div>
@@ -440,7 +564,7 @@ function Conversation({
               {j.assignment && <Assignment choice={j.assignment} />}
               {j.kind === 'work' &&
                 ['running', 'done', 'blocked'].includes(j.status) &&
-                (j.assignment || j.steps.some((x) => x.phase === 'dispatch')) && (
+                (j.assignment || j.steps.some((x) => ['dispatch', 'work', 'review'].includes(x.phase))) && (
                   <RoutingFeedback
                     key={j.id + ':' + (j.routingFeedback?.id || '')}
                     {...{ j, act, select, jobs }}
@@ -477,9 +601,14 @@ function Conversation({
             <div className="chat-goal">
               <small>{all ? '任务指令' : '岗位职责'}</small>
               <p>{all ? '从左侧选择任务，查看团队进度或调整方案。' : role.duty}</p>
+              {!current && !projects.length && (
+                <button type="button" className="textlink" onClick={() => open('project')}>
+                  接入项目
+                </button>
+              )}
             </div>
           )}
-          {session && !j.study && <Records org={o.id} job={job} actor={actor} />}
+          {session && !j.study && <Records org={o.id} job={j.id} actor={actor} />}
           {all &&
             j?.live?.filter(includes).map((x) => (
               <p className="chat-running" key={x.key}>
@@ -490,9 +619,7 @@ function Conversation({
             <p className="chat-welcome">
               {j
                 ? '该角色还没有任务记录。可以直接询问进展。'
-                : creating
-                  ? '请说明任务目标。' + role.title + '会按职责选择执行岗位。'
-                  : '向' + role.title + '直接提问或说明要求。'}
+                : '向' + role.title + '直接提问或交办工作，需要执行时再选择项目。'}
             </p>
           )}
           {entries.map((m, i) =>
@@ -546,7 +673,12 @@ function Conversation({
                       </details>
                     )}
                   {['waiting', 'thinking'].includes(m.status) && !m.broadcast && (
-                    <button className="textlink" onClick={() => act({ type: 'withdraw', job, id: m.id })}>
+                    <button
+                      className="textlink"
+                      onClick={() =>
+                        act({ type: 'withdraw', job: owners.get(m.id)?.id || j?.id, id: m.id })
+                      }
+                    >
                       <Square />
                       {m.status === 'thinking' ? '停止生成' : '撤回指令'}
                     </button>
@@ -600,8 +732,16 @@ function Conversation({
                         ? m.role + ' · ' + m.topic + ' · ' + results[m.decision]
                         : m.role || role.title}
                     </b>
-                    <div data-response={m.id} data-turn={m.turnId || j?.id || o.id}>
+                    <div data-response={m.id} data-turn={m.turnId || owners.get(m.id)?.id || j?.id || o.id}>
                       <Reply>{m.reply}</Reply>
+                      {m.historySources?.map((ref) => (
+                        <div key={ref.thread + ':' + ref.turn}>
+                          <small title={ref.turn}>
+                            依据 · {ref.title} · {ref.at ? fmt(ref.at) + ' · ' : ''}轮次{' '}
+                            {String(ref.turn).slice(-8)}
+                          </small>
+                        </div>
+                      ))}
                       {j?.status === 'blocked' && m.reply.includes('立即终止') && (
                         <small className="issue">当前任务已结束，无需再点击终止。</small>
                       )}
@@ -629,7 +769,27 @@ function Conversation({
                         )}
                       </div>
                     )}
-                    {m.next && m.route && (
+                    {follow &&
+                      m === messages.at(-1) &&
+                      m.kind === 'message' &&
+                      m.active === false &&
+                      m.route === 'answer' &&
+                      !m.next && (
+                        <button
+                          type="button"
+                          className="textlink"
+                          disabled={!!text || !!notes.length || busy}
+                          title="将原消息放回输入框，修改后再发送"
+                          onClick={() => {
+                            write(m.text)
+                            edit(m.annotations || [])
+                            composer.current?.focus()
+                          }}
+                        >
+                          重新编辑
+                        </button>
+                      )}
+                    {m.next && m.route && !linked.has(m.next) && (
                       <button className="textlink" onClick={() => select(m.next)}>
                         {m.route === 'structure' ? '查看架构调整' : '查看新任务'}
                       </button>
@@ -683,52 +843,29 @@ function Conversation({
               </article>
             ),
           )}
-          <LiveSteps j={j} includes={includes} />
+          <LiveSteps j={current} includes={includes} />
           {role === team && j?.meetings?.map((m) => <Meeting key={m.id} entry={m} />)}
           {live && (
             <p className="chat-running">
-              {stage(live)} · {live.task || j.goal}
+              {stage(live)} · {live.task || current.goal}
             </p>
           )}
         </div>
       </div>
       <div className="chat-bottom">
         <form className="chat-width" onSubmit={send}>
-          {(!online || hint) && (
-            <div className="chat-mode">
-              {all && <strong>{group ? '多人沟通' : '团队沟通'}</strong>}
-              <small>{!online ? '服务离线' : hint}</small>
-            </div>
-          )}
-          {creating && (
-            <div className="order-routing">
-              <Picker
-                label="执行项目"
-                value={newProject?.id || ''}
-                onChange={target}
-                options={[
-                  ['', '选择项目'],
-                  ...eligible.map((p) => [p.id, p.name + ' · ' + (p.write ? '可写' : '只读')]),
-                ]}
-              />
-              <button type="button" className="textlink" disabled={busy} onClick={cancel}>
-                取消新建
-              </button>
-            </div>
-          )}
           <AnnotationDrafts {...{ feed, notes, edit }} />
           <textarea
+            ref={composer}
             rows={3}
             maxLength={4000}
             aria-label="消息内容"
             placeholder={
-              creating
-                ? '说明任务目标和交付要求…'
-                : group
-                  ? '向所选成员提问或说明要求…'
-                  : all
-                    ? '向' + chief.title + '说明你的要求、问题或最新决定…'
-                    : '发消息给' + role.title + '…'
+              group
+                ? '向所选成员提问或说明要求…'
+                : all
+                  ? '向' + chief.title + '说明你的要求、问题或最新决定…'
+                  : '发消息给' + role.title + '…'
             }
             value={text}
             disabled={busy || (all && !canDirect)}
@@ -762,9 +899,7 @@ function Conversation({
                     ? thinking
                       ? '正在研判…'
                       : '发给' + chief.title
-                    : creating
-                      ? '提交任务'
-                      : '发送'}
+                    : '发送'}
               </button>
             </div>
           </div>
@@ -787,9 +922,6 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
     [query, search] = useState('')
   const [show, expand] = useState(() => innerWidth > 720)
   const j = jobs.find((x) => x.id === scope)
-  const [origin, setOrigin] = useState(null)
-  const creating = !!origin
-  const eligible = projects.filter((p) => executors(o, p).length)
   const [browser, browse] = useState(false)
   const [hit, locate] = useState(null)
   const records = timeline(o, jobs)
@@ -804,7 +936,6 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
   function select(id, actorId, entry) {
     locate(entry ? { ...entry } : null)
     const task = jobs.find((x) => x.id === id)
-    setOrigin(null)
     setScope(id)
     setBatch(null)
     search('')
@@ -815,11 +946,6 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
         (actor === team.id && !task ? undefined : actor),
     )
     if (innerWidth <= 720) expand(false)
-  }
-  function start(task) {
-    const id = crypto.randomUUID()
-    select(id)
-    if (task) setOrigin({ scope, actor })
   }
   const roles = new Map((j?.snapshot || o.roles).map((r) => [r.id, r]))
   const participants = new Set()
@@ -871,7 +997,6 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
   }, [current.id, actor])
   function clearScope() {
     setBatch(null)
-    setOrigin(null)
     locate(null)
     setScope(crypto.randomUUID())
     if (actor === team.id) pick(o.roles[0].id)
@@ -893,18 +1018,9 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
             </button>
           </div>
           <div className="chat-start">
-            <button className="btn" onClick={() => start(false)}>
+            <button className="btn" onClick={() => select(crypto.randomUUID())}>
               <MessageSquarePlus />
               新对话
-            </button>
-            <button
-              className="btn"
-              disabled={creating || (!!projects.length && !eligible.length)}
-              title={projects.length && !eligible.length ? '没有可执行的项目，请核对项目分工。' : undefined}
-              onClick={() => (projects.length ? start(true) : open('project'))}
-            >
-              <Plus />
-              新建任务
             </button>
           </div>
           <div className="history-label">
@@ -925,7 +1041,7 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
               wide
               value={scope}
               onChange={(id) => select(id)}
-              placeholder={creating ? '新建任务' : '新对话'}
+              placeholder="新对话"
               options={records.map((row) => [row.id, row.title, recordLabel(row)])}
             />
             {selected && (
@@ -1045,10 +1161,8 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
             dialogue,
             conversation,
             hit,
-            creating,
-            eligible,
-            cancel: () => select(origin.scope, origin.actor),
-            sent: () => setOrigin(null),
+            projects,
+            open,
             config,
             role: current,
             act,
