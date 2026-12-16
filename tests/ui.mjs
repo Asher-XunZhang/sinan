@@ -135,6 +135,15 @@ try {
   await wait(500)
   console.log('nodes', await card('首席执行官').boundingBox())
   await page.screenshot({ path: output + '/organization.png' })
+  await btn('交给 CEO').click()
+  await page.getByLabel('讨论目标').waitFor()
+  await btn('项目任务').click()
+  const sendDialog = page.getByRole('dialog', { name: '交给 CEO' })
+  await sendDialog.getByRole('button', { name: '先接入项目' }).waitFor()
+  assert.ok(await sendDialog.getByRole('button', { name: '交给 CEO' }).isDisabled())
+  await btn('先接入项目').click()
+  await page.getByLabel('项目目录').waitFor()
+  await btn('取消').click()
   for (const [op, label] of [
     ['lock', '锁定角色'],
     ['unlock', '解锁角色'],
