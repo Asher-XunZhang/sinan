@@ -1,3 +1,4 @@
+import { DeleteRecord } from './history'
 import { Picker } from './picker'
 import { Usage } from './usage'
 import { Requests } from './requests'
@@ -194,9 +195,20 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
         </ConfirmButton>
       )}
       <Sessions j={j} talk={talk} />
-      <button className="textlink" onClick={() => talk(j.id, j.live?.[0]?.actor || j.sessions?.[0]?.actor)}>
-        查看角色对话
-      </button>
+      <div className="job-actions">
+        <button
+          className="textlink"
+          onClick={() => talk(j.id, j.live?.[0]?.actor || j.sessions?.[0]?.actor)}
+        >
+          查看角色对话
+        </button>
+        <DeleteRecord
+          key={j.id + ':' + j.dialogue?.at(-1)?.id}
+          act={act}
+          org={o.id}
+          row={{ job: j, title: j.goal, id: j.id, messages: j.dialogue || [] }}
+        />
+      </div>
       {!!j.steps.length && (
         <details>
           <summary>内部协作 · {j.steps.length} 个步骤</summary>

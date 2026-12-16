@@ -1,3 +1,5 @@
+import { updateRule } from './org-rules.mjs'
+import { removeConversation, removeJob } from './history-removal.mjs'
 import { indexStudy } from './study.mjs'
 import { assignTiming, timingFields } from './cadence.mjs'
 import { confirmMessage } from './intent.mjs'
@@ -277,6 +279,26 @@ export function change(s, a, models) {
     return v
   }
   switch (a.type) {
+    case 'organizationRule':
+      return updateRule(o, a).id
+    case 'deleteJob':
+      return removeJob(s, o, own(s.jobs), a)
+    case 'deleteConversation':
+      return removeConversation(a.job ? own(s.jobs) : o, a)
+    case 'routingFeedback': {
+      const job = own(s.jobs)
+      check(
+        job.kind === 'work' &&
+          ['done', 'blocked', 'running'].includes(job.status) &&
+          (job.assignment || job.steps.some((x) => x.phase === 'dispatch')),
+        '当前任务没有可反馈的分工。',
+      )
+      check((job.routingFeedback?.id || '') === a.previous, '反馈已更新，请重新打开。')
+      const note = str(a.note, 320, true)
+      if (note) job.routingFeedback = { id: uid(), note, at: Date.now() }
+      else delete job.routingFeedback
+      return true
+    }
     case 'confirmMessage':
       return confirmMessage(s, o, a)
     case 'settings':
@@ -293,6 +315,7 @@ export function change(s, a, models) {
       const message = item(target.dialogue || [], a.id)
       check(message.status === 'waiting' || message.status === 'thinking', '这条消息已发送，无法撤回。')
       message.status = 'canceled'
+      message.updated = Date.now()
       break
     }
     case 'removeOrg':

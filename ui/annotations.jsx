@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
+import React, { useEffect, useState, useRef, useLayoutEffect } from 'react'
+import { createPortal } from 'react-dom'
+import { Check, X, Pencil, MessageSquareText, Trash2 } from 'lucide-react'
+import './annotations.css'
 
 function selected(feed) {
   const selection = window.getSelection()
@@ -30,8 +32,8 @@ function selected(feed) {
     },
   }
 }
-function locate(note) {
-  const origin = [...document.querySelectorAll('[data-response]')].find(
+function findRange(note, root = document) {
+  const origin = [...root.querySelectorAll('[data-response]')].find(
     (el) => el.dataset.response === note.source.messageId,
   )
   if (!origin) return
@@ -46,14 +48,18 @@ function locate(note) {
     if (n < endOffset && endOffset <= end) {
       range.setEnd(node, endOffset - n)
       if (range.toString() !== note.text) return
-      origin.scrollIntoView({ block: 'center' })
-      const selection = window.getSelection()
-      selection.removeAllRanges()
-      selection.addRange(range)
-      return
+      return range
     }
     n = end
   }
+}
+function locate(note) {
+  const range = findRange(note)
+  if (!range) return
+  range.startContainer.parentElement?.scrollIntoView({ block: 'center' })
+  const selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
 }
 export function Selection({ feed, add }) {
   const [target, show] = useState()
@@ -142,7 +148,7 @@ export function Selection({ feed, add }) {
     </button>
   )
 }
-export function Annotations({ notes, edit }) {
+export function Annotations({ notes }) {
   if (!notes?.length) return null
   return (
     <div className="quote-list">
@@ -156,32 +162,289 @@ export function Annotations({ notes, edit }) {
               <summary>{n.text}</summary>
               <p>{n.text}</p>
             </details>
-            {edit ? (
-              <input
-                aria-label={'批注 ' + (i + 1)}
-                placeholder="添加批注…"
-                maxLength={2000}
-                value={n.annotation}
-                onChange={(e) =>
-                  edit(notes.map((x) => (x === n ? { ...n, annotation: e.target.value } : x)))
-                }
-              />
-            ) : (
-              n.annotation && <p>{n.annotation}</p>
-            )}
+            {n.annotation && <p>{n.annotation}</p>}
           </div>
-          {edit && (
-            <button
-              className="textlink"
-              type="button"
-              aria-label={'移除引用 ' + (i + 1)}
-              onClick={() => edit(notes.filter((x) => x !== n))}
-            >
-              <X />
-            </button>
-          )}
         </div>
       ))}
     </div>
+  )
+}
+
+// Drafts stay in the composer. Only position and the original value are transient.
+function Editor({ note, index, original, feed, update, remove, close }) {
+  const box = useRef(null),
+    input = useRef(null),
+    pin = useRef(null)
+  const [missing, warn] = useState(false)
+  const [expanded, grow] = useState(false)
+  useLayoutEffect(() => {
+    const el = box.current,
+      editor = input.current,
+      marker = pin.current,
+      root = feed.current
+    const range = findRange(note, root)
+    if (range) {
+      const rect = range.getBoundingClientRect()
+      const frame = root.getBoundingClientRect()
+      if (original || rect.top < frame.top + 60 || rect.bottom > frame.bottom - 50)
+        root.scrollTop += rect.top - frame.top - frame.height * 0.5
+      if (CSS.highlights && window.Highlight) CSS.highlights.set('sinan-note', new Highlight(range))
+      else {
+        const selection = window.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+      }
+    } else warn(true)
+    function position() {
+      const frame = root.getBoundingClientRect()
+      const anchor = range?.getBoundingClientRect()
+      const x = anchor ? anchor.left + anchor.width / 2 : frame.left + frame.width / 2
+      const top = anchor?.top ?? frame.bottom
+      const above = top - el.offsetHeight - 38
+      const below = above < 8
+      const y = below ? (anchor?.bottom ?? frame.top) + 38 : above
+      el.style.top = Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, y)) + 'px'
+      el.style.left =
+        Math.max(10, Math.min(innerWidth - el.offsetWidth - 10, x - el.offsetWidth / 2)) + 'px'
+      marker.hidden = !range || top < frame.top || top > frame.bottom
+      marker.style.left = Math.max(18, Math.min(innerWidth - 18, x)) + 'px'
+      marker.style.top = (below ? anchor?.bottom + 3 : top - 31) + 'px'
+    }
+    position()
+    const observer = new ResizeObserver(position)
+    observer.observe(el)
+    observer.observe(root)
+    if (root.firstElementChild) observer.observe(root.firstElementChild)
+    window.addEventListener('resize', position)
+    document.addEventListener('scroll', position, true)
+    const outside = (e) => {
+      if (!el.contains(e.target)) close(false)
+    }
+    document.addEventListener('pointerdown', outside, true)
+    editor.focus({ preventScroll: true })
+    editor.setSelectionRange(editor.value.length, editor.value.length)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('scroll', position, true)
+      window.removeEventListener('resize', position)
+      CSS.highlights?.delete('sinan-note')
+    }
+  }, [note.id])
+  useLayoutEffect(() => {
+    const editor = input.current
+    editor.style.height = '0px'
+    editor.style.width = 'min(254px,calc(100vw - 90px))'
+    const multiline = editor.scrollHeight > 26
+    editor.style.width = ''
+    editor.style.height = editor.scrollHeight + 'px'
+    grow(multiline || !!original || missing)
+  }, [note.annotation, expanded, missing])
+  function cancel() {
+    if (original) update(original.annotation)
+    else remove()
+    close()
+  }
+  return createPortal(
+    <>
+      <span className="note-pin" ref={pin} aria-hidden="true">
+        {index + 1}
+      </span>
+      <div
+        ref={box}
+        className={'note-editor ' + (expanded ? 'expanded' : 'compact')}
+        role="dialog"
+        aria-label="编辑注释"
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            cancel()
+          }
+        }}
+      >
+        {missing && <small>原文已不可见，保留选文「{note.text}」</small>}
+        <textarea
+          aria-label={'批注 ' + (index + 1)}
+          rows={1}
+          value={note.annotation}
+          maxLength={2000}
+          placeholder="添加批注…"
+          ref={input}
+          onChange={(e) => update(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing &&
+              e.nativeEvent.keyCode !== 229
+            ) {
+              e.preventDefault()
+              close()
+            }
+          }}
+        />
+        <div>
+          {expanded && (
+            <>
+              <button
+                type="button"
+                className="icon"
+                aria-label="删除此注释"
+                onClick={() => {
+                  remove()
+                  close()
+                }}
+              >
+                <Trash2 />
+              </button>
+              <button type="button" className="note-cancel" onClick={cancel}>
+                取消
+              </button>
+            </>
+          )}
+          <button type="button" className="note-save" aria-label="保存注释" onClick={() => close()}>
+            {expanded ? '保存' : <Check />}
+          </button>
+        </div>
+      </div>
+    </>,
+    document.body,
+  )
+}
+
+function NoteList({ anchor, notes, open, drop, hide }) {
+  const pop = useRef(null)
+  useLayoutEffect(() => {
+    const el = pop.current
+    function place() {
+      const rect = anchor.current.getBoundingClientRect()
+      el.style.left = Math.max(10, Math.min(rect.left, innerWidth - el.offsetWidth - 10)) + 'px'
+      const above = rect.top >= innerHeight - rect.bottom
+      el.style.maxHeight = Math.min(360, (above ? rect.top : innerHeight - rect.bottom) - 16) + 'px'
+      el.style.top = (above ? rect.top - el.offsetHeight - 6 : rect.bottom + 6) + 'px'
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(el)
+    const outside = (e) => {
+      if (!el.contains(e.target) && !anchor.current.contains(e.target)) hide()
+    }
+    const escape = (e) => {
+      if (e.key === 'Escape') {
+        hide()
+        anchor.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', escape)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('keydown', escape)
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [])
+  return createPortal(
+    <ol ref={pop} className="note-menu" aria-label="待发送注释">
+      {notes.map((note, i) => (
+        <li key={note.id}>
+          <span>{i + 1}.</span>
+          <button type="button" className="note-excerpt" onClick={() => open(note)}>
+            <small>所选文本</small>
+            <span>{note.text}</span>
+            {note.annotation && <small>{note.annotation}</small>}
+          </button>
+          <button
+            type="button"
+            className="icon"
+            aria-label={'编辑注释 ' + (i + 1)}
+            onClick={() => open(note)}
+          >
+            <Pencil />
+          </button>
+          <button
+            type="button"
+            className="icon"
+            aria-label={'删除注释 ' + (i + 1)}
+            onClick={() => drop(note.id)}
+          >
+            <Trash2 />
+          </button>
+        </li>
+      ))}
+    </ol>,
+    document.body,
+  )
+}
+export function AnnotationDrafts({ feed, notes, edit }) {
+  const [active, focus] = useState(null),
+    [list, show] = useState(false)
+  const anchor = useRef(null)
+  const index = notes.findIndex((n) => n.id === active?.id)
+  const drop = (id) => {
+    edit((old) => old.filter((n) => n.id !== id))
+    if (notes.length === 1) show(false)
+  }
+  function close(restore = true) {
+    focus(null)
+    if (restore)
+      feed.current?.parentElement.querySelector('.chat-bottom textarea')?.focus({ preventScroll: true })
+  }
+  return (
+    <>
+      <Selection
+        feed={feed}
+        add={(note) => {
+          show(false)
+          edit((old) => [...old, note])
+          focus({ id: note.id })
+        }}
+      />
+      {!!notes.length && (
+        <div className="note-chip">
+          <button ref={anchor} type="button" aria-expanded={list} onClick={() => show(!list)}>
+            <MessageSquareText />
+            {notes.length} 条注释
+          </button>
+          <button
+            type="button"
+            aria-label="移除全部注释"
+            onClick={() => {
+              show(false)
+              edit([])
+            }}
+          >
+            <X />
+          </button>
+        </div>
+      )}
+      {list && notes.length > 0 && (
+        <NoteList
+          {...{ anchor, notes, drop }}
+          hide={() => show(false)}
+          open={(note) => {
+            show(false)
+            focus({ id: note.id, original: note })
+          }}
+        />
+      )}
+      {index !== -1 && (
+        <Editor
+          key={active.id}
+          {...{ feed, index, close }}
+          original={active.original}
+          note={notes[index]}
+          remove={() => drop(active.id)}
+          update={(value) =>
+            edit((old) => old.map((n) => (n.id === active.id ? { ...n, annotation: value } : n)))
+          }
+        />
+      )}
+    </>
   )
 }

@@ -1,10 +1,13 @@
+import { HistoryBrowser, recordLabel, DeleteRecord } from './history'
+import { timeline } from './history.mjs'
 import { Usage } from './usage'
 import { SendKey } from './settings'
-import { Selection, Annotations } from './annotations'
+import { AnnotationDrafts, Annotations } from './annotations'
 import { Reply } from './reply'
 import { AttachmentScope, Picture } from './attachment'
 import React, { useState, useRef, useEffect } from 'react'
 import {
+  ListFilter,
   MessageSquarePlus,
   Plus,
   MessagesSquare,
@@ -133,11 +136,82 @@ export function Assignment({ choice }) {
     <p className="assignment">
       <strong>
         {choice.from === choice.to
-          ? choice.toTitle + ' · 自行执行'
+          ? choice.toTitle + (choice.team ? ' · 安排团队' : ' · 自行执行')
           : choice.fromTitle + ' → ' + choice.toTitle}
       </strong>{' '}
+      {choice.team && choice.from !== choice.to ? '安排团队 · ' : ''}
       {choice.reason}
     </p>
+  )
+}
+function RoutingFeedback({ j, act, select, jobs }) {
+  const [note, edit] = useState(j.routingFeedback?.note || '')
+  const [busy, wait] = useState(false)
+  const sources = jobs.filter((x) => j.assignment?.sources?.includes(x.id))
+  const saved = j.routingFeedback?.note || ''
+  async function save(value) {
+    wait(true)
+    try {
+      if (
+        await act(
+          {
+            type: 'routingFeedback',
+            id: j.id,
+            org: j.org,
+            previous: j.routingFeedback?.id || '',
+            note: value,
+          },
+          value ? '已记录分工反馈' : '已移除反馈',
+        )
+      )
+        edit(value)
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <details className="routing-feedback">
+      <summary>
+        分工反馈{saved ? ' · 已记录' : ''}
+        {j.assignment?.method ? ' · 已采用派工经验' : ''}
+      </summary>
+      {!!sources.length && (
+        <div>
+          本次可参考的任务
+          {sources.map((x) => (
+            <button type="button" className="textlink" key={x.id} onClick={() => select(x.id)}>
+              {x.goal.slice(0, 48)}
+            </button>
+          ))}
+        </div>
+      )}
+      <small>
+        岗位会自动复盘。补充的意见仅供本项目后续分工参考，不会重新执行任务。移除意见不会删除已学到的方法。
+      </small>
+      <textarea
+        aria-label="分工反馈"
+        maxLength={320}
+        rows={2}
+        placeholder="哪些分工值得沿用，哪些需要改进？"
+        value={note}
+        disabled={busy}
+        onChange={(e) => edit(e.target.value)}
+      />
+      <div className="inline">
+        {saved && (
+          <button className="textlink" disabled={busy} onClick={() => save('')}>
+            移除反馈
+          </button>
+        )}
+        <button
+          className="btn"
+          disabled={busy || !note.trim() || saved === note.trim()}
+          onClick={() => save(note.trim())}
+        >
+          记录反馈
+        </button>
+      </div>
+    </details>
   )
 }
 function Conversation({
@@ -152,6 +226,7 @@ function Conversation({
   select,
   dialogue,
   conversation,
+  hit,
   creating,
   cancel,
   eligible,
@@ -195,7 +270,10 @@ function Conversation({
   const newProject = creating && eligible.find((p) => p.id === assignment)
   const hint = creating
     ? newProject
-      ? '由' + role.title + '按职责确定执行人。项目' + (newProject.write ? '允许写入。' : '只读。')
+      ? '由' +
+        role.title +
+        '按职责选择直接执行或团队分工。项目' +
+        (newProject.write ? '允许写入。' : '只读。')
       : '请先选择执行项目。'
     : group && active
       ? group.length
@@ -234,6 +312,14 @@ function Conversation({
     box.scrollTop = box.scrollHeight
   }, [entries.length, messages.at(-1)?.status])
   const pinned = useRef(true)
+  useEffect(() => {
+    if (!hit) return
+    const target = feed.current.querySelector('[data-match="true"]')
+    if (target) {
+      pinned.current = false
+      target.scrollIntoView({ block: 'center' })
+    }
+  }, [hit])
   useEffect(() => {
     if (pinned.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
   }, [partial])
@@ -284,15 +370,6 @@ function Conversation({
   }
   return (
     <section className="conversation">
-      <Selection
-        feed={feed}
-        add={(note) => {
-          edit((old) => [...old, note])
-          requestAnimationFrame(() =>
-            feed.current?.parentElement?.querySelector('.chat-bottom .quote-row:last-child input')?.focus(),
-          )
-        }}
-      />
       <div className="chat-head">
         <button className="icon" aria-label="切换角色列表" onClick={toggle}>
           <PanelLeft />
@@ -361,6 +438,14 @@ function Conversation({
               </small>
               <p>{j.goal}</p>
               {j.assignment && <Assignment choice={j.assignment} />}
+              {j.kind === 'work' &&
+                ['running', 'done', 'blocked'].includes(j.status) &&
+                (j.assignment || j.steps.some((x) => x.phase === 'dispatch')) && (
+                  <RoutingFeedback
+                    key={j.id + ':' + (j.routingFeedback?.id || '')}
+                    {...{ j, act, select, jobs }}
+                  />
+                )}
               <Usage job={j} jobs={jobs} />
               {j.direction && (
                 <div className="team-order">
@@ -413,7 +498,7 @@ function Conversation({
           {entries.map((m, i) =>
             m.kind ? (
               <React.Fragment key={m.id}>
-                <article className={'mine ' + m.kind}>
+                <article data-match={!!hit?.id && m.id === hit.id} className={'mine ' + m.kind}>
                   <small>
                     {m.chief || (m.kind === 'notice' ? '同步知会' : '我')}
                     {group ? ' → ' + m.role : ''} ·{' '}
@@ -514,7 +599,7 @@ function Conversation({
                         {m.route === 'structure' ? '查看架构调整' : '查看新任务'}
                       </button>
                     )}
-                    {m.decision === 'append' && (
+                    {m.decision === 'append' && m.next && (
                       <button className="textlink" onClick={() => select(m.next)}>
                         查看追加任务
                       </button>
@@ -523,7 +608,19 @@ function Conversation({
                 )}
               </React.Fragment>
             ) : (
-              <article key={i}>
+              <article
+                data-match={
+                  !!hit &&
+                  !hit.kind &&
+                  (hit.turnId
+                    ? hit.turnId === m.turnId
+                    : hit.actor === m.actor &&
+                      hit.at === m.at &&
+                      hit.summary === m.summary &&
+                      hit.text === m.text)
+                }
+                key={i}
+              >
                 <small>
                   {m.role || role.title} · {stage(m)}
                   {m.status ? ' · ' + statuses[m.status] : ''}
@@ -584,7 +681,7 @@ function Conversation({
               </button>
             </div>
           )}
-          <Annotations notes={notes} edit={edit} />
+          <AnnotationDrafts {...{ feed, notes, edit }} />
           <textarea
             rows={3}
             maxLength={4000}
@@ -658,15 +755,19 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
   const [origin, setOrigin] = useState(null)
   const creating = !!origin
   const eligible = projects.filter((p) => executors(o, p).length)
-  // Messages from older versions have no conversation id. They stay in one explicit history entry.
-  const history = new Map()
-  for (const m of o.dialogue || []) {
-    const key = m.conversation || 'legacy'
-    if (!history.has(key)) history.set(key, m)
-  }
+  const [browser, browse] = useState(false)
+  const [hit, locate] = useState(null)
+  const records = timeline(o, jobs)
+  const selected = records.find((row) => row.id === scope)
+  const previous = useRef()
+  useEffect(() => {
+    if (!selected && previous.current === scope) clearScope()
+    previous.current = selected?.id
+  }, [scope, selected?.id])
   const conversation = j || scope === 'legacy' ? undefined : scope
   const dialogue = j ? j.dialogue || [] : (o.dialogue || []).filter((m) => m.conversation === conversation)
-  function select(id, actorId) {
+  function select(id, actorId, entry) {
+    locate(entry ? { ...entry } : null)
     const task = jobs.find((x) => x.id === id)
     setOrigin(null)
     setScope(id)
@@ -675,7 +776,7 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
     pick(
       actorId ||
         task?.assignment?.to ||
-        history.get(id)?.actor ||
+        records.find((row) => row.id === id && !row.job)?.messages[0].actor ||
         (actor === team.id && !task ? undefined : actor),
     )
     if (innerWidth <= 720) expand(false)
@@ -721,6 +822,7 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
       ? team
       : roles.get(actor) || roles.get(j?.live?.[0]?.actor) || roles.values().next().value
   function choose(id) {
+    locate(null)
     if (group && id !== team.id) {
       setBatch({ job: j.id, ids: group.includes(id) ? group.filter((x) => x !== id) : [...group, id] })
       return
@@ -732,6 +834,16 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
   useEffect(() => {
     if (!group && current.id !== actor) pick(current.id)
   }, [current.id, actor])
+  function clearScope() {
+    setBatch(null)
+    setOrigin(null)
+    locate(null)
+    setScope(crypto.randomUUID())
+    if (actor === team.id) pick(o.roles[0].id)
+  }
+  const done = (id) => {
+    if (id === scope) clearScope()
+  }
   return (
     <main className={'dialogue' + (show ? ' expanded' : '')}>
       {show && (
@@ -760,28 +872,46 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
               新建任务
             </button>
           </div>
-          <label>
-            任务与对话
+          <div className="history-label">
+            <span>任务与对话</span>
+            <button
+              className="textlink"
+              title="搜索任务与对话"
+              aria-haspopup="dialog"
+              onClick={() => browse(true)}
+            >
+              <ListFilter />
+              查看全部
+            </button>
+          </div>
+          <div className="history-picker">
             <Picker
               label="当前任务"
               wide
               value={scope}
               onChange={(id) => select(id)}
               placeholder={creating ? '新建任务' : '新对话'}
-              options={[
-                ...jobs.map((x) => [
-                  x.id,
-                  x.goal,
-                  statuses[x.status] + ' · ' + (x.projectName || '复盘') + ' · ' + fmt(x.created),
-                ]),
-                ...Array.from(history, ([id, m]) => [
-                  id,
-                  id === 'legacy' ? '早期独立对话' : m.text || '选文批注',
-                  '对话 · ' + m.role + ' · ' + fmt(m.at),
-                ]).reverse(),
-              ]}
+              options={records.map((row) => [row.id, row.title, recordLabel(row)])}
             />
-          </label>
+            {selected && (
+              <DeleteRecord
+                key={scope + ':' + selected.messages.at(-1)?.id}
+                row={selected}
+                org={o.id}
+                act={act}
+                done={done}
+                compact
+              />
+            )}
+          </div>
+          {browser && (
+            <HistoryBrowser
+              {...{ scope, select, act, done }}
+              org={o.id}
+              rows={records}
+              close={() => browse(false)}
+            />
+          )}
           <input
             aria-label="搜索对话角色"
             placeholder="搜索角色"
@@ -879,6 +1009,7 @@ export function Dialogue({ config, o, jobs, projects, act, online, initial, open
             jobs,
             dialogue,
             conversation,
+            hit,
             creating,
             eligible,
             cancel: () => select(origin.scope, origin.actor),

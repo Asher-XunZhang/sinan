@@ -237,3 +237,30 @@
     display: none;
   }
 }
+.pref-rule {
+  border-top: 1px solid var(--line);
+  padding: 16px 0 0;
+  margin-top: 16px;
+}
+.pref-rule p {
+  white-space: pre-wrap;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.pref-rule label {
+  flex-direction: row;
+  align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pref-rule input {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+}
+.pref-rule small {
+  color: var(--fg);
+}
+.rule-form textarea {
+  resize: vertical;
+}

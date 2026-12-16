@@ -48,7 +48,8 @@ function Card({ entry: x, act, projects, close }) {
         {x.reason && <strong>{x.reason}</strong>}
         {business && !x.active && (
           <p>
-            拟由「{x.assignment?.toTitle || x.role}」执行。{x.assignment?.reason}
+            拟由「{x.assignment?.toTitle || x.role}」{x.assignment?.team ? '安排团队执行' : '执行'}。
+            {x.assignment?.reason}
           </p>
         )}
         {x.network && (

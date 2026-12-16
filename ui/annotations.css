@@ -1,0 +1,160 @@
+::highlight(sinan-note) {
+  background: #a6d3ff;
+  color: #162f45;
+}
+.note-pin {
+  position: fixed;
+  z-index: 18;
+  pointer-events: none;
+  background: #087def;
+  color: white;
+  border-radius: 16px;
+  min-width: 27px;
+  line-height: 27px;
+  text-align: center;
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+.note-editor,
+.note-menu {
+  position: fixed;
+  z-index: 19;
+  margin: 0;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  box-shadow:
+    0 6px 24px #17324d19,
+    0 1px 4px #12283b0c;
+  max-width: calc(100vw - 20px);
+}
+.note-editor {
+  width: 322px;
+  border-radius: 25px;
+  padding: 8px 9px 8px 15px;
+}
+.note-editor.compact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.note-editor textarea,
+.note-editor textarea:focus {
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  resize: none;
+  display: block;
+  width: 100%;
+  line-height: 23px;
+  max-height: min(30dvh, 210px);
+  overflow-wrap: anywhere;
+}
+.note-editor > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.note-editor.expanded {
+  padding: 13px 13px 10px;
+  border-radius: 18px;
+  width: min(420px, calc(100vw - 20px));
+}
+.note-editor.expanded > div {
+  margin-top: 12px;
+}
+.note-editor small {
+  display: block;
+  max-height: 64px;
+  overflow: auto;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.note-save,
+.note-cancel {
+  height: 32px;
+  border-radius: 20px;
+  min-width: 32px;
+}
+.note-save {
+  color: white;
+  background: var(--ink);
+}
+.note-save:not(:disabled):hover {
+  background: #304552;
+  color: white;
+}
+.expanded .note-save,
+.note-cancel {
+  padding: 0 14px;
+}
+.note-cancel {
+  margin-left: auto;
+  border: 1px solid var(--line);
+}
+.note-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  padding: 2px;
+  align-self: flex-start;
+}
+.note-chip button {
+  height: 30px;
+  padding: 0 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.note-chip svg,
+.note-menu li > span,
+.note-menu small,
+.note-menu .icon {
+  color: var(--fg);
+}
+.note-chip button:last-child svg {
+  width: 14px;
+}
+.note-menu {
+  width: 406px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px;
+  border-radius: 14px;
+}
+.note-menu li {
+  display: flex;
+  gap: 3px;
+  align-items: flex-start;
+  padding: 9px 0;
+}
+.note-menu li + li {
+  border-top: 1px solid var(--line);
+}
+.note-menu li > span {
+  padding: 7px 2px 0 7px;
+}
+.note-menu .note-excerpt {
+  display: block;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+}
+.note-excerpt span,
+.note-excerpt small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.note-excerpt span {
+  font-weight: 600;
+}
+.note-menu .icon {
+  flex: none;
+}

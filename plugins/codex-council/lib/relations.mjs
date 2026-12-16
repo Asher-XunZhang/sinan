@@ -128,6 +128,21 @@ export function executors(o, p, now = Date.now()) {
           ))),
   )
 }
+// An explicitly managed project already has its own scheduler. Never widen
+// its member list through the conversation intake.
+export function teamCandidates(o, p, lead, now = Date.now()) {
+  if (!p || p.manager || p.org !== o.id) return []
+  const edges = o.links.filter(
+    (l) => l.source === lead && ['manage', 'delegate'].includes(l.kind) && inScope(l, p, now),
+  )
+  return o.roles.filter(
+    (r) =>
+      r.parent &&
+      r.id !== lead &&
+      r.id !== p.review &&
+      (r.parent === lead || edges.some((l) => l.target === r.id)),
+  )
+}
 export function related(links, actor, kind) {
   const result = new Set()
   for (const l of links)

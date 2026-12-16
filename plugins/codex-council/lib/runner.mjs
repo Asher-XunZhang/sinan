@@ -1,3 +1,4 @@
+import { rulesContext } from './org-rules.mjs'
 import { studyRoles, recordLearning } from './study.mjs'
 import { timingPrompt, timingResult } from './cadence.mjs'
 import { steering } from './steering.mjs'
@@ -26,6 +27,7 @@ import {
   focus,
   recall,
   coaching,
+  dispatchMemory,
   bookFor,
   reflectionGroups,
   routineReflections,
@@ -596,7 +598,10 @@ export function scheduler(
         spec.prompt +=
           '\n当前沙箱' +
           (spec.networkAccess ? '允许联网。' : '默认离线。') +
-          '需要最新远程源码时应核实远程引用和提交号，无法核实时明确说明。用户要求先确认、或缺少必要参数时先使用 request_user_input，等待明确同意。工具不可用、被拒绝或未得到答复时不要执行该操作，说明阻碍。'
+          (['work', 'review', 'inspect'].includes(phase)
+            ? '需要最新远程源码时应核实远程引用和提交号，无法核实时明确说明。'
+            : '按本阶段职责使用已交付的依据，避免重复调查。') +
+          '用户要求先确认、或缺少必要参数时先使用 request_user_input，等待明确同意。工具不可用、被拒绝或未得到答复时不要执行该操作，说明阻碍。'
       }
       const delegates =
         j.kind === 'work' && ['work', 'dispatch', 'accept', 'report', 'delegate'].includes(phase)
@@ -677,7 +682,12 @@ export function scheduler(
         const memoryKey = role.id + '/' + phase
         const loaded = cache.has(memoryKey)
         const memory =
-          reflecting || j.study ? { methods: [] } : cache.get(memoryKey) || recall(o, role, j, phase)
+          reflecting || j.study
+            ? { methods: [] }
+            : cache.get(memoryKey) ||
+              (phase === 'dispatch' && j.kind === 'work'
+                ? dispatchMemory(store.read(), o, role, j)
+                : recall(o, role, j, phase))
         if (j.study && phase !== 'learn') spec.prompt += '\n只审议组织分工，不改岗位手册，used 留空。'
         else if (!j.study && !reflecting) {
           const shared =
@@ -689,6 +699,8 @@ export function scheduler(
           if (meta.ballot) spec.prompt = label(role) + coachingText + '\n' + prompt
           else spec.prompt += coachingText
         }
+        if (!reflecting && phase !== 'learn')
+          spec.prompt = rulesContext(store.read().orgs.find((x) => x.id === o.id)) + spec.prompt
         const now = Date.now()
         const orders = reflecting
           ? []

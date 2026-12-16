@@ -17,7 +17,7 @@ import { attachment } from '../plugins/codex-council/lib/attachment.mjs'
 import { pathToFileURL } from 'node:url'
 import { symlinkSync } from 'node:fs'
 import { turnParams } from '../plugins/codex-council/lib/sessions.mjs'
-import { applyRoleReply } from '../plugins/codex-council/lib/intent.mjs'
+import { applyRoleReply, intakeMemory, roleRequest } from '../plugins/codex-council/lib/intent.mjs'
 import { partialField, streamsFor } from '../plugins/codex-council/lib/replies.mjs'
 import { decideTeam } from '../plugins/codex-council/lib/team.mjs'
 import { confer } from '../plugins/codex-council/lib/meeting.mjs'
@@ -2367,4 +2367,138 @@ test('named timing round trips without retaining role ids in templates or dangli
   delete yaml.policy.decider
   h.act({ type: 'applyTemplate', definition: yaml })
   assert.equal(h.org().policy.timing, 'rotation')
+})
+
+test('conversation dispatch learns from the observed path and can try a different team without role rules', async (t) => {
+  const h = harness(t)
+  const [chief, lead, , , , worker] = h.org().roles
+  const project = h.project({ owner: 'auto', review: 'parent' })
+  const goal = '检查两条分支的工程实现和仓库证据'
+  const sample = {
+    when: '核对工程实现',
+    how: '由部门分派核验并独立复核，再向上汇报',
+    verify: '分开记录执行、复核与汇报',
+    avoid: '只需直接答疑时',
+  }
+  const reflect = []
+  h.start(
+    async ({ phase, role, write }) => {
+      if (phase === 'dispatch') {
+        assert.equal(role.id, lead.id)
+        return split(worker)
+      }
+      assert.equal(write, false)
+      return done
+    },
+    undefined,
+    async ({ role, prompt }, steps) => {
+      if (role.id === chief.id) reflect.push(prompt)
+      return {
+        entries: steps.map((x) => ({
+          step: x.step,
+          lesson: '证据',
+          next: '按职责拆分',
+          ...(role.id === chief.id && x.phase === 'dispatch' && !x.used ? sample : {}),
+        })),
+      }
+    },
+  )
+  const next = async (round) => {
+    const a = { type: 'roleMessage', org: h.org().id, actor: chief.id, project, text: goal }
+    const id = h.act(a),
+      m = h.org().dialogue.at(-1)
+    const memory = intakeMemory(h.state(), h.org(), m)
+    const request = roleRequest(h.state(), h.org(), null, m, {}, memory)
+    const prior = memory.methods.find((x) => x.how === sample.how)
+    if (round === 1) assert.equal(prior, undefined)
+    if (round === 2) {
+      assert.ok(prior.candidate)
+      assert.match(request.prompt, /关注交付环节重复核验/)
+      assert.equal(memory.traces[0].source, h.state().jobs[0].id)
+      assert.equal(memory.traces[0].steps.find((x) => x[1] === 'review')[0], chief.title)
+    }
+    const out = {
+      route: 'assign',
+      assignee: lead.id,
+      reason: '按角色职责',
+      evidence: goal,
+      delivery: prior ? 'team' : 'direct',
+      used: prior?.id || 'invalid',
+    }
+    h.update((s) => applyRoleReply(s, a, id, out, memory))
+    await h.drain()
+    const j = h.state().jobs[0]
+    assert.equal(j.status, 'done', j.message)
+    assert.equal(j.assignment.team, round === 2)
+    assert.equal(j.steps[0].usedMethod?.id, prior?.id)
+    return j
+  }
+  const first = await next(1)
+  assert.equal(first.steps.find((x) => x.phase === 'work').actor, lead.id)
+  assert.equal(first.steps.find((x) => x.phase === 'review').actor, chief.id)
+  assert.match(reflect[0], /实际分工/)
+  assert.match(reflect[0], /派工复盘/)
+  const method = () => h.org().books[chief.id].methods.find((x) => x.how === sample.how)
+  assert.equal(method().project, project)
+  assert.equal(method().good, 0)
+  h.act({ type: 'routingFeedback', id: first.id, previous: '', note: '关注交付环节重复核验' })
+  const second = await next(2)
+  assert.deepEqual(
+    second.steps.filter((x) => !x.intake).map((x) => [x.actor, x.phase]),
+    [
+      [lead.id, 'dispatch'],
+      [worker.id, 'work'],
+      [lead.id, 'review'],
+      [lead.id, 'accept'],
+      [chief.id, 'report'],
+    ],
+  )
+  assert.equal(method().good, 1)
+  assert.equal(method().candidate, false)
+  const copy = { actor: chief.id, project: 'another-project', text: goal, rev: h.org().rev }
+  assert.doesNotMatch(JSON.stringify(intakeMemory(h.state(), h.org(), copy)), /重复核验|由部门分派核验/)
+  const feedback = h.state().jobs[1].routingFeedback
+  assert.throws(
+    () => h.act({ type: 'routingFeedback', id: first.id, previous: '', note: '旧页面' }),
+    /已更新/,
+  )
+  h.act({ type: 'routingFeedback', id: first.id, previous: feedback.id, note: '' })
+  assert.equal(h.state().jobs[1].routingFeedback, undefined)
+})
+
+test('a selected team may not silently fall back to personal execution or broaden project membership', async (t) => {
+  const h = harness(t)
+  const [chief, lead, , , , worker] = h.org().roles
+  const project = h.project({ owner: 'auto' })
+  function assign(target, delivery = 'team') {
+    const a = {
+      type: 'roleMessage',
+      org: h.org().id,
+      actor: worker.id,
+      project,
+      text: '请按部门分工核对代码',
+    }
+    const id = h.act(a)
+    const out = { route: 'assign', delivery, assignee: target.id, reason: '按职责核查', evidence: a.text }
+    return h.update((s) => applyRoleReply(s, a, id, out))
+  }
+  assert.throws(() => assign(worker), /没有可派工/)
+  let n = 0
+  h.start(async ({ phase }) => (phase === 'dispatch' ? split(...(n++ ? [chief] : [])) : done))
+  for (let i = 0; i < 2; i++) {
+    assign(lead)
+    await h.drain()
+    const j = h.state().jobs[0]
+    assert.equal(j.status, 'blocked')
+    assert.ok(!j.steps.some((x) => x.phase === 'work'))
+  }
+  h.act({
+    ...h.state().projects[0],
+    type: 'project',
+    manager: h.org().roles[2].id,
+    members: [h.org().roles[6].id],
+    review: 'none',
+    shared: false,
+  })
+  assert.throws(() => assign(h.org().roles[6]), /没有可派工/)
 })

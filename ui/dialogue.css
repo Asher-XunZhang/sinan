@@ -338,10 +338,6 @@
   min-width: 0;
   flex: 1;
 }
-.quote-row .textlink {
-  min-height: 21px;
-  width: 24px;
-}
 .quote-row summary {
   cursor: pointer;
   white-space: nowrap;
@@ -349,13 +345,6 @@
   text-overflow: ellipsis;
   display: block;
   color: #526575;
-}
-.quote-row input {
-  background: transparent;
-  border: none;
-  font-size: 14px;
-  padding: 5px 0;
-  box-shadow: none;
 }
 .quote-row p {
   white-space: pre-wrap;
@@ -429,4 +418,35 @@
 }
 .project-stop .btn {
   flex: none;
+}
+
+.routing-feedback {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.routing-feedback summary {
+  cursor: pointer;
+  color: var(--accent, #007567);
+  width: fit-content;
+  padding-block: 6px;
+}
+.routing-feedback[open] {
+  display: grid;
+  gap: 8px;
+}
+.routing-feedback small,
+.routing-feedback textarea {
+  display: block;
+  width: 100%;
+  line-height: 1.6;
+  margin-block: 6px;
+}
+.routing-feedback .textlink {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  margin-inline: 6px;
+}
+.routing-feedback .inline {
+  justify-content: flex-end;
 }

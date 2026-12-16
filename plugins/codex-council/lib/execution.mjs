@@ -186,7 +186,11 @@ export async function execute(store, id, stage, broker, signal) {
     }
     return { status: failed ? 'blocked' : 'done', summary: details() }
   }
-  if (!pm && j.owner === 'auto')
+  // Reuse the existing hierarchy only when the recipient opted into a team.
+  // A change in project scope must not turn an approved team into a personal job.
+  if (j.assignment?.team && (pm || j.owner !== j.assignment.to || !eligible.some((r) => r.id === j.owner)))
+    return close('原定团队已不符合项目分工，未执行。')
+  if (!pm && (j.owner === 'auto' || j.assignment?.team))
     return hierarchy({ j, ceo, options, context, stage, deliver, store, broker, signal })
   let blocked = false
   async function close(reason = '') {
@@ -233,10 +237,11 @@ export async function execute(store, id, stage, broker, signal) {
   for (const part of plan) {
     if (!eligible.some((r) => r.id === part.role) || !part.task?.trim())
       return close('派工超出本项目授权或任务内容为空，未执行项目操作。')
-    // The recipient already chose this executor, possibly with explicit user confirmation.
-    if (j.assignment) continue
   }
   for (const part of plan) {
+    // A direct assignment names the actual executor. Legacy configured projects
+    // without a conversation decision still use their explicit delegation links.
+    if (j.assignment?.team === false) continue
     const choices = options.filter(
       (r) =>
         !assigned.has(r.id) &&

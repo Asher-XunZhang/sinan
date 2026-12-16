@@ -57,18 +57,26 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       }
     return ids
   }
+  // The conversation already selected the team. Preserve this choice without
+  // asking the root to decide again. Subsequent branches use the frozen links.
+  const selected = j.assignment?.team ? j.owner : null
   let remaining = 32
   async function visit(leader, task, ancestors, branch, write, prior = [], via = '直属', conflictId) {
     const path = [...ancestors, leader.id],
       route = path.map((id) => item(roles, id).title)
     const meta = { conflictId, branch, route, via, task, assignedBy: ancestors.at(-1) }
-    const allowed = outgoing(leader).filter((x) => !path.includes(x.id) && x.id !== j.review)
     const root = leader === ceo
+    const forwarded = root && selected && selected !== ceo.id
+    const allowed = forwarded
+      ? [item(roles, selected)]
+      : outgoing(leader).filter((x) => !path.includes(x.id) && x.id !== j.review)
     const packet = JSON.stringify({ 任务: task, 汇报路径: route, 上游交付: prior, 本项允许修改: write })
     async function work() {
       return deliver(leader, task, meta, write, prior)
     }
     if (!allowed.length) {
+      if (leader.id === selected)
+        return root ? summarize([stop('接单岗位已无可派工成员。')]) : stop('接单岗位已无可派工成员。')
       if (!root) return work()
       if (roles.length === 1) {
         const result = await work()
@@ -96,8 +104,9 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
     }
     const candidates = allowed.map((r) => ({
       ...item(options, r.id),
-      路径:
-        r.parent === leader.id
+      路径: forwarded
+        ? '对话选定团队'
+        : r.parent === leader.id
           ? '直属'
           : links.some((l) => l.source === leader.id && l.target === r.id && l.kind === 'manage')
             ? '项目管理'
@@ -108,28 +117,37 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
         .jobs.flatMap((x) => x.live || [])
         .filter((x) => x.actor === r.id).length,
     }))
-    const decision = await broker.plan(j, reachable(leader, ancestors), () =>
-      stage(
-        leader,
-        'dispatch',
-        (root
-          ? '你接收用户目标，必须从候选的直属部门开始逐级派工，不越级。'
-          : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
-          '先把目标转成可核验的交付标准，优先一次完成。一个岗位能完成就不拆分，确需分工时按能力、负荷、成本和依赖拆为最多四项，每项只设一位责任人。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
-          'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。独立任务必须并行，after 填空数组。仅真正依赖其他同层交付时才在 after 填同层 role ID。' +
-          'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
-          context(leader.id) +
-          '本层范围 ' +
-          packet +
-          '候选 ' +
-          JSON.stringify(candidates),
-        meta,
-      ),
-    )
+    const decision = forwarded
+      ? { assignments: [{ role: selected, task, write }] }
+      : await broker.plan(j, reachable(leader, ancestors), () =>
+          stage(
+            leader,
+            'dispatch',
+            (leader.id === selected
+              ? '收件人选择了团队分工。请按本次要求在授权候选中派工，不能改为本人执行。'
+              : root
+                ? '你接收用户目标，必须从候选的直属部门开始逐级派工，不越级。'
+                : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
+              '先把目标转成可核验的交付标准，优先一次完成。一个岗位能完成就不拆分，确需分工时按能力、负荷、成本和依赖拆为最多四项，每项只设一位责任人。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
+              'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。独立任务必须并行，after 填空数组。仅真正依赖其他同层交付时才在 after 填同层 role ID。' +
+              'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
+              context(leader.id) +
+              '本层范围 ' +
+              packet +
+              '候选 ' +
+              JSON.stringify(candidates),
+            meta,
+          ),
+        )
     const parts = decision.assignments
     const problem = validate(parts, allowed)
     if (problem) return summarize([stop(problem)])
-    if (!parts.length) return root ? summarize([stop('最高负责人没有下发任务。')]) : work()
+    if (!parts.length)
+      return root
+        ? summarize([stop('最高负责人没有下发任务。')])
+        : leader.id === selected
+          ? stop('团队未选出可执行成员。')
+          : work()
     if (parts.length > remaining) return summarize([stop('本轮已达到分工上限，请缩小任务范围。')])
     remaining -= parts.length
     const promises = new Map()
@@ -154,7 +172,9 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           via: item(candidates, child.id).路径,
           prior: [...prior, ...deps.map(brief)].slice(-6),
           reach: reachable(child, path),
-          alternatives: allowed.filter((r) => !parts.some((x) => x.role === r.id) && !outgoing(r).length),
+          alternatives: forwarded
+            ? []
+            : allowed.filter((r) => !parts.some((x) => x.role === r.id) && !outgoing(r).length),
           run: (target, task, inputs, caseId) =>
             visit(target, task, path, number, permitted, inputs, item(candidates, target.id).路径, caseId),
         })

@@ -473,3 +473,129 @@ test('invalid or expired handoffs never fall back to the sender or grant the rev
   assert.equal(h.read().jobs.length, 0)
   assert.equal(h.org().dialogue.at(-1).status, 'confirming')
 })
+
+test('a shared practice is one org rule, never a roster change or copies in role books', () => {
+  const h = setup(),
+    o = h.org(),
+    conversation = randomUUID()
+  const rules = () => h.org().rules
+  const books = structuredClone(o.books)
+  for (const text of ['请将这次对话进行复盘，我要求所有角色都必须学会', '我说的复盘就是需要写入规则']) {
+    const a = { type: 'roleMessage', org: o.id, actor: h.chief.id, text, conversation }
+    const id = h.act(a)
+    const choices = roleRequest(h.read(), h.org(), null, h.org().dialogue.at(-1), {}).outputSchema
+      .properties.route.enum
+    assert.ok(choices.includes('rule') && !choices.includes('structure'))
+    const apply = (route, evidence = text) =>
+      h.update((s) => applyRoleReply(s, a, id, { route, evidence, answer: '交付需注明依据。' }))
+    assert.throws(() => apply('structure'), /不可用/)
+    assert.throws(() => apply('rule', '部分原文'), /原始要求/)
+    apply('rule')
+    assert.equal(rules().length, 1)
+    assert.equal(h.org().dialogue.at(-1).ruleId, rules()[0].id)
+    assert.equal(h.org().dialogue.at(-1).conversation, conversation)
+  }
+  assert.equal(h.read().jobs.length, 0)
+  assert.deepEqual(h.org().books, books)
+  assert.equal(h.org().rev, o.rev)
+  for (const r of h.org().roles)
+    assert.match(
+      roleRequest(h.read(), h.org(), null, { text: '请说明', actor: r.id, rev: o.rev }, {}).prompt,
+      /交付需注明依据/,
+    )
+  const other = organization('测试', 'company', [])
+  assert.doesNotMatch(
+    roleRequest(h.read(), other, null, { text: '请说明', actor: other.roles[0].id, rev: other.rev }, {})
+      .prompt,
+    /交付需注明依据/,
+  )
+  const rule = (op, opts = {}) =>
+    h.act({ type: 'organizationRule', op, id: rules()[0].id, version: rules()[0].version, ...opts })
+  const version = rules()[0].version
+  rule('toggle', { enabled: false })
+  assert.throws(() => rule('edit', { version, text: '冲突' }), /已更新/)
+  assert.doesNotMatch(
+    roleRequest(h.read(), h.org(), null, { text: '请说明', actor: h.tech.id, rev: o.rev }, {}).prompt,
+    /交付需注明依据/,
+  )
+  rule('edit', { text: '请核验来源。' })
+  assert.throws(() => rule('delete'), /请确认/)
+  rule('delete', { confirm: true })
+  assert.deepEqual(rules(), [])
+  for (const text of ['这次不要写入规则', '这个共同原则是什么？', '不要新增岗位', '只是想了解进度']) {
+    const routes = roleRequest(
+      h.read(),
+      h.org(),
+      null,
+      { text, actor: h.chief.id, conversation, rev: o.rev },
+      {},
+    ).outputSchema.properties.route.enum
+    assert.ok(!routes.includes('rule') && !routes.includes('structure'))
+  }
+})
+test('delete checks organization, last message, active jobs and replies; a linked task is separate', () => {
+  const h = setup(),
+    job = h.start(),
+    org = h.org().id
+  const del = { type: 'deleteJob', id: job, last: '', confirm: true }
+  assert.throws(() => h.act(del), /结束/)
+  const a = { type: 'roleMessage', actor: h.chief.id, org, conversation: randomUUID(), text: '进展如何' }
+  const id = h.act(a),
+    drop = { type: 'deleteConversation', conversation: a.conversation, last: id, confirm: true }
+  assert.throws(() => h.act(drop), /处理/)
+  h.update((s) => applyRoleReply(s, a, id, { route: 'answer', answer: '未开始' }))
+  const next = h.act({ ...a, conversation: randomUUID() })
+  assert.throws(() => h.act({ ...drop, confirm: false }), /确认/)
+  assert.throws(() => h.act({ ...drop, last: next }), /变化/)
+  h.act(drop)
+  assert.deepEqual(
+    h.org().dialogue.map((m) => m.id),
+    [next],
+  )
+  h.update((s) => {
+    s.orgs[0].dialogue[0].next = job
+    finish(s, job, 'blocked', '受阻')
+  })
+  const msg = h.act({ ...a, conversation: undefined, job })
+  assert.throws(() => h.act(del), /变化/)
+  assert.throws(() => h.act({ ...del, last: msg }), /处理/)
+  h.act({ type: 'withdraw', job, id: msg })
+  const another = h.act({ type: 'createOrg', name: '独立测试', template: 'company' })
+  assert.throws(
+    () => h.act({ ...del, last: msg, org: another, rev: h.read().orgs.at(-1).rev }),
+    /组织不匹配/,
+  )
+  h.act({ ...del, last: msg })
+  assert.equal(h.read().jobs.length, 0)
+  assert.equal(h.org().dialogue[0].next, undefined)
+  assert.equal(h.read().projects.length, 1)
+})
+test('activity mixes conversations, old tasks with new progress, and completion, without crossing orgs', async () => {
+  const { timeline, findRecord } = await import('../ui/history.mjs')
+  const o = {
+    id: 'org',
+    dialogue: [
+      { conversation: 'c', actor: 'one', text: '第一条', at: 10 },
+      { conversation: 'c', actor: 'two', text: '检查结果', reply: '第二条', at: 20, updated: 70 },
+    ],
+  }
+  const jobs = [
+    {
+      org: 'org',
+      id: 'a',
+      created: 1,
+      goal: '试用',
+      steps: [{ actor: 'three', summary: '验收报告', at: 80 }],
+    },
+    { org: 'org', id: 'b', created: 50, goal: '交付', ended: 60 },
+    { org: 'else', id: 'private', created: 100 },
+  ]
+  const list = timeline(o, jobs)
+  assert.deepEqual(
+    list.map((x) => x.id),
+    ['a', 'c', 'b'],
+  )
+  assert.equal(findRecord(list[0], '验收').actor, 'three')
+  assert.equal(findRecord(list[1], '第二条').actor, 'two')
+  assert.equal(findRecord(list[1], '其他'), undefined)
+})

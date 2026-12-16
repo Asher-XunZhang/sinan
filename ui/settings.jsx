@@ -1,6 +1,8 @@
+import { threads } from './history.mjs'
 import { Picker } from './picker'
 import React, { useState, useEffect, useRef } from 'react'
 import {
+  ScrollText,
   ShieldCheck,
   BookOpen,
   FileCode2,
@@ -261,12 +263,17 @@ function Records({ o, jobs, save, history, open }) {
               : []),
           ]
         }),
-        ...[o, ...jobs]
+        ...threads(o.dialogue).map(({ id, title, at, messages }) => [
+          '独立对话 · ' + title,
+          messages.length + ' 条消息 · ' + fmt(at),
+          { kind: 'dialogue', conversation: id, last: messages.at(-1).id },
+        ]),
+        ...jobs
           .filter((x) => x.dialogue?.length)
           .map((x) => [
-            x === o ? '独立角色对话' : x.goal,
+            x.goal,
             x.dialogue.length + ' 条消息 · ' + fmt(x.dialogue.at(-1).at),
-            { kind: 'dialogue', job: x === o ? undefined : x.id, last: x.dialogue.at(-1).id },
+            { kind: 'dialogue', job: x.id, last: x.dialogue.at(-1).id },
           ]),
       ]
   return (
@@ -410,9 +417,105 @@ function Composer({ config, act }) {
     </>
   )
 }
+function OrganizationRules({ o, act }) {
+  const [draft, edit] = useState(null),
+    [busy, wait] = useState(false)
+  async function save(a) {
+    wait(true)
+    const ok = await act(
+      { type: 'organizationRule', ...a },
+      a.op === 'delete' ? '规则已删除' : '组织规则已更新',
+    )
+    if (ok) edit(null)
+    wait(false)
+  }
+  return (
+    <>
+      <h3>组织规则 · {o.name}</h3>
+      <p>
+        只在本组织内共享。已启用的规则会随新的对话与任务步骤发给角色。规则不改变项目权限、组织模板和个人手册。
+      </p>
+      {draft ? (
+        <form
+          className="rule-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            save(draft)
+          }}
+        >
+          <label>
+            共同工作规则
+            <textarea
+              autoFocus
+              rows={5}
+              maxLength={1000}
+              value={draft.text}
+              onChange={(e) => edit({ ...draft, text: e.target.value })}
+              placeholder="说明适用场景、各自职责与例外情况"
+            />
+          </label>
+          <div className="job-actions">
+            <button className="btn primary" disabled={busy || !draft.text.trim()}>
+              保存规则
+            </button>
+            <button className="btn" type="button" disabled={busy} onClick={() => edit(null)}>
+              取消
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button className="btn" onClick={() => edit({ op: 'add', text: '' })} disabled={busy}>
+          添加规则
+        </button>
+      )}
+      {(o.rules || []).map(({ id, version, text, enabled, source, updated }) => (
+        <div key={id} className="pref-rule">
+          <div className="between">
+            <small>
+              {source ? '来自' + source.role + '的对话 · ' + fmt(source.at) : '手动添加'} · 更新于{' '}
+              {fmt(updated)}
+            </small>
+            <label>
+              <input
+                disabled={busy || !!draft}
+                type="checkbox"
+                role="switch"
+                checked={enabled}
+                onChange={(e) => save({ op: 'toggle', id, version, enabled: e.target.checked })}
+              />
+              {enabled ? '已启用' : '已停用'}
+            </label>
+          </div>
+          <p>{text}</p>
+          <div className="job-actions">
+            <button
+              className="textlink"
+              disabled={busy || !!draft}
+              onClick={() => edit({ op: 'edit', id, version, text })}
+            >
+              编辑规则
+            </button>
+            <ConfirmButton
+              className="textlink history-delete"
+              disabled={busy || !!draft}
+              question="删除后无法撤销。"
+              onConfirm={() => save({ op: 'delete', id, version, confirm: true })}
+            >
+              删除规则
+            </ConfirmButton>
+          </div>
+        </div>
+      ))}
+      {!o.rules?.length && !draft && (
+        <p>还没有共同规则。也可以在独立对话中明确要求角色将一条约定写入组织规则。</p>
+      )}
+    </>
+  )
+}
 const tabs = [
   ['权限', ShieldCheck, Permissions],
   ['对话偏好', Keyboard, Composer],
+  ['组织规则', ScrollText, OrganizationRules],
   ['YAML 模板', FileCode2, Templates],
   ['保存的资料', BookOpen, Records],
   ['会话检索', Search, Records],

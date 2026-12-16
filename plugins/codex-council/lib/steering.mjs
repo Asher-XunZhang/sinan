@@ -1,3 +1,4 @@
+import { rulesContext } from './org-rules.mjs'
 import { item, check } from './domain.mjs'
 import { instruction } from './dialogue.mjs'
 import { confirmOrder, relayOrders, reports } from './handoff.mjs'
@@ -103,7 +104,8 @@ export function steering(store, id, sessions, cwd, signal, run) {
         write: false,
         outputSchema,
         prompt: [
-          '你是' +
+          rulesContext(store.read().orgs.find((o) => o.id === j.org)) +
+            '你是' +
             role.title +
             '，职责是' +
             role.duty +

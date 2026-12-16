@@ -1,3 +1,4 @@
+import { removeConversation } from './history-removal.mjs'
 import { check, item, pending } from './domain.mjs'
 import { parseYaml, blueprint } from './blueprint.mjs'
 import { parseDocument } from '../vendor/yaml.mjs'
@@ -78,13 +79,7 @@ export function configure(s, o, a, models) {
     } else {
       check(a.kind === 'dialogue', '请选择可删除的资料。')
       const scope = a.job ? item(jobs, a.job) : o
-      check(
-        !pending(scope) &&
-          !scope.dialogue?.some((m) => ['thinking', 'sending', 'waiting', 'confirming'].includes(m.status)),
-        '仍有消息正在处理。',
-      )
-      check(scope.dialogue?.length && scope.dialogue.at(-1).id === a.last, '对话有变化，请重新核对。')
-      scope.dialogue = []
+      removeConversation(scope, a)
     }
   } else throw Error('未知设置。')
   config.revision++

@@ -1,3 +1,4 @@
+import { rulesContext } from './org-rules.mjs'
 import { streamStep } from './replies.mjs'
 import { taskSessions } from './sessions.mjs'
 import { item, check } from './domain.mjs'
@@ -68,6 +69,7 @@ export async function confer(store, id, root, direction, signal, deliver, open =
             cwd: root,
             write: false,
             prompt:
+              rulesContext(store.read().orgs.find((o) => o.id === job.org)) +
               '你是' +
               role.title +
               '。职责为' +

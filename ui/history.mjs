@@ -1,0 +1,67 @@
+// One activity order for the compact picker and paged history. Reading is not activity.
+function time(x) {
+  return Math.max(x.at || 0, x.started || 0, x.ended || 0, x.created || 0, x.updated || 0)
+}
+export function threads(messages = []) {
+  const groups = new Map()
+  for (const m of messages) {
+    const id = m.conversation || 'legacy'
+    if (!groups.has(id)) groups.set(id, [])
+    groups.get(id).push(m)
+  }
+  return Array.from(groups, ([id, messages]) => ({
+    id,
+    messages,
+    title: id === 'legacy' ? '早期独立对话' : messages[0].text || '选文批注',
+    at: messages.reduce((max, m) => Math.max(max, time(m)), 0),
+  }))
+}
+
+export function timeline(o, jobs) {
+  const tasks = jobs
+    .filter((j) => j.org === o.id)
+    .map((j) => {
+      const messages = j.dialogue || []
+      let at = Math.max(time(j), j.routingFeedback?.at || 0)
+      for (const group of [messages, j.steps, j.live, j.updates, j.meetings, j.sessions])
+        for (const x of group || []) at = Math.max(at, time(x))
+      return { id: j.id, title: j.goal, job: j, messages, at }
+    })
+  return [...tasks, ...threads(o.dialogue)].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
+}
+
+export function findRecord(row, query) {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return {}
+  const job = row.job
+  const contains = (x) => typeof x === 'string' && x.toLowerCase().includes(needle)
+  if ([job?.goal, job?.projectName, row.id].some(contains)) return {}
+  for (const list of [row.messages, job?.steps, job?.updates]) {
+    for (let i = (list?.length || 0) - 1; i >= 0; i--) {
+      const x = list[i]
+      const text = [
+        x.text,
+        x.reply,
+        x.summary,
+        x.task,
+        x.role,
+        x.order,
+        x.error,
+        ...(x.annotations || []).flatMap((n) => [n.annotation, n.text]),
+      ].find(contains)
+      if (!text) continue
+      const start = Math.max(0, text.toLowerCase().indexOf(needle) - 16)
+      return {
+        actor: x.kind === 'team' ? '@team' : x.actor,
+        role: x.role,
+        clip: (start ? '…' : '') + text.slice(start, start + 96),
+        entry: x,
+      }
+    }
+  }
+  if (contains(row.title)) return {}
+  if (contains(job?.message)) return { clip: job.message }
+  if (contains(job?.assignment?.toTitle)) return { actor: job.assignment.to, clip: job.assignment.toTitle }
+  if (contains(job?.assignment?.fromTitle))
+    return { actor: job.assignment.from, clip: job.assignment.fromTitle }
+}

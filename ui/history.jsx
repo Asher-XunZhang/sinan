@@ -1,0 +1,266 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { Search, Trash2, X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { fmt, statuses } from './common'
+import { findRecord } from './history.mjs'
+import './history.css'
+
+export function recordLabel(row) {
+  const { job, messages, at } = row
+  return (
+    (job ? statuses[job.status] + ' · ' + (job.projectName || '复盘') : '对话 · ' + messages[0].role) +
+    ' · ' +
+    fmt(at)
+  )
+}
+
+function clearDrafts(org, id) {
+  try {
+    const prefix = 'sinan:compose:' + JSON.stringify([org, id === 'legacy' ? null : id]).slice(0, -1) + ','
+    for (const key of Object.keys(sessionStorage))
+      if (key.startsWith(prefix)) sessionStorage.removeItem(key)
+  } catch {
+    /* Private browsing can disable storage. */
+  }
+}
+
+export function DeleteRecord({ row, org, act, done, compact }) {
+  const [asking, set] = useState(false),
+    [busy, wait] = useState(false)
+  const modal = useRef(null)
+  const { job, messages, id, title } = row
+  const name = job ? '删除任务' : '删除对话'
+  const blocked =
+    job && !['done', 'failed', 'blocked', 'canceled'].includes(job.status)
+      ? '请先结束任务'
+      : messages.some((m) => ['thinking', 'confirming', 'sending', 'waiting'].includes(m.status))
+        ? '请先处理待确认或执行中的消息'
+        : ''
+  const last = messages.at(-1)?.id || ''
+  useEffect(() => {
+    if (!asking) return
+    const el = modal.current
+    el.showModal()
+    return () => el.close()
+  }, [asking])
+  async function remove() {
+    wait(true)
+    const ok = await act(
+      {
+        ...(job ? { type: 'deleteJob', id } : { type: 'deleteConversation', conversation: id }),
+        last,
+        confirm: true,
+      },
+      job ? '任务已删除' : '对话已删除',
+    )
+    if (ok) {
+      clearDrafts(org, id)
+      done?.(id)
+    }
+    wait(false)
+    set(false)
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={compact ? 'icon history-trash' : 'textlink history-delete'}
+        aria-label={name}
+        disabled={!!blocked}
+        title={blocked || name}
+        onClick={() => set(true)}
+      >
+        <Trash2 />
+        {!compact && name}
+      </button>
+      {asking &&
+        createPortal(
+          <dialog
+            ref={modal}
+            className="record-dialog delete-dialog"
+            aria-label={name}
+            onCancel={() => set(false)}
+          >
+            <h2>{name}？</h2>
+            <strong>{title}</strong>
+            <p>
+              {job
+                ? '此任务、执行记录和关联的角色对话将从司南中删除。'
+                : id === 'legacy'
+                  ? '将删除早期未分组的全部独立对话。'
+                  : '将删除本次独立对话中所有角色的消息，保留已创建的任务。'}
+              此操作无法撤销。组织规则、岗位手册、决议、项目文件和原始 Codex 会话保留。
+            </p>
+            <div className="actions">
+              <button className="btn" onClick={() => set(false)} disabled={busy}>
+                取消
+              </button>
+              <button className="btn destructive" disabled={!!blocked || busy} onClick={remove}>
+                确认{name}
+              </button>
+            </div>
+          </dialog>,
+          document.body,
+        )}
+    </>
+  )
+}
+
+const size = 8
+export function HistoryBrowser({ rows, scope, org, act, select, done, close }) {
+  const [filter, setFilter] = useState('全部'),
+    [q, setQ] = useState(''),
+    [page, to] = useState(1)
+  const dialog = useRef(null),
+    list = useRef(null),
+    input = useRef(null)
+  useEffect(() => {
+    const el = dialog.current
+    el.showModal()
+    input.current.focus()
+    return () => el.close()
+  }, [])
+  const results = []
+  for (const row of rows) {
+    if (filter !== '全部' && !!row.job !== (filter === '任务')) continue
+    const hit = findRecord(row, q)
+    if (hit) results.push({ row, hit })
+  }
+  const pages = Math.max(1, Math.ceil(results.length / size)),
+    current = Math.min(page, pages)
+  useEffect(() => {
+    list.current.scrollTop = 0
+    to(current)
+  }, [current, filter, q])
+  function open({ row, hit }) {
+    close()
+    select(row.id, hit.actor, hit.entry)
+  }
+  return createPortal(
+    <dialog
+      className="record-dialog history-browser"
+      ref={dialog}
+      aria-label="任务与对话"
+      onCancel={close}
+      onMouseDown={(e) => {
+        if (e.target === dialog.current) {
+          const b = e.target.getBoundingClientRect()
+          if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)
+            close()
+        }
+      }}
+    >
+      <div className="between">
+        <h2>任务与对话</h2>
+        <button className="icon" aria-label="关闭" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="history-query">
+        <Search />
+        <input
+          type="search"
+          ref={input}
+          aria-label="搜索任务与对话"
+          placeholder="搜索任务、项目、角色或消息"
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value)
+            to(1)
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter' && results.length) open(results[0])
+            if (e.key === 'Escape' && q) {
+              e.preventDefault()
+              setQ('')
+              to(1)
+            }
+          }}
+        />
+      </div>
+      <div className="between history-controls">
+        <div role="group" aria-label="筛选记录">
+          {['全部', '任务', '对话'].map((f) => (
+            <button
+              key={f}
+              aria-pressed={filter === f}
+              onClick={() => {
+                setFilter(f)
+                to(1)
+              }}
+            >
+              {f}
+            </button>
+          ))}
+        </div>
+        <span>最近活跃优先</span>
+      </div>
+      <div className="history-results" ref={list}>
+        {!results.length && <p>{q ? '没有找到匹配记录，试试其他关键词。' : '暂无记录'}</p>}
+        {results.slice((current - 1) * size, current * size).map(({ row, hit }) => (
+          <div
+            key={row.id}
+            className={'history-result' + (scope === row.id ? ' selected' : '')}
+            data-id={row.id}
+          >
+            <button
+              className="history-open"
+              aria-current={scope === row.id || undefined}
+              onClick={() => open({ row, hit })}
+            >
+              <span>{row.title}</span>
+              {hit.clip && (
+                <small>
+                  {hit.role && hit.role + ' · '}
+                  {hit.clip}
+                </small>
+              )}
+              <small>{recordLabel(row)}</small>
+            </button>
+            <DeleteRecord key={row.messages.at(-1)?.id} {...{ row, act, org, done }} compact />
+          </div>
+        ))}
+      </div>
+      <div className="between history-footer">
+        <span role="status">共 {results.length} 条</span>
+        <div>
+          <button
+            className="icon"
+            aria-label="上一页"
+            disabled={current === 1}
+            onClick={() => to(current - 1)}
+          >
+            <ChevronLeft />
+          </button>
+          <form
+            key={current}
+            onSubmit={(e) => {
+              e.preventDefault()
+              to(Math.max(1, Math.min(pages, Number(e.currentTarget.elements.page.value) || 1)))
+            }}
+          >
+            <input
+              name="page"
+              aria-label="跳转页码"
+              type="number"
+              min="1"
+              max={pages}
+              defaultValue={current}
+            />{' '}
+            / {pages}
+          </form>
+          <button
+            className="icon"
+            aria-label="下一页"
+            disabled={current === pages}
+            onClick={() => to(current + 1)}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+      </div>
+    </dialog>,
+    document.body,
+  )
+}

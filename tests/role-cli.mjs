@@ -100,6 +100,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         })
         continue
       }
+      if (text === '请写入组织规则，交付附数据来源') {
+        finish(p.threadId, { route: 'rule', answer: '交付时附上数据来源。', evidence: text, questions: [] })
+        continue
+      }
       if (text === '检索已选会话') {
         ask(
           'item/tool/call',
