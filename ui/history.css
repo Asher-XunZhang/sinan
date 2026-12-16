@@ -190,3 +190,30 @@ button.history-delete:not(:disabled):hover {
 .history-picker .history-trash {
   flex: none;
 }
+.history-menu .picker-item {
+  display: flex;
+  align-items: center;
+  font-weight: inherit;
+}
+.history-menu .picker-mark {
+  display: grid;
+}
+.history-menu .picker-caption {
+  min-width: 0;
+  flex: 1;
+}
+.history-menu button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.history-menu .history-trash {
+  flex: none;
+}
+.history-menu .history-result:focus-within,
+.history-menu .history-result:hover {
+  background: #eff4f5;
+}
+.history-menu .history-result.selected:focus-within,
+.history-menu .history-result.selected:hover {
+  background: #d8f0ea;
+}

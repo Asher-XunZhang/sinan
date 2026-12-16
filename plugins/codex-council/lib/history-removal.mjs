@@ -1,3 +1,4 @@
+import { conversationGroups, groupReceipt } from './lineage.mjs'
 import { check, pending } from './domain.mjs'
 
 export function removeConversation(scope, a) {
@@ -21,4 +22,21 @@ export function removeJob(s, o, job, a) {
   s.jobs.splice(s.jobs.indexOf(job), 1)
   for (const scope of [o, ...s.jobs.filter((x) => x.org === o.id)])
     for (const m of scope.dialogue || []) if (m.next === job.id) delete m.next
+}
+
+export function removeThread(s, o, a) {
+  const group = conversationGroups(o, s.jobs).find((g) => g.id === a.id)
+  check(
+    group && a.confirm === true && JSON.stringify(a.receipt) === JSON.stringify(groupReceipt(group)),
+    '会话已变化，请重新确认删除范围。',
+  )
+  const ids = new Set(group.executions.map((j) => j.id))
+  check(
+    !s.jobs.some((t) => pending(t) && (ids.has(t.id) || ids.has(t.dependency?.id) || ids.has(t.resumeOf))),
+    '请先结束会话中的任务。',
+  )
+  if (group.chat.length)
+    removeConversation(o, { conversation: a.id, confirm: true, last: group.chat.at(-1).id })
+  for (const j of group.executions)
+    removeJob(s, o, j, { confirm: true, last: j.dialogue?.at(-1)?.id || '' })
 }

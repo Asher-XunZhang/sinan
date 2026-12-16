@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process'
 import { codexCommand } from './lib/cli.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { openStore } from './lib/store.mjs'
+import { waitingFor } from './lib/dependencies.mjs'
 import { scheduler } from './lib/runner.mjs'
 import { modelCatalog } from './lib/templates.mjs'
 import { check, change } from './lib/domain.mjs'
@@ -53,7 +54,10 @@ async function serve() {
   const snapshot = () => {
     const s = db.read()
     const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
-    return { ...s, requests: requests.list(), events, models, version }
+    const jobs = s.jobs.map((j) =>
+      j.status === 'queued' && j.dependency ? { ...j, waitingReason: waitingFor(s, j) } : j,
+    )
+    return { ...s, jobs, requests: requests.list(), events, models, version }
   }
   const streams = new Set()
   const server = createServer(async (req, res) => {
@@ -187,7 +191,11 @@ async function serve() {
           else action.type = 'roleMessage'
         }
         const result = withUploads(action, () => db.update((d) => change(d, action, models)), db.read())
-        if (['deleteConversation', 'deleteJob', 'removeOrg', 'removeOrgs'].includes(action.type))
+        if (
+          ['deleteConversation', 'deleteJob', 'deleteThread', 'removeOrg', 'removeOrgs'].includes(
+            action.type,
+          )
+        )
           cleanUploads(db.read())
         if (['askRole', 'roleMessage', 'teamRequest'].includes(action.type)) messages.ask(action, result)
         if (action.type === 'confirmMessage' && result?.actor) queue.deliver(action.job, result.actor)

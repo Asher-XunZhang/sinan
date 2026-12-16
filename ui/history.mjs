@@ -1,3 +1,4 @@
+import { conversationGroups } from '../plugins/codex-council/lib/lineage.mjs'
 import { displayTitle, needsTitle, titleSource } from '../plugins/codex-council/lib/titles.mjs'
 
 function heading(record) {
@@ -25,21 +26,46 @@ export function threads(messages = []) {
 }
 
 export function timeline(o, jobs) {
-  const tasks = jobs
-    .filter((j) => j.org === o.id)
-    .map((j) => {
-      const messages = j.dialogue || []
-      let at = Math.max(time(j), j.routingFeedback?.at || 0)
-      for (const group of [messages, j.steps, j.live, j.updates, j.meetings, j.sessions])
-        for (const x of group || []) at = Math.max(at, time(x))
-      return { id: j.id, ...heading(j), job: j, messages, at }
+  return conversationGroups(o, jobs)
+    .map((group) => {
+      const { chat, executions } = group
+      const items = executions.map((j) => {
+        const messages = j.dialogue || []
+        let at = Math.max(time(j), j.routingFeedback?.at || 0)
+        for (const group of [messages, j.steps, j.live, j.updates, j.meetings, j.sessions])
+          for (const x of group || []) at = Math.max(at, time(x))
+        return { id: j.id, ...heading(j), job: j, messages, at }
+      })
+      if (chat.length) items.unshift(threads(chat)[0])
+      const current =
+        executions.find((j) => ['running', 'stopping', 'interrupted'].includes(j.status)) ||
+        executions.findLast((j) => j.status === 'queued' && !j.dependency) ||
+        executions.findLast((j) => !j.dependency || j.status !== 'queued') ||
+        executions.at(-1)
+      const topic = items.find((row) => row.id === group.id) || items[0]
+      return {
+        ...topic,
+        ...group,
+        job: current,
+        items,
+        messages: items.flatMap((x) => x.messages),
+        at: Math.max(...items.map((x) => x.at)),
+      }
     })
-  return [...tasks, ...threads(o.dialogue)].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
+    .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
 }
 
 export function findRecord(row, query) {
   const needle = query.trim().toLowerCase()
   if (!needle) return {}
+  if (row.items) {
+    for (const part of row.items.toReversed()) {
+      const hit = findRecord(part, needle)
+      if (hit) return { ...hit, scope: part.id }
+    }
+    if (row.title.toLowerCase().includes(needle)) return {}
+    return
+  }
   const job = row.job
   const contains = (x) => typeof x === 'string' && x.toLowerCase().includes(needle)
   if ([job?.goal, job?.projectName, row.id].some(contains)) return {}

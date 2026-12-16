@@ -1144,7 +1144,9 @@ test('the intake title survives confirmation without replacing the instruction, 
   const o = h.org()
   o.dialogue.push({ conversation, text: '进展如何', shortTitle: '询问进度' })
   const rows = timeline(o, h.read().jobs)
-  assert.equal(rows.length, 2)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].id, conversation)
+  assert.equal(rows[0].job.id, h.job().id)
   for (const row of rows) {
     assert.equal(row.title, title)
     assert.ok(findRecord(row, 'history-widget'))
@@ -1215,4 +1217,42 @@ test('legacy titles are read-only, organization scoped and cached by normalized 
   )
   assert.equal(displayTitle({ shortTitle: '过长'.repeat(50), text: '问候' }), '问候')
   assert.ok(Array.from(displayTitle({ goal: text.repeat(8) })).length <= 18)
+})
+
+test('one root row across a conversation, execution and recovery, with guarded whole-thread deletion', async () => {
+  const { timeline, findRecord } = await import('../ui/history.mjs')
+  const { groupReceipt } = await import('../plugins/codex-council/lib/lineage.mjs')
+  const h = setup(),
+    id = h.start(),
+    conv = randomUUID()
+  h.update((s) => {
+    s.orgs[0].dialogue = [
+      { id: 'm', conversation: conv, next: id, route: 'assign', text: 'topic', actor: h.chief.id },
+    ]
+    Object.assign(s.jobs[0], {
+      conversationRoot: conv,
+      originMessage: 'm',
+      dialogue: [{ id: 'order', text: 'old evidence', actor: h.worker.id }],
+    })
+    finish(s, id, 'blocked')
+  })
+  const next = h.act({ type: 'resumeWork', id })
+  const first = () => timeline(h.org(), h.read().jobs).find((x) => x.id === conv)
+  assert.equal(first().executions.length, 2)
+  assert.equal(findRecord(first(), 'old evidence').scope, id)
+  const del = { type: 'deleteThread', id: conv, receipt: groupReceipt(first()), confirm: true }
+  assert.throws(() => h.act(del), /结束/)
+  h.update((s) => {
+    claim(s, next)
+    finish(s, next, 'done')
+  })
+  assert.throws(() => h.act(del), /变化/)
+  const other = h.act({ type: 'run', id: h.project, goal: 'topic' })
+  assert.equal(timeline(h.org(), h.read().jobs).length, 2)
+  h.act({ ...del, receipt: groupReceipt(first()) })
+  assert.equal(h.org().dialogue.length, 0)
+  assert.deepEqual(
+    h.read().jobs.map((x) => x.id),
+    [other],
+  )
 })

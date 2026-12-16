@@ -15,12 +15,14 @@ const outputSchema = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['message', 'target', 'mode', 'task'],
+        required: ['message', 'target', 'mode', 'task', 'after', 'artifact'],
         properties: {
           message: field,
           target: field,
           mode: { type: 'string', enum: ['adjust', 'delegate'] },
           task: field,
+          after: { type: 'string', enum: ['independent', 'success', 'artifact'] },
+          artifact: field,
         },
       },
     },
@@ -111,7 +113,7 @@ export function steering(store, id, sessions, cwd, signal, run) {
             '，职责是' +
             role.duty +
             '。现在只处理本次指令，如需检索只调用 sinan_search_history。receipt 用一句话直接回答用户，说明谁在处理、下一步或阻碍，不能声称工作已完成。保持原任务的权限、分工和复核。',
-          '下属在执行时会同步收到原文。只有需要补充分工时填写 handoffs，message 为本轮指令编号、target 为授权下属名称、task 为具体要求。调整在做的工作用 adjust，已结束且需要重新执行用 delegate。无需转交用空数组。不为知会、已转交或团队消息重复派工。',
+          '下属在执行时会同步收到原文。只有需要补充分工时填写 handoffs，message 为本轮指令编号、target 为授权下属名称、task 为具体要求。调整在做的工作用 adjust，已结束且需要重新执行用 delegate。要求验收通过后再做的下游任务必须用 delegate 且 after=success，若还需指定交付文件用 after=artifact，artifact 填项目内可见文件的相对路径。无依赖或 adjust 填 independent。无文件填空字符串。无需转交用空数组。不为知会、已转交或团队消息重复派工。',
           JSON.stringify({
             任务: j.goal,
             授权下属: j.kind === 'work' ? reports(j, role.id).map((x) => x.title) : [],

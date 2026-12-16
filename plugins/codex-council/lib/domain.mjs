@@ -1,9 +1,16 @@
 import { rootId, linkExecution } from './lineage.mjs'
 import { incoming } from './uploads.mjs'
-import { contextKey, recordCollaboration, forecast } from './collaboration.mjs'
+import {
+  contextKey,
+  recordCollaboration,
+  forecast,
+  sessionScope,
+  indexSessionScope,
+} from './collaboration.mjs'
+import { depend, sameProject, projectAllowed, waitingFor, releaseEvidence } from './dependencies.mjs'
 import { validateRequest, grant } from './authority.mjs'
 import { updateRule } from './org-rules.mjs'
-import { removeConversation, removeJob } from './history-removal.mjs'
+import { removeConversation, removeJob, removeThread } from './history-removal.mjs'
 import { indexStudy } from './study.mjs'
 import { assignTiming, timingFields } from './cadence.mjs'
 import { confirmMessage } from './intent.mjs'
@@ -262,6 +269,111 @@ export function followUp(s, o, j, goal, replace) {
   return next
 }
 
+// Model-only edits must not discard an in-flight routing decision. Keep the
+// revision guard for older requests and for every authority or duty change.
+function carryMessages(s, o) {
+  for (const x of [o, ...s.jobs.filter((j) => j.org === o.id)])
+    for (const m of x.dialogue || [])
+      if (m.rev === o.rev - 1 && ['thinking', 'confirming'].includes(m.status)) m.rev = o.rev
+}
+function roleContract(r) {
+  return JSON.stringify([
+    r.title,
+    r.parent,
+    r.duty,
+    !!r.pinned,
+    !!r.voter,
+    !!r.canImproveResponse,
+    !!r.canManageRules,
+    !!r.canManageOrg,
+  ])
+}
+
+// Recovery creates a new execution receipt on the old conversation. It never
+// rewrites the original outcome or silently replays an unrelated pending job.
+function resumeWork(s, o, old, a) {
+  check(old.kind === 'work' && ['blocked', 'failed'].includes(old.status), '只能续接受阻或失败的项目工作。')
+  check(
+    !s.jobs.some((t) => t.resumeOf === old.id && t.status !== 'canceled'),
+    '已有续接记录，请查看最新执行。',
+  )
+  check(!old.dependency || !waitingFor(s, old), '原任务的交付条件尚未满足。')
+  const p = item(s.projects, old.project)
+  check(
+    p.org === o.id && p.directory === old.directory && realpathSync(p.directory) === p.directory,
+    '项目目录已变化。',
+  )
+  const actor = a.owner || old.owner
+  if (actor !== old.owner)
+    check(
+      old.sessions?.some((t) => t.actor === actor) &&
+        old.steps.some(
+          (t) => (t.phase === 'work' && t.actor === actor) || t.assignments?.some((x) => x.role === actor),
+        ),
+      '请选择原分工中的执行人。',
+    )
+  const prior = a.previousModels || []
+  check(Array.isArray(prior) && prior.length <= o.roles.length, '旧模型记录无效。')
+  indexSessionScope(o, p, old, prior)
+  const next = dispatch(s, o, p, a.goal || old.goal, actor, '断点续接', {
+    priority: old.priority,
+    blocking: old.blocking,
+  })
+  next.write = old.write && p.write
+  next.networkAccess = !!old.networkAccess && next.networkAccess
+  next.ask = !!old.ask || next.ask
+  next.resumeOf = next.followUp = old.id
+  next.conversationRoot = rootId(s.jobs, old)
+  next.acceptBy = a.reviewer || old.acceptBy
+  if (next.acceptBy)
+    check(actor !== 'auto' && (!old.assignment?.team || actor !== old.owner), '请指定原分工中的执行人。')
+  if (a.requireThread) next.requireThread = actor
+  if (old.files) next.files = old.files
+  if (old.assignment && actor === old.owner) next.assignment = old.assignment
+  else if (actor !== 'auto')
+    next.assignment = {
+      team: false,
+      to: actor,
+      toTitle: item(o.roles, actor).title,
+      from: old.owner,
+      fromTitle: o.roles.find((r) => r.id === old.owner)?.title,
+      reason: '按原分工续接。',
+    }
+  if (old.dependency) next.dependency = { ...old.dependency }
+  check(projectAllowed(s, next), '原执行人或验收人不符合当前项目权限。')
+  for (const t of s.jobs) {
+    if (t.status !== 'queued' || t.dependency?.id !== old.id || !sameProject(t, next)) continue
+    t.dependency.id = next.id
+    t.addedTo = next.id
+    delete t.contextParent
+  }
+  if (a.downstream) {
+    const prior = item(s.jobs, a.downstream.id)
+    check(
+      sameProject(prior, old) &&
+        prior.addedTo === old.id &&
+        prior.status === 'blocked' &&
+        !s.jobs.some((t) => t.resumeOf === prior.id && t.status !== 'canceled'),
+      '下游任务不匹配或已续接。',
+    )
+    indexSessionScope(o, p, prior)
+    const child = dispatch(s, o, p, a.downstream.goal || prior.goal, prior.owner, '等待上游验收', {
+      priority: prior.priority,
+    })
+    child.resumeOf = prior.id
+    child.addedTo = next.id
+    child.conversationRoot = next.conversationRoot
+    if (prior.files) child.files = prior.files
+    if (a.requireThread) child.requireThread = prior.owner
+    child.write = prior.write && p.write
+    child.networkAccess = !!prior.networkAccess && child.networkAccess
+    child.ask = !!prior.ask || child.ask
+    depend(child, next, { reviewer: next.acceptBy, artifact: a.downstream.artifact })
+    check(projectAllowed(s, child), '下游执行人不符合当前项目权限。')
+  }
+  return next.id
+}
+
 // All mutations run against an isolated draft. The store commits only a successful return.
 export function change(s, a, models) {
   if (a.type === 'importOrg') return restore(s, a.bundle)
@@ -289,10 +401,24 @@ export function change(s, a, models) {
     check(v.org === o.id, '组织不匹配。')
     return v
   }
+  if (['role', 'executiveModel'].includes(a.type))
+    for (const j of s.jobs) {
+      if (j.org !== o.id || !j.project || j.sessionScope) continue
+      const p = s.projects.find((p) => p.id === j.project)
+      if (p) indexSessionScope(o, p, j)
+    }
   switch (a.type) {
+    case 'resumeWork':
+      return resumeWork(s, o, own(s.jobs), a)
     case 'organizationRule':
       return updateRule(o, a).id
+    case 'deleteThread':
+      return removeThread(s, o, a)
     case 'deleteJob':
+      check(
+        !s.jobs.some((j) => pending(j) && (j.dependency?.id === a.id || j.resumeOf === a.id)),
+        '仍有待处理的续接或下游任务。',
+      )
       return removeJob(s, o, own(s.jobs), a)
     case 'deleteConversation':
       return removeConversation(a.job ? own(s.jobs) : o, a)
@@ -519,6 +645,7 @@ export function change(s, a, models) {
         const before = r.title
         Object.assign(r, { title, model, effort })
         o.rev++
+        if (changedModel && !changedRules && title === before) carryMessages(s, o)
         const renamed = title !== before ? '将「' + before + '」改名为「' + title + '」' : ''
         log(
           s,
@@ -538,6 +665,7 @@ export function change(s, a, models) {
       const existing = !!a.id
       const r = existing ? role(a.id) : { id: uid(), face: o.roles.length % 10, parent: role(a.parent).id }
       check(r.parent, '最高负责人只能在自己的任务复盘中改进工作方法。')
+      const before = existing && roleContract(r)
       const title = str(a.title, 36)
       check(!o.roles.some((x) => x.id !== r.id && x.title === title), '该角色名称已存在。')
       if (existing && r.parent !== a.parent) move(s, o, r.id, a.parent)
@@ -566,6 +694,7 @@ export function change(s, a, models) {
       }
       validateSeats(o)
       o.rev++
+      if (before === roleContract(r)) carryMessages(s, o)
       log(s, o, (existing ? '更新' : '新增') + '角色「' + title + '」')
       return r.id
     }
@@ -633,7 +762,15 @@ export function change(s, a, models) {
     case 'run': {
       const p = own(s.projects)
       check(a.owner !== p.review, '复核人不能同时执行。')
-      return dispatch(s, o, p, a.goal || p.goal, a.owner || p.owner, '手动', a).id
+      const job = dispatch(s, o, p, a.goal || p.goal, a.owner || p.owner, '手动', a)
+      if (a.after) {
+        const upstream = item(s.jobs, a.after)
+        job.addedTo = upstream.id
+        job.conversationRoot = rootId(s.jobs, upstream)
+        if (a.reviewer) role(a.reviewer)
+        depend(job, upstream, { reviewer: a.reviewer, artifact: a.artifact })
+      }
+      return job.id
     }
     case 'shareHistory':
     case 'study': {
@@ -672,8 +809,12 @@ export function change(s, a, models) {
     case 'resolve': {
       const j = own(s.jobs)
       check(j.status === 'interrupted', '任务未中断。')
-      j.status = 'canceled'
+      j.status = j.recoverable ? 'failed' : 'canceled'
       j.ended = Date.now()
+      if (j.recoverable) {
+        j.message = '服务中断，已解除占用。可在工作区从中断处继续。'
+        finishHandoffs(s, o, j)
+      }
       break
     }
     case 'decide': {
@@ -723,7 +864,7 @@ export function nextJob(s, now = Date.now()) {
   // Replacements precede queued work and reviews, without bypassing active writers.
   const ordered = [...s.jobs].reverse().sort((a, b) => Number(!!b.replaces) - Number(!!a.replaces))
   for (const j of ordered) {
-    if (j.status !== 'queued' || barriers.has(j.org)) continue
+    if (j.status !== 'queued' || barriers.has(j.org) || waitingFor(s, j)) continue
     if (j.kind === 'audit') {
       barriers.add(j.org)
       if (candidates.some((x) => x.org === j.org)) continue
@@ -746,6 +887,8 @@ export function claim(s, id) {
   const j = item(s.jobs, id),
     o = item(s.orgs, j.org)
   check(j.status === 'queued', '重复领取。')
+  check(!waitingFor(s, j), '上游验收或交付条件不满足。')
+  if (j.dependency) j.acceptedInput = releaseEvidence(s, j)
   Object.assign(j, { status: 'running', started: Date.now(), snapshot: structuredClone(o.roles) })
   if (j.kind === 'work') {
     linkExecution(s.jobs, j)
@@ -755,6 +898,7 @@ export function claim(s, id) {
     j.manager = p.manager || null
     j.links = structuredClone(o.links.filter((l) => inScope(l, p, j.started)))
     j.contextKey = contextKey(o, p, j)
+    j.sessionScope = sessionScope(o, p, j)
     j.baseline = forecast(s.jobs, j)
   }
   return j
@@ -772,8 +916,8 @@ export function finish(s, id, status, message) {
   delete j.snapshot
   const o = item(s.orgs, j.org)
   if (j.study && (j.status === 'done' || j.learned)) indexStudy(o, j)
+  if (j.kind === 'work' && ['done', 'blocked', 'failed'].includes(j.status)) finishHandoffs(s, o, j)
   if (j.kind === 'work' && ['done', 'blocked'].includes(j.status)) {
-    finishHandoffs(s, o, j)
     o.count++
     for (const [actor, goal] of Object.entries(j.organizationRequests || {})) {
       try {
@@ -822,13 +966,19 @@ export function trim(s) {
     for (const id of Object.keys(o.books || {})) if (!retained.has(id)) delete o.books[id]
     if (o.retired.length > 300 && !o.undo) o.retired = o.retired.slice(-300)
   }
+  const protectedIds = new Set(
+    s.jobs
+      .filter(pending)
+      .flatMap((j) => [j.dependency?.id, j.resumeOf])
+      .filter(Boolean),
+  )
   const counts = new Map()
   for (const key of ['events', 'jobs']) {
     counts.clear()
     s[key] = s[key].filter((x) => {
       const n = (counts.get(x.org) || 0) + 1
       counts.set(x.org, n)
-      return n <= (key === 'events' ? 300 : 120) || pending(x) || pendingReply(x)
+      return n <= (key === 'events' ? 300 : 120) || pending(x) || pendingReply(x) || protectedIds.has(x.id)
     })
   }
 }

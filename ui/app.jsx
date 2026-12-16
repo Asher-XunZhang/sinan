@@ -199,7 +199,7 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
             ) : (
               <span>
                 {j.status === 'queued'
-                  ? '等待调度'
+                  ? j.waitingReason || '等待调度'
                   : j.reflectionCount
                     ? '正在归档会话'
                     : j.study

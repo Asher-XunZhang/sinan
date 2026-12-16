@@ -72,6 +72,7 @@ export function branch(jobs, selected, dialogue, org) {
     const children = jobs.filter(
       (x) =>
         !path.includes(x) &&
+        !(x.dependency && x.status === 'queued') &&
         (x.contextParent || x.followUp || x.addedTo || x.replaces) === current.id &&
         parentJob(jobs, x) === current,
     )
@@ -133,12 +134,23 @@ export function roleTrail(s, job, actor, resumedFrom) {
 export function previousSession(state, job, actor) {
   if (!job.contextKey || job.kind !== 'work') return
   const source = ancestors(state.jobs, job).find((x) => x.sessions?.some((t) => t.actor === actor))
-  if (!source || source.contextKey !== job.contextKey || !['done', 'blocked'].includes(source.status))
+  if (!source) return
+  const recover = job.resumeOf === source.id
+  if (
+    !(
+      source.contextKey === job.contextKey ||
+      (job.sessionScope && source.sessionScope === job.sessionScope)
+    ) ||
+    !(['done', 'blocked'].includes(source.status) || (recover && source.status === 'failed'))
+  )
     return
   const session = source.sessions.find((t) => t.actor === actor)
   if (
     session.root !== rootId(state.jobs, job) ||
-    session.status !== 'archived' ||
+    !(
+      session.status === 'archived' ||
+      (recover && source.recoverable && source.status === 'failed' && session.status === 'interrupted')
+    ) ||
     !session.threadId ||
     !session.turnIds?.length ||
     session.turnIds.length !== session.turns
@@ -163,5 +175,30 @@ export function previousSession(state, job, actor) {
     )
   )
     return
-  return { source: source.id, session }
+  return { source: source.id, session, recover }
+}
+
+// The picker and deletion confirmation use the same membership. Titles never
+// establish identity. Ignore missing links to legacy jobs outside this organization.
+export function conversationGroups(o, jobs) {
+  const groups = new Map()
+  function group(id) {
+    if (!groups.has(id)) groups.set(id, { id, chat: [], executions: [] })
+    return groups.get(id)
+  }
+  for (const m of o.dialogue || []) group(m.conversation || 'legacy').chat.push(m)
+  for (const j of jobs) {
+    if (j.org !== o.id) continue
+    const root = j.kind === 'work' ? rootId(jobs, j) : j.id
+    group(root).executions.push(j)
+  }
+  return [...groups.values()].map((g) => {
+    g.executions.sort((a, b) => (a.created || 0) - (b.created || 0))
+    if (!g.chat.length && !g.executions.some((j) => j.id === g.id)) g.id = g.executions[0].id
+    return g
+  })
+}
+
+export function groupReceipt({ chat, executions }) {
+  return [chat.at(-1)?.id || '', ...executions.map((j) => [j.id, j.status, j.dialogue?.at(-1)?.id || ''])]
 }

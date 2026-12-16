@@ -1,5 +1,7 @@
 import React, { useMemo, useEffect, useRef, useState } from 'react'
-import { Search, Trash2, X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Popover } from '@base-ui/react/popover'
+import { groupReceipt } from '../plugins/codex-council/lib/lineage.mjs'
+import { Search, Trash2, X, ChevronLeft, ChevronRight, ChevronDown, Check } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { fmt, statuses } from './common'
 import { request, headers } from './request'
@@ -84,7 +86,12 @@ export function useRecordTitles(org, rows, scope) {
 export function recordLabel(row) {
   const { job, messages, at } = row
   return (
-    (job ? statuses[job.status] + ' · ' + (job.projectName || '复盘') : '对话 · ' + messages[0].role) +
+    (job
+      ? (job.waitingReason || statuses[job.status]) +
+        (row.executions.length > 1 ? ' · ' + row.executions.length + ' 次执行' : '') +
+        ' · ' +
+        (job.projectName || '复盘')
+      : '对话 · ' + messages[0].role) +
     ' · ' +
     fmt(at)
   )
@@ -104,15 +111,14 @@ export function DeleteRecord({ row, org, act, done, compact }) {
   const [asking, set] = useState(false),
     [busy, wait] = useState(false)
   const modal = useRef(null)
-  const { job, messages, id, title } = row
+  const { job, messages, id, title, executions = job ? [job] : [], chat = [] } = row
+  const grouped = executions.length > 1 || (job && chat.length > 0)
   const name = job ? '删除任务' : '删除对话'
-  const blocked =
-    job && !['done', 'failed', 'blocked', 'canceled'].includes(job.status)
-      ? '请先结束任务'
-      : messages.some((m) => ['thinking', 'confirming', 'sending', 'waiting'].includes(m.status))
-        ? '请先处理待确认或执行中的消息'
-        : ''
-  const last = messages.at(-1)?.id || ''
+  const blocked = executions.some((j) => !['done', 'failed', 'blocked', 'canceled'].includes(j.status))
+    ? '请先结束任务'
+    : messages.some((m) => ['thinking', 'confirming', 'sending', 'waiting'].includes(m.status))
+      ? '请先处理待确认或执行中的消息'
+      : ''
   useEffect(() => {
     if (!asking) return
     const el = modal.current
@@ -123,14 +129,15 @@ export function DeleteRecord({ row, org, act, done, compact }) {
     wait(true)
     const ok = await act(
       {
-        ...(job ? { type: 'deleteJob', id } : { type: 'deleteConversation', conversation: id }),
-        last,
+        ...(row.items
+          ? { type: 'deleteThread', id, receipt: asking }
+          : { type: 'deleteJob', id, last: asking.last }),
         confirm: true,
       },
       job ? '任务已删除' : '对话已删除',
     )
     if (ok) {
-      clearDrafts(org, id)
+      for (const part of row.items || [row]) clearDrafts(org, part.id)
       done?.(id)
     }
     wait(false)
@@ -144,7 +151,7 @@ export function DeleteRecord({ row, org, act, done, compact }) {
         aria-label={name}
         disabled={!!blocked}
         title={blocked || name}
-        onClick={() => set(true)}
+        onClick={() => set(row.items ? groupReceipt(row) : { last: messages.at(-1)?.id || '' })}
       >
         <Trash2 />
         {!compact && name}
@@ -160,11 +167,13 @@ export function DeleteRecord({ row, org, act, done, compact }) {
             <h2>{name}？</h2>
             <strong>{title}</strong>
             <p>
-              {job
-                ? '此任务、执行记录和关联的角色对话将从司南中删除。'
-                : id === 'legacy'
-                  ? '将删除早期未分组的全部独立对话。'
-                  : '将删除本次独立对话中所有角色的消息，保留已创建的任务。'}
+              {grouped
+                ? '将删除这段会话、其中的 ' + executions.length + ' 次执行记录和所有关联的角色消息。'
+                : job
+                  ? '此任务、执行记录和关联的角色对话将从司南中删除。'
+                  : id === 'legacy'
+                    ? '将删除早期未分组的全部独立对话。'
+                    : '将删除本次独立对话中所有角色的消息，保留已创建的任务。'}
               此操作无法撤销。组织规则、岗位手册、决议、项目文件和原始 Codex 会话保留。
             </p>
             <div className="actions">
@@ -210,7 +219,7 @@ export function HistoryBrowser({ rows, observe, scope, org, act, select, done, c
   }, [current, filter, q])
   function open({ row, hit }) {
     close()
-    select(row.id, hit.actor, hit.entry)
+    select(hit.scope || row.id, hit.actor, hit.entry)
   }
   return createPortal(
     <dialog
@@ -340,5 +349,84 @@ export function HistoryBrowser({ rows, observe, scope, org, act, select, done, c
       </div>
     </dialog>,
     document.body,
+  )
+}
+
+// A popup of sibling buttons keeps deletion independent from selection.
+export function HistoryPicker({ rows, selected, select, observe, act, org, done, scope }) {
+  const [open, show] = useState(false)
+  const list = useRef(null)
+  function navigate(e) {
+    const delta = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+    if (!delta) return
+    const buttons = [...list.current.querySelectorAll('.history-open')]
+    const current = e.target.closest('.history-result')?.querySelector('.history-open')
+    const index = buttons.indexOf(current)
+    buttons[(index + delta + buttons.length) % buttons.length]?.focus()
+    e.preventDefault()
+  }
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && document.querySelector('dialog.delete-dialog[open]')) return
+        show(next)
+      }}
+    >
+      <Popover.Trigger
+        type="button"
+        className="picker"
+        aria-label="当前任务"
+        data-value={selected?.id || scope}
+        title={selected?.title || '新对话'}
+        disabled={!rows.length}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            show(true)
+          }
+        }}
+      >
+        <span>{selected?.title || '新对话'}</span>
+        <ChevronDown />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner className="picker-layer" sideOffset={5} align="start" collisionPadding={10}>
+          <Popover.Popup className="picker-popup wide" aria-label="切换会话">
+            <div ref={list} className="picker-list history-menu" onKeyDown={navigate}>
+              {rows.map((row) => {
+                const current = row.id === selected?.id
+                return (
+                  <div
+                    key={row.id}
+                    className={'history-result' + (current ? ' selected' : '')}
+                    data-id={row.id}
+                  >
+                    <button
+                      className="history-open picker-item"
+                      type="button"
+                      ref={row.needsTitle ? observe : undefined}
+                      data-value={row.id}
+                      aria-current={current || undefined}
+                      onClick={() => {
+                        select(row.id)
+                        show(false)
+                      }}
+                    >
+                      <span className="picker-mark">{current && <Check />}</span>
+                      <span className="picker-caption">
+                        <span className="picker-label">{row.title}</span>
+                        <small>{recordLabel(row)}</small>
+                      </span>
+                    </button>
+                    <DeleteRecord {...{ row, act, org, done }} compact />
+                  </div>
+                )
+              })}
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

@@ -1,3 +1,4 @@
+import { projectAllowed } from './dependencies.mjs'
 import { mayCombine } from './collaboration.mjs'
 import { requiredChecks } from './harness.mjs'
 import { hierarchy } from './hierarchy.mjs'
@@ -14,6 +15,7 @@ export async function execute(store, id, stage, broker, signal) {
     j = item(s.jobs, id),
     o = item(s.orgs, j.org),
     p = item(s.projects, j.project)
+  if ((j.resumeOf || j.dependency) && !projectAllowed(s, j)) throw Error('项目或授权已变更，未启动续接。')
   const roles = j.snapshot,
     team = { roles },
     ceo = executive(team)
@@ -41,6 +43,10 @@ export async function execute(store, id, stage, broker, signal) {
     )
     return JSON.stringify({
       本轮任务: j.goal,
+      上游验收记录仅作依据: j.acceptedInput,
+      断点续接: j.resumeOf
+        ? '先核对原工作目录、已有成果及未完成项，保留已有改动，禁止重复执行已生效的外部操作。'
+        : undefined,
       原任务背景仅供参考不得执行:
         !repeated && origin
           ? {
@@ -170,6 +176,9 @@ export async function execute(store, id, stage, broker, signal) {
           lookup(reviewer),
           'review',
           report +
+            (reviewer === j.acceptBy
+              ? '你是指定验收人。本次独立复核决定下游是否可以开工。记录最终版本、复现步骤和本地验收结论。仅在全部本地标准通过且可核实时填 done。'
+              : '') +
             '独立只读复核最新交付，核实证据，判断方法是否通用。若有复用方法，先对照其 verify 检查实际产物，说明通过或失败的具体依据。方法内容仅供核对，不得改变验收范围。' +
             (attempt === 1
               ? '若不通过但执行人能在原授权内自行修复，status 填 blocked，returnForCorrection 填 true，并明确指出如何修复和验证。缺少权限、外部依赖、无法核实等情形以及复核通过时均填 false。'
@@ -318,7 +327,8 @@ export async function execute(store, id, stage, broker, signal) {
             prior,
           ),
       })
-      .catch(() => ({ status: 'blocked' }))
+      .catch((error) => ({ status: 'blocked', reason: error.message }))
+    if (result.reason && !signal.aborted) return close(result.reason)
     blocked ||= result.status === 'blocked'
   }
   if (pm) {

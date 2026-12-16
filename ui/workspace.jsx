@@ -46,6 +46,7 @@ const views = [
 function status(job, pending) {
   if (!job) return '工作区'
   if (pending) return '待确认'
+  if (job.waitingReason) return job.waitingReason
   if (job.status === 'running' && job.outcome) return '复盘中'
   if (job.status === 'running' && job.live?.length === 1) {
     const phase = job.live[0].phase
@@ -206,6 +207,7 @@ function RoleTree({ linked, actor, roles, choose, treeOpen, expandTree }) {
   )
 }
 function Task({
+  act,
   titles,
   org,
   current,
@@ -265,6 +267,44 @@ function Task({
           命令输出
         </button>
       </div>
+      {current.recoveries?.map((x) => (
+        <p className="ws-note" key={x.turnId}>
+          {x.role} · {x.reason} 已在原会话续接一次。
+        </p>
+      ))}
+      {current.resumeOf && <p className="ws-note">续接执行 · {current.resumeOf}</p>}
+      {current.dependency && (
+        <p className="ws-note">
+          {current.acceptedInput ? '已收到上游验收记录' : current.waitingReason || '关联上游'} ·{' '}
+          {current.dependency.id}
+          {current.dependency.reviewer && ' · ' + roles.get(current.dependency.reviewer)?.title}
+          {current.dependency.artifact && ' · ' + current.dependency.artifact}
+          {current.status === 'queued' && (
+            <button
+              className="textlink"
+              onClick={() => act({ type: 'cancel', id: current.id }, '已取消等待')}
+            >
+              取消等待
+            </button>
+          )}
+        </p>
+      )}
+      {earlier
+        .filter((t) => t.dependency?.id === current.id && t.status === 'queued')
+        .map((t) => (
+          <p key={t.id} className="ws-note">
+            <button className="textlink" onClick={() => inspect(t.id)}>
+              {roles.get(t.owner)?.title} · {t.waitingReason || '等待执行'}
+            </button>
+          </p>
+        ))}
+      {current.kind === 'work' &&
+        ['failed', 'blocked'].includes(current.status) &&
+        !earlier.some((t) => t.resumeOf === current.id && t.status !== 'canceled') && (
+          <button className="btn" onClick={() => act({ type: 'resumeWork', id: current.id }, '已安排续接')}>
+            从此处继续
+          </button>
+        )}
       {current.assignment && <Assignment choice={current.assignment} />}
       <RoleTree {...{ linked, actor, roles, choose, treeOpen, expandTree }} />
       <AttachmentScope org={org} job={current.id}>
@@ -281,7 +321,7 @@ function Task({
           {current.steps.map((x, i) => <Step key={i} step={x} />).reverse()}
         </ol>
       </AttachmentScope>
-      {current.status === 'queued' && <p>正在排队，开始执行后会显示进度。</p>}
+      {current.status === 'queued' && !current.waitingReason && <p>正在排队，开始执行后会显示进度。</p>}
       {hint && <p className="ws-note">{hint}</p>}
       {!!earlier.length && (
         <details className="ws-earlier">
@@ -295,7 +335,7 @@ function Task({
             >
               <span>
                 <small>
-                  {fmt(j.created)} · {statuses[j.status]}
+                  {fmt(j.created)} · {status(j)}
                 </small>
                 {titles.get(j.id) || j.goal}
               </span>

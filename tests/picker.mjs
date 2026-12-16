@@ -1,11 +1,11 @@
 // Drive the visible listbox, including items portalled outside the dialog.
 export async function choose(trigger, choice) {
   const page = trigger.page()
-  await trigger.and(page.getByRole('combobox')).click()
+  await trigger.click()
   const rows = page.locator('.picker-list:visible [role="option"]')
   const option =
     typeof choice === 'string'
-      ? page.locator('.picker-list:visible [role="option"][data-value="' + choice + '"]')
+      ? page.locator('.picker-list:visible .picker-item[data-value="' + choice + '"]')
       : choice.label
         ? rows.filter({ hasText: choice.label })
         : rows.nth(choice.index)

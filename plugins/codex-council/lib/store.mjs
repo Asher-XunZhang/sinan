@@ -61,6 +61,8 @@ export function openStore(home, models) {
     }
     for (const j of d.jobs)
       if (['running', 'stopping'].includes(j.status)) {
+        // Only an interrupted working turn is eligible for manual recovery after unlock.
+        if (j.kind === 'work' && j.status === 'running' && !j.outcome) j.recoverable = true
         j.status = 'interrupted'
         endOrders(j)
         for (const session of j.sessions || [])

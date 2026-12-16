@@ -1,3 +1,4 @@
+import { depend, artifactPath } from './dependencies.mjs'
 import { incoming } from './uploads.mjs'
 import { annotated } from './annotations.mjs'
 import { uid } from './templates.mjs'
@@ -112,6 +113,8 @@ export function relayOrders(s, j, role, turnId, requests) {
       !['adjust', 'delegate'].includes(request.mode)
     )
       continue
+    const deferred = request.mode === 'delegate' && ['success', 'artifact'].includes(request.after)
+    if (request.after === 'artifact' && !artifactPath(request.artifact)) continue
     const mid = post(s, {
       type: 'directRole',
       org: o.id,
@@ -126,8 +129,12 @@ export function relayOrders(s, j, role, turnId, requests) {
       issuer: role.id,
       chief: role.title,
       mode: request.mode,
+      after: request.after,
+      ...(deferred
+        ? { status: 'deferred', artifact: request.after === 'artifact' ? request.artifact : undefined }
+        : {}),
     })
-    actors.push(target.id)
+    if (!deferred) actors.push(target.id)
   }
   return actors
 }
@@ -135,8 +142,13 @@ export function finishHandoffs(s, o, j) {
   for (const m of j.dialogue || []) {
     if (
       !m.relay ||
+      (j.status === 'failed' && m.status !== 'deferred') ||
       m.mode !== 'delegate' ||
-      !(m.status === 'missed' || (m.phase === 'coordinate' && m.status === 'sent' && !m.execution))
+      !(
+        m.status === 'deferred' ||
+        m.status === 'missed' ||
+        (m.phase === 'coordinate' && m.status === 'sent' && !m.execution)
+      )
     )
       continue
     const project = s.projects.find((p) => p.id === j.project && p.org === o.id)
@@ -155,6 +167,7 @@ export function finishHandoffs(s, o, j) {
     try {
       const next = followUp(s, o, j, m.text, false)
       next.owner = r.id
+      if (m.after !== 'independent') depend(next, j, { issuer: m.issuer, artifact: m.artifact })
       if (m.files) next.files = m.files
       next.source = m.chief + '转交'
       m.next = next.id

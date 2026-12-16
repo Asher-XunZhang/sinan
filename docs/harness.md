@@ -32,6 +32,18 @@
 
 [React 的聊天示例](https://react.dev/learn/preserving-and-resetting-state#resetting-a-form-with-a-key)用不同的键隔离输入状态。司南还按组织、会话和角色筛选传给模型的消息。旧消息缺少会话编号，保留在单独的历史入口。
 
+### 长任务受阻后如何继续
+
+| 先前的假设 | 处理方式 | 验证 |
+| --- | --- | --- |
+| 单轮经过 30 分钟就可能卡住 | 借鉴 [Temporal 的活动心跳](https://docs.temporal.io/develop/typescript/activities/timeouts)，分别限制无进展时间和总时长。只有当前轮次的输出或新的完成事件才能续期。持续静默的长命令仍可能超时。 | 模拟时钟覆盖持续工作、重复事件、总时限和取消。 |
+| 任务结束即可转交 | 借鉴 [Argo 的依赖条件](https://argo-workflows.readthedocs.io/en/latest/enhanced-depends-logic/)，检查上游 ID、成功状态和指定复核记录，必要时再核对项目内的非空普通文件。文件内容由复核人判断。 | 在调度器中模拟退回、续接、通过、等待文件和文件变成软链接。 |
+| 更换一个模型要重开整组线程 | 使用 [Codex App Server](https://developers.openai.com/codex/app-server/) 的线程恢复和逐轮设置。角色身份与授权独立校验，历史效果统计仍区分模型。 | 覆盖末轮中断、末轮替换、权限变更和单次知会。 |
+
+因停滞中断后，本次执行或复核最多增加一轮模型调用。未收到中断回执、仍在等待授权或已取消时，不重放操作。指定原线程的恢复若无法验证，会报告原因并保留现场。依赖检查在本机完成，不轮询模型。只有显式续接才会接管等待条件。
+
+借鉴 [Thunderbird 的会话分组](https://support.mozilla.org/en-US/kb/message-threading-thunderbird)和 [Apple 的反馈指引](https://developer.apple.com/design/human-interface-guidelines/feedback)，记录列表按根会话分组，保留每次执行的状态和失败原因。同行的打开、删除可分别用键盘操作。删除前核对整组成员与最后消息，遇到新增执行或待处理消息就停止。浏览器验收检查非当前行的取消与删除、草稿保留、搜索和窄屏列表。
+
 ### 同一段对话如何保留各岗位的上下文
 
 [AutoGen 的角色身份](https://microsoft.github.io/autogen/stable/user-guide/core-user-guide/core-concepts/agent-identity-and-lifecycle.html)将类型与实例键分开。[LangGraph 的持久子图](https://docs.langchain.com/oss/python/langgraph/use-subgraphs#per-thread)可以在同一线程里保留子图状态，但同一份状态不宜并发写入。[其隔离测试](https://github.com/langchain-ai/langgraph/blob/e9711e6a0177877dde3ba2dfa08dbba69f678a7e/libs/langgraph/tests/test_subgraph_persistence.py#L302)也区分了多次调用与不同子图。司南沿用现有 Codex 接口，按组织、根对话和岗位 ID 定位角色上下文。岗位改名仍是同一人。派工、返工和复核各自留有执行记录。排队的后续指令按实际执行顺序衔接，保留原发起人。全新对话不会自动附上同项目最近的任务标题。岗位能力、组织规则和显式授权的检索范围仍可沿用。

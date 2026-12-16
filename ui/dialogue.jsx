@@ -1,7 +1,7 @@
 import { branch } from '../plugins/codex-council/lib/lineage.mjs'
 import { FileChips, useUploads } from './uploads'
 import { Assignment, Workspace, WorkspaceButton } from './workspace'
-import { HistoryBrowser, recordLabel, DeleteRecord, useRecordTitles } from './history'
+import { HistoryBrowser, HistoryPicker, useRecordTitles } from './history'
 import { timeline } from './history.mjs'
 import { Usage } from './usage'
 import { SendKey } from './settings'
@@ -36,6 +36,7 @@ const labels = {
   sending: '正在送达',
   sent: '已送达',
   assigned: '已另行派工',
+  deferred: '等待上游验收',
   missed: '未送达',
   unknown: '送达未确认',
   thinking: '正在回复…',
@@ -300,6 +301,7 @@ function Conversation({
   // Recipient switches only filter the timeline. They never change which work receives an order.
   const current = path.at(-1)
   const linked = new Map(path.map((x) => [x.id, x]))
+  for (const t of jobs) if (t.status === 'queued' && linked.has(t.dependency?.id)) linked.set(t.id, t)
   const owners = new Map(path.flatMap((x) => (x.dialogue || []).map((m) => [m.id, x])))
   const messages = dialogue.filter((m) =>
     group
@@ -513,9 +515,12 @@ function Conversation({
           服务离线
         </div>
       )}
-      {current?.status === 'blocked' && (
+      {['blocked', 'failed'].includes(current?.status) && (
         <details className="task-ended">
-          <summary>{fmt(current.ended)} 因阻塞结束，无需中止 · 查看原因</summary>
+          <summary>
+            {fmt(current.ended)} {current.status === 'blocked' ? '因阻塞结束，无需中止' : '执行失败'} ·
+            查看原因
+          </summary>
           <Reply>
             {current.message ||
               current.steps.findLast((x) => x.status === 'blocked')?.summary ||
@@ -969,6 +974,7 @@ function Conversation({
           titles={titles}
           key={job || 'empty'}
           root={j}
+          act={act}
           org={o.id}
           {...{
             panel,
@@ -1010,17 +1016,27 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
   const selectedJob = jobs.find((x) => x.id === scope)
   const [browser, browse] = useState(false)
   const [hit, locate] = useState(null)
-  const { records, observe } = useRecordTitles(o.id, timeline(o, jobs), scope)
-  const titles = new Map(records.map((row) => [row.id, row.title]))
-  const selected = records.find((row) => row.id === scope)
+  const rowsByTime = timeline(o, jobs)
+  const groupId = rowsByTime.find((row) => row.items.some((part) => part.id === scope))?.id || scope
+  const { records, observe } = useRecordTitles(o.id, rowsByTime, groupId)
+  const titles = new Map(
+    records.flatMap((row) =>
+      row.items.map((part) => [part.id, part.id === row.id ? row.title : part.title]),
+    ),
+  )
+  const selected = records.find((row) => row.id === groupId)
   const previous = useRef()
   useEffect(() => {
     if (!selected && previous.current === scope) clearScope()
-    previous.current = selected?.id
+    previous.current = selected && scope
   }, [scope, selected?.id])
   const conversation = selectedJob || scope === 'legacy' ? undefined : scope
   const source = selectedJob ? [] : (o.dialogue || []).filter((m) => m.conversation === conversation)
-  const path = branch(jobs, selectedJob, source, o.id)
+  const activeBranch = branch(jobs, selectedJob, source, o.id)
+  const tip = selected?.job || activeBranch.at(-1)
+  const path = selected?.executions.length
+    ? [...selected.executions.filter((t) => t !== tip && !(t.dependency && t.status === 'queued')), tip]
+    : activeBranch
   const j = path.at(-1)
   const first = path[0]
   const origin =
@@ -1028,7 +1044,8 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
     first &&
     o.dialogue?.find((m) => m.id === first.originMessage && m.next === first.id && m.conversation)
   const dialogue = [
-    ...(origin ? o.dialogue.filter((m) => m.conversation === origin.conversation) : source),
+    ...(selected?.chat ||
+      (origin ? o.dialogue.filter((m) => m.conversation === origin.conversation) : source)),
     ...path.flatMap((x) => x.dialogue || []),
   ]
   function select(id, actorId, entry) {
@@ -1105,7 +1122,7 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
     if (actor === team.id) pick(o.roles[0].id)
   }
   const done = (id) => {
-    if (id === scope) clearScope()
+    if (id === groupId) clearScope()
   }
   return (
     <main className={'dialogue' + (show ? ' expanded' : '')}>
@@ -1139,29 +1156,12 @@ export function Dialogue({ requests = [], config, o, jobs, projects, act, online
             </button>
           </div>
           <div className="history-picker">
-            <Picker
-              label="当前任务"
-              observeItem={observe}
-              wide
-              value={scope}
-              onChange={(id) => select(id)}
-              placeholder="新对话"
-              options={records.map((row) => [row.id, row.title, recordLabel(row)])}
-            />
-            {selected && (
-              <DeleteRecord
-                key={scope + ':' + selected.messages.at(-1)?.id}
-                row={selected}
-                org={o.id}
-                act={act}
-                done={done}
-                compact
-              />
-            )}
+            <HistoryPicker rows={records} org={o.id} {...{ scope, selected, observe, act, done, select }} />
           </div>
           {browser && (
             <HistoryBrowser
-              {...{ scope, select, act, done }}
+              scope={groupId}
+              {...{ select, act, done }}
               org={o.id}
               rows={records}
               observe={observe}

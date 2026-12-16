@@ -9,7 +9,7 @@ const short = (s, n = 120) => (typeof s === 'string' ? s.trim().slice(0, n) : ''
 
 // Titles, screen placement and template names have no bearing on competence.
 // Compare the effective graph, privileges and model settings at claim time.
-export function contextKey(o, p, j) {
+export function contextKey(o, p, j, session = false) {
   return hash([
     p.goal,
     p.owner,
@@ -24,14 +24,45 @@ export function contextKey(o, p, j) {
       r.id,
       r.duty,
       r.parent,
-      r.model,
-      r.effort,
-      r.canManageOrg,
-      r.canManageRules,
-      r.canImproveResponse,
+      session ? null : r.model,
+      session ? null : r.effort,
+      session ? !!r.canManageOrg : r.canManageOrg,
+      session ? !!r.canManageRules : r.canManageRules,
+      session ? !!r.canImproveResponse : r.canImproveResponse,
     ]),
     j.links.map((l) => [l.source, l.target, l.kind]).sort(),
   ])
+}
+
+// Learning compares model performance. A conversation instead follows the role's authority.
+export function sessionScope(o, p, j) {
+  return contextKey(o, p, j, true)
+}
+
+// Upgrade an archive only when its old hash can be reconstructed exactly. Hints
+// can describe model settings, never reporting lines, active rights or duties.
+export function indexSessionScope(o, p, j, models = []) {
+  if (
+    j.sessionScope ||
+    !j.contextKey ||
+    j.org !== o.id ||
+    j.project !== p.id ||
+    j.directory !== p.directory
+  )
+    return
+  const snapshot = o.roles.map((r) => {
+    const m = models.find((t) => t.id === r.id)
+    if (!m) return r
+    const old = { ...r, model: m.model, effort: m.effort }
+    if (m.legacyDefaults) for (const k of ['canManageOrg', 'canImproveResponse']) if (!r[k]) delete old[k]
+    return old
+  })
+  if (contextKey(o, p, { ...j, snapshot }) !== j.contextKey) return
+  j.sessionScope = sessionScope(o, p, { ...j, snapshot })
+  for (const t of j.sessions || []) {
+    const role = snapshot.find((r) => r.id === t.actor)
+    if (role && !t.config) t.config = [role.model, role.effort]
+  }
 }
 
 export function intakeJob(s, o, p, goal) {

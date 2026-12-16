@@ -991,6 +991,22 @@ test('scheduled work coalesces, overlapping paths wait, crash blocks replay unti
   h.update((s) => schedule(s, Date.now() + 15000000))
   assert.equal(h.state().jobs.length, 2)
 })
+test('an unlocked crash can resume explicitly but a stop in progress stays canceled', (t) => {
+  const h = harness(t)
+  const id = h.enqueue(h.project())
+  h.update((s) => claim(s, id))
+  h.reset()
+  assert.throws(() => h.act({ type: 'resumeWork', id }), /只能续接/)
+  h.act({ type: 'resolve', id })
+  assert.equal(nextJob(h.state()), undefined)
+  const next = h.act({ type: 'resumeWork', id })
+  h.update((s) => claim(s, next))
+  h.act({ type: 'cancel', id: next })
+  h.reset()
+  h.act({ type: 'resolve', id: next })
+  assert.equal(h.state().jobs[0].status, 'canceled')
+  assert.throws(() => h.act({ type: 'resumeWork', id: next }), /只能续接/)
+})
 test('real scheduler keeps reviewer snapshot, learns from review, retires bad methods and isolates peers', async (t) => {
   const h = harness(t),
     [, old, newManager, , worker, peer] = h.org().roles
@@ -2796,4 +2812,157 @@ test('multiple branches and an extra audit never use a successful single deliver
     assert.equal(j.cooperation.delivered.length, split ? 2 : 1)
     if (i === 2) assert.ok(j.steps.some((x) => x.phase === 'inspect' && x.actor === other.id))
   }
+})
+
+test('a blocked reviewer keeps the downstream job dormant until an explicit recovery passes independent checks', async (t) => {
+  const h = harness(t)
+  const [chief, manager, , , front, back] = h.org().roles
+  const p = h.project({ owner: back.id, write: true })
+  const old = h.enqueue(p)
+  const child = h.act({
+    type: 'run',
+    id: p,
+    owner: front.id,
+    after: old,
+    reviewer: manager.id,
+    goal: 'render',
+  })
+  let allowed = false,
+    rendered = 0
+  const q = h.start(async (spec) => {
+    if (spec.phase === 'work' && spec.role.id === front.id) {
+      assert.equal(allowed, true)
+      assert.match(spec.prompt, /accepted revision/)
+      rendered++
+    }
+    if (spec.phase === 'review')
+      return {
+        status: allowed ? 'done' : 'blocked',
+        summary: allowed ? 'accepted revision' : 'missing tests',
+        returnForCorrection: false,
+        checks: { mode: 'full', method: 'replay', verified: 'reproduced', gaps: '' },
+      }
+    return done
+  })
+  q.tick()
+  for (let i = 0; i < 200 && pending(h.state().jobs.find((t) => t.id === old)); i++) await sleep(5)
+  assert.equal(h.state().jobs.find((x) => x.id === old).status, 'blocked')
+  assert.equal(nextJob(h.state()), undefined)
+  assert.equal(rendered, 0)
+  assert.throws(() => h.update((s) => claim(s, child)), /验收/)
+  assert.throws(() => h.act({ type: 'resumeWork', id: old, reviewer: chief.id }), /权限/)
+  allowed = true
+  const next = h.act({ type: 'resumeWork', id: old, reviewer: manager.id })
+  assert.throws(() => h.act({ type: 'resumeWork', id: old }), /已有/)
+  await h.drain()
+  const job = h.state().jobs.find((x) => x.id === child)
+  assert.equal(job.acceptedInput.id, next)
+  assert.equal(job.status, 'done')
+  assert.equal(rendered, 1)
+  assert.ok(job.started >= h.state().jobs.find((x) => x.id === next).ended)
+})
+
+test('a file gate is checked again at claim and rejects empty files, deleted files and symlinks', (t) => {
+  const h = harness(t),
+    p = h.project(),
+    id = h.enqueue(p)
+  h.update((s) => claim(s, id))
+  h.update((s) => finish(s, id, 'done'))
+  const attach = (artifact) => h.act({ type: 'run', id: p, after: id, artifact })
+  assert.throws(() => attach('../other'))
+  const child = attach('data.txt'),
+    path = join(h.dir, 'data.txt')
+  assert.equal(nextJob(h.state()), undefined)
+  writeFileSync(path, '')
+  assert.equal(nextJob(h.state()), undefined)
+  writeFileSync(path, 'verified')
+  assert.equal(nextJob(h.state()), child)
+  rmSync(path)
+  symlinkSync(join(h.dir, 'council.sqlite'), path)
+  assert.throws(() => h.update((s) => claim(s, child)), /交付/)
+  h.act({ type: 'cancel', id: child })
+  assert.equal(nextJob(h.state()), undefined)
+})
+
+test('one confirmed idle turn retries in context, fails closed on the next interruption and preserves cause', async (t) => {
+  const h = harness(t),
+    id = h.enqueue(h.project())
+  let n = 0
+  h.start(async (spec) => {
+    if (spec.phase !== 'work') return done
+    n++
+    if (n === 2) assert.match(spec.prompt, /禁止重放/)
+    h.update((s) => {
+      s.jobs.find((x) => x.id === id).sessions = [
+        { actor: spec.role.id, threadId: 't', turnIds: ['turn' + n] },
+      ]
+    })
+    throw Object.assign(Error('idle timeout'), {
+      code: 'TURN_IDLE',
+      threadId: 't',
+      confirmed: true,
+      turnId: 'turn' + n,
+    })
+  })
+  await h.drain()
+  const j = h.state().jobs.find((x) => x.id === id)
+  assert.equal(n, 2)
+  assert.equal(j.status, 'blocked')
+  assert.match(j.message, /idle timeout/)
+  assert.equal(j.recoveries.length, 1)
+  assert.equal(j.failures[0].code, 'TURN_IDLE')
+})
+
+for (const outcome of ['blocked', 'failed', 'crash'])
+  test('a downstream delegation waits through ' + outcome + ' and recovery', (t) => {
+    const h = harness(t),
+      [, head, , , fe, be] = h.org().roles
+    const id = h.enqueue(h.project({ owner: be.id }))
+    h.update((s) => claim(s, id))
+    const mid = h.act({ type: 'directRole', job: id, actor: head.id, text: '验收通过后再交给前端' })
+    h.update((s) => {
+      const j = s.jobs[0],
+        m = j.dialogue.find((x) => x.id === mid)
+      m.status = 'sending'
+      confirmOrder(j, m, 'dispatch', 'coordinate')
+      j.live = [{ actor: fe.id, turnId: 'unrelated' }]
+      const order = {
+        message: m.id,
+        mode: 'delegate',
+        after: 'success',
+        target: fe.title,
+        task: '制作页面',
+      }
+      assert.deepEqual(relayOrders(s, j, head, 'dispatch', [order, order]), [])
+      assert.equal(j.dialogue.find((x) => x.relay === mid).status, 'deferred')
+      if (outcome !== 'crash') finish(s, id, outcome)
+    })
+    if (outcome === 'crash') {
+      h.reset()
+      h.act({ type: 'resolve', id })
+    }
+    assert.equal(h.state().jobs.length, 2)
+    assert.equal(h.state().jobs[0].dependency.id, id)
+    assert.equal(nextJob(h.state()), undefined)
+    const next = h.act({ type: 'resumeWork', id })
+    assert.equal(nextJob(h.state()), next)
+    assert.equal(h.state().jobs.find((t) => t.dependency)?.dependency.id, next)
+  })
+
+test('model revisions preserve pending decisions, but authority changes still invalidate them', (t) => {
+  const h = harness(t),
+    [ceo, , , , fe] = h.org().roles
+  const id = h.act({
+    type: 'roleMessage',
+    actor: fe.id,
+    text: '查看变更',
+    conversation: crypto.randomUUID(),
+  })
+  const receipt = () => h.org().dialogue.find((m) => m.id === id)
+  h.act({ type: 'executiveModel', id: ceo.id, model: 'model-b', effort: 'medium' })
+  assert.equal(receipt().rev, h.org().rev)
+  h.act({ ...fe, type: 'role', model: 'model-b', effort: 'medium' })
+  assert.equal(receipt().rev, h.org().rev)
+  h.act({ type: 'executiveModel', id: ceo.id, canManageRules: false })
+  assert.notEqual(receipt().rev, h.org().rev)
 })

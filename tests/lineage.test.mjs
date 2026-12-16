@@ -191,3 +191,95 @@ test('queued handoffs share role state in execution order even when the same man
   assert.equal(previousSession(state, last, 'two').source, first.id)
   assert.deepEqual(branch(state.jobs, first, [], 'o'), [first, middle, last])
 })
+
+test('elapsed time follows real turn progress, ignores duplicates, stops once and respects a hard limit', async (t) => {
+  const { progressTimer } = await import('../plugins/codex-council/lib/progress.mjs')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const idle = 30 * 60000
+  const tick = () => t.mock.timers.tick(idle - 1)
+  const timer = progressTimer()
+  tick()
+  const event = { item: { id: '1', type: 'commandExecution' } }
+  timer.observe('item/completed', event)
+  tick()
+  assert.equal(timer.signal.aborted, false)
+  timer.observe('item/completed', event)
+  timer.observe('thread/tokenUsage/updated', {})
+  timer.observe('item/agentMessage/delta', { delta: ' ' })
+  t.mock.timers.tick(1)
+  assert.equal(timer.signal.reason.code, 'TURN_IDLE')
+  const cap = progressTimer({ idle, limit: 2 * idle })
+  tick()
+  cap.observe('item/agentMessage/delta', { delta: 'working' })
+  tick()
+  cap.observe('item/commandExecution/outputDelta', { delta: 'more work' })
+  t.mock.timers.tick(2)
+  assert.equal(cap.signal.reason.code, 'TURN_LIMIT')
+  const cancelled = progressTimer()
+  cancelled.stop()
+  t.mock.timers.tick(99 * idle)
+  assert.equal(cancelled.signal.aborted, false)
+})
+
+test('a confirmed interrupted tip resumes with a single model notice; strict recovery rejects a changed tip', async () => {
+  for (const mode of ['archived', 'unlocked', 'stale']) {
+    const stale = mode === 'stale'
+    const { state, first, last, session } = fixture()
+    first.status = 'blocked'
+    if (mode === 'unlocked') {
+      first.status = 'failed'
+      first.recoverable = true
+      session.status = 'interrupted'
+      assert.equal(previousSession(state, last, 'two'), undefined)
+    }
+    first.sessionScope = last.sessionScope = 'same'
+    last.contextKey = 'different models'
+    last.resumeOf = first.id
+    session.config = ['old', 'high']
+    const turns = []
+    const server = {
+      async rpc(method) {
+        assert.notEqual(method, 'thread/start')
+        if (mode === 'unlocked') assert.notEqual(method, 'thread/unarchive')
+        if (method === 'thread/turns/list')
+          return { data: [{ id: stale ? 'unexpected' : 't2', status: 'interrupted' }] }
+        return { thread: { id: 'tf' } }
+      },
+      async turn(p, signal, start) {
+        turns.push(p)
+        start('t' + (turns.length + 2))
+        return {}
+      },
+      async close() {},
+    }
+    const signal = new AbortController().signal
+    const pool = taskSessions(
+      last,
+      last.directory,
+      () => {},
+      () => server,
+      signal,
+      undefined,
+      undefined,
+      (actor) => ({ root: 'A', sources: [], strict: true, previous: previousSession(state, last, actor) }),
+    )
+    const run = () =>
+      pool.run(
+        { role: { id: 'two', model: 'new', effort: 'medium' }, prompt: 'continue', cwd: last.directory },
+        signal,
+      )
+    try {
+      if (stale) {
+        await assert.rejects(run, /其他轮次/)
+        continue
+      }
+      await run()
+      await run()
+      assert.equal(turns[0].threadId, 'tf')
+      assert.match(turns[0].input[0].text, /岗位知会.*new/)
+      assert.doesNotMatch(turns[1].input[0].text, /岗位知会/)
+    } finally {
+      await pool.close()
+    }
+  }
+})

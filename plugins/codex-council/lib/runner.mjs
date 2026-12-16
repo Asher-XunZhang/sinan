@@ -1,3 +1,5 @@
+import { approvedStep, projectAllowed } from './dependencies.mjs'
+import { intakeJob, sessionScope } from './collaboration.mjs'
 import { rootId, previousSession, roleTrail } from './lineage.mjs'
 import { advice, evidence as fieldsOf, contextKey } from './collaboration.mjs'
 import { mayOrganize, seek } from './authority.mjs'
@@ -531,6 +533,16 @@ export function scheduler(
     const task = snapshotJob(store, id)
     const access = historyAccess(store, task.org, task.study)
     entry.activity = taskActivity(task)
+    function compatible(s, o) {
+      const p = s.projects.find((p) => p.org === o.id && p.id === task.project)
+      return (
+        p &&
+        p.directory === task.directory &&
+        (task.sessionScope
+          ? task.sessionScope === sessionScope(o, p, intakeJob(s, o, p, ''))
+          : o.rev === task.revision)
+      )
+    }
     const sessions = taskSessions(
       snapshotJob(store, id),
       realpathSync(empty),
@@ -549,8 +561,15 @@ export function scheduler(
       (actor) => {
         const s = store.read()
         const o = item(s.orgs, task.org)
-        const previous = o.rev === task.revision ? previousSession(s, task, actor) : undefined
+        const current = compatible(s, o) && o.roles.find((r) => r.id === actor)
+        const previous = current ? previousSession(s, task, actor) : undefined
         return {
+          strict:
+            task.requireThread === actor ||
+            !!s.jobs
+              .find((t) => t.id === task.resumeOf && t.recoverable)
+              ?.sessions?.some((t) => t.actor === actor && t.status === 'interrupted' && t.turnIds?.length),
+          model: current && { model: current.model, effort: current.effort },
           root: rootId(s.jobs, task),
           sources: (o.sources || []).map((t) => t.id),
           previous,
@@ -598,6 +617,12 @@ export function scheduler(
         await meeting
       signal.throwIfAborted()
       const j = snapshotJob(store, id)
+      if (j.kind === 'work') {
+        const s = store.read(),
+          o = item(s.orgs, j.org)
+        const current = o.roles.find((r) => r.id === role.id)
+        if (current && compatible(s, o)) role = { ...role, model: current.model, effort: current.effort }
+      }
       const reflecting = phase === 'reflect' || phase === 'timing' || phase === 'rules'
       const canRequest =
         j.kind === 'work' &&
@@ -665,11 +690,13 @@ export function scheduler(
           message: null,
           target: null,
           mode: ['adjust', 'delegate'],
+          after: ['independent', 'success', 'artifact'],
+          artifact: null,
           task: null,
         })
         spec.outputSchema.required.push('handoffs')
         spec.prompt +=
-          '\n仅当本轮收到带编号的用户指令或知会，确需下属配合时，才在 handoffs 中填 message 为本轮指令或知会编号、target 为授权下属名称、task 为具体要求。仅调整已有安排用 adjust。确实需要交给下属执行且没有重复派工时用 delegate，本轮无机会接收将另排任务。普通知会、已派工或无需转交时一律填空数组。候选岗位 ' +
+          '\n仅当本轮收到带编号的用户指令或知会，确需下属配合时，才在 handoffs 中填 message 为本轮指令或知会编号、target 为授权下属名称、task 为具体要求。仅调整已有安排用 adjust。确实需要交给下属执行且没有重复派工时用 delegate，若须本任务验收通过后再做，必须用 delegate 且 after=success，另需等待具体文件时用 after=artifact，artifact 填项目内可见文件的相对路径，否则填空字符串。仅确实无依赖或 adjust 时用 independent。普通知会、已派工或无需转交时一律填空数组。候选岗位 ' +
           JSON.stringify(delegates.map((x) => x.title))
       }
       if (canRequest && !role.canManageOrg)
@@ -885,16 +912,54 @@ export function scheduler(
           spec.onDelta = delta
           return run ? run(spec, signal, notify, native) : native()
         }
-        const result = await (reflecting
-          ? executeTurn()
-          : streamStep(
-              store,
-              j,
-              role,
+        const once = () =>
+          reflecting
+            ? executeTurn()
+            : streamStep(
+                store,
+                j,
+                role,
+                phase,
+                executeTurn,
+                spec.outputSchema.properties.reason ? 'reason' : 'summary',
+              )
+        let result
+        try {
+          result = await once()
+        } catch (error) {
+          const s = store.read(),
+            job = item(s.jobs, id)
+          if (
+            error.code !== 'TURN_IDLE' ||
+            !error.confirmed ||
+            error.waiting ||
+            signal.aborted ||
+            j.kind !== 'work' ||
+            !['work', 'review'].includes(phase) ||
+            job.status !== 'running' ||
+            !job.sessions?.some(
+              (t) =>
+                t.actor === role.id && t.threadId === error.threadId && t.turnIds?.at(-1) === error.turnId,
+            ) ||
+            !compatible(s, item(s.orgs, j.org)) ||
+            !projectAllowed(s, job)
+          )
+            throw error
+          store.update((s) => {
+            const j = item(s.jobs, id)
+            ;(j.recoveries ??= []).push({
+              actor: role.id,
+              role: role.title,
               phase,
-              executeTurn,
-              spec.outputSchema.properties.reason ? 'reason' : 'summary',
-            ))
+              at: Date.now(),
+              turnId: error.turnId,
+              reason: error.message,
+            })
+          })
+          spec.prompt +=
+            '\n原轮次因长时间没有进展被中断。先核对当前目录、已有成果和仍在运行的进程，只继续未完成的本地步骤。禁止重放预约、推送、发布或其他外部操作，不确定是否生效时停下说明。'
+          result = await once()
+        }
         signal.throwIfAborted()
         if (!contracts[phase] || phase === 'review')
           check(
@@ -1006,6 +1071,20 @@ export function scheduler(
         })
         for (const actor of relayed) entry.deliver(actor)
         return result
+      } catch (error) {
+        if (!signal.aborted && !reflecting)
+          store.update((s) => {
+            const job = item(s.jobs, id)
+            ;(job.failures ??= []).push({
+              actor: role.id,
+              role: role.title,
+              phase,
+              at: Date.now(),
+              code: error.code,
+              reason: String(error.message).slice(-600),
+            })
+          })
+        throw error
       } finally {
         release?.()
         live(null)
@@ -1209,11 +1288,27 @@ export function scheduler(
       const final = snapshotJob(store, id)
       if (state === 'done') {
         message = deliveryIssue(final)
+        if (!message && final.acceptBy && !approvedStep(final, final.acceptBy))
+          message = '缺少指定验收人对最终交付的独立验收依据。'
         if (message) state = 'blocked'
       }
       if (final.meetings?.some((x) => x.id === (final.directive || final.direction)?.id && x.unresolved)) {
         state = 'blocked'
         message = '分歧未解决，请用户决定。'
+      }
+      if (state === 'blocked' && !message) {
+        const failure = final.failures?.at(-1)
+        const step = final.steps.findLast((t) => t.status === 'blocked' && t.phase !== 'report')
+        if (failure) message = failure.role + ' · ' + failure.reason
+        else if (step)
+          message =
+            step.role +
+            ' · ' +
+            ({ environment: '环境异常', dependency: '依赖未满足', delivery: '交付未通过' }[
+              step.blockedBy
+            ] || (['review', 'accept'].includes(step.phase) ? '验收未通过' : '受阻')) +
+            '。' +
+            step.summary
       }
       if (!signal.aborted) notes = await reflect(state)
       if (['done', 'blocked'].includes(state) && !signal.aborted) await resolveApplications()
