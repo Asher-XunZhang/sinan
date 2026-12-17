@@ -249,7 +249,8 @@ export function questions(store, root, open = taskSessions, queue) {
       messages: thread
         .slice(0, thread.indexOf(question))
         .slice(-12)
-        .map(({ text, reply, kind, status, annotations }) => ({
+        .map(({ text, reply, kind, status, annotations, route }) => ({
+          route,
           text,
           reply,
           kind,

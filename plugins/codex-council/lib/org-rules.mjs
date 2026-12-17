@@ -1,3 +1,4 @@
+import { needsConfirmation } from './annotations.mjs'
 import { changedPassages } from './methodology.mjs'
 import { validateRequest } from './authority.mjs'
 import { uid } from './templates.mjs'
@@ -174,14 +175,26 @@ export function commitReview(o, j, proposal) {
   }
   o.lastRuleReview = j.ruleReview = info
 }
-export function ruleRequest(text) {
-  if (
-    /(?:(?:先别|不要|不用|禁止|不必|无需|别|不想|暂不|不需要|不应|取消|不)(?:再|直接|立刻|自动|将|把|给我|进行|帮我|先|实际|真的|要)*.{0,12}(?:复盘|保存|写入|记住|写进|添加|制定|纳入|新增|列为)|^(?:能否|是否|假设|如果|讨论|如何|怎么)|仅供参考|只[做需]总结|删除规则|撤销规则|停用规则|[?？])/u.test(
+// Only the current user's words count. A separate imperative can follow a
+// status check, but a question, veto or approval condition cannot authorize a change.
+export function permitsLearning(text) {
+  return (
+    !!text &&
+    !needsConfirmation(text.replaceAll('\n', ' ')) &&
+    !/(?:^|[。！？?\n])\s*(?:能否|是否|请问|假如|如果|假设|讨论|如何|怎么|为什么)|(?:别|不能|不要|不用|禁止|不必|无需|不想|暂不|先不|不需要|不应|取消|不)(?:[^。！？?\n]{0,16}(?:执行|改动|调整|修改|修订|更新|补充|保存|记住|写入|写进|增加|新增|记录|学习|复盘|创建|申请|添加|制定|纳入|列为|生效|加入)|[。！？?\n]|$)|(?:仅供参考|仅讨论|仅询问|先确认|先问我)|只(?:讨论|询问|总结|需答复|是问|做总结|需总结)|[?？]|(?:了吗|了没|了么|吗|呢)[。！]?$/u.test(
       text,
     )
   )
-    return false
-  return /(?:写入|写进|保存|加入|记为|定为|新增|添加|设为|制定|作为|记录|固化|纳入|列为).{0,28}(?:规则|规范|准则|公约)|(?:组织|共同|全局|全员|统一)(?:规则|规范).{0,15}(?:写入|保存|记住)|(?:复盘|总结)[\s\S]*(?:全员|所有角色|所有岗位|全体成员|整个组织|全公司)[\s\S]*(?:学会|记住|遵守|执行|遵循|规则)/u.test(
-    text,
+}
+
+export function ruleRequest(text) {
+  if (!text) return false
+  const instruction = text.replace(
+    /^(?:所以)?(?:你|您)?(?:已经)?(?:做了|写入了|完成了|生效了|处理了)吗[？?]\s*(?=(?:请)?(?:写入|写进|保存|补充|修订|修改|更新))/u,
+    '',
+  )
+  if (!permitsLearning(instruction) || /删除规则|撤销规则|停用规则/u.test(text)) return false
+  return /(?:修订|修改|更新|补充|补写|写入|写进|保存|加入|记为|定为|新增|添加|设为|制定|作为|记录|固化|纳入|列为).{0,28}(?:规则|规范|准则|公约)|(?:组织|共同|全局|全员|统一)(?:规则|规范).{0,15}(?:写入|保存|记住|补充|修订|更新)|(?:复盘|总结)[\s\S]*(?:全员|所有角色|所有岗位|全体成员|整个组织|全公司)[\s\S]*(?:学会|记住|遵守|执行|遵循|规则)/u.test(
+    instruction,
   )
 }

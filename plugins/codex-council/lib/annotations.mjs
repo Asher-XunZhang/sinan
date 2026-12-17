@@ -27,6 +27,14 @@ export function annotations(rows) {
     }
   })
 }
+// Quoted passages, filenames and prior messages are context, never evidence of a request.
+export function authoredText(m) {
+  return [m.text, ...(m.annotations || []).map((x) => x.annotation)]
+    .map((s) => s?.trim())
+    .filter(Boolean)
+    .join('\n')
+}
+
 export function annotated(m) {
   if (!m.annotations?.length) return m.text
   return (
