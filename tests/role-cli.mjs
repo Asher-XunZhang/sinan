@@ -5,6 +5,29 @@ import { randomUUID } from 'node:crypto'
 const turnFile = (id) => join(process.env.COUNCIL_HOME || process.env.HOME, 'qa-turn-' + id)
 // A deterministic Codex app-server for the UI fixture. The first work turn
 // stays open until the original thread and turn receive a matching steer.
+if (process.argv.includes('exec') && process.argv.includes('shell_tool')) {
+  const schema = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--output-schema') + 1]))
+  const fixture = {
+    派工: '写作岗',
+    复核: 'blocked',
+    等待: '等待',
+    汇报: 'blocked',
+    放行: '启动',
+    摘要: '修复完成，8 项通过，生产未验证',
+  }
+  const result = schema.properties.A
+    ? { A: fixture, B: fixture }
+    : {
+        context: ['task1'],
+        summary: ['result0', 'evidence1', 'gaps1'],
+        dispatch: ['criteria1', 'focus1', 'split1'],
+        review: ['verify1', 'method1'],
+        report: ['facts1', 'next1'],
+        reason: '精简摘要，并保留证据和遗留问题。',
+      }
+  writeFileSync(process.argv[process.argv.indexOf('-o') + 1], JSON.stringify(result))
+  process.exit(0)
+}
 if (!process.argv.includes('app-server')) process.exit(1)
 const emit = (value) => console.log(JSON.stringify(value))
 const current = new Map()

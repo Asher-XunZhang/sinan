@@ -4,6 +4,7 @@ import { rootId } from './lineage.mjs'
 import { executors, inScope } from './relations.mjs'
 import { permissions } from './settings.mjs'
 import { requiredChecks } from './harness.mjs'
+import { executionSteps } from './resumption.mjs'
 
 function ensure(ok, message) {
   if (!ok) throw Error(message)
@@ -69,17 +70,18 @@ export function projectAllowed(s, j) {
 }
 
 export function approvedStep(j, actor) {
-  const last = j.steps.findLastIndex((x) => x.phase === 'work')
-  if (last < 0 || j.steps[last].status !== 'done') return
-  const check = j.steps
+  const steps = executionSteps(j)
+  const last = steps.findLastIndex((x) => x.phase === 'work')
+  if (last < 0 || steps[last].status !== 'done') return
+  const check = steps
     .slice(last + 1)
     .findLast((x) => x.actor === actor && ['accept', 'review'].includes(x.phase))
   if (!check || check.status !== 'done' || check.returnForCorrection || !check.summary?.trim()) return
   if (
     check.phase === 'review' &&
-    (check.subject !== j.steps[last].actor ||
-      check.branch !== j.steps[last].branch ||
-      check.attempt !== j.steps[last].attempt ||
+    (check.subject !== steps[last].actor ||
+      check.branch !== steps[last].branch ||
+      check.attempt !== steps[last].attempt ||
       !check.checks?.verified ||
       !check.checks?.method)
   )
@@ -115,20 +117,18 @@ export function waitingFor(s, j) {
 
 export function releaseEvidence(s, j) {
   const parent = s.jobs.find((t) => t.id === j.dependency.id)
-  const records = parent.steps.filter(
+  const records = executionSteps(parent).filter(
     (t) => ['work', 'accept', 'review'].includes(t.phase) && t.status === 'done',
   )
   return {
     id: parent.id,
     artifact: j.dependency.artifact,
-    records: records
-      .slice(-5)
-      .map((t) => ({
-        role: t.role,
-        phase: t.phase,
-        summary: t.summary?.slice(0, 1400),
-        evidence: t.evidence,
-        checks: t.checks,
-      })),
+    records: records.slice(-5).map((t) => ({
+      role: t.role,
+      phase: t.phase,
+      summary: t.summary?.slice(0, 1400),
+      evidence: t.evidence,
+      checks: t.checks,
+    })),
   }
 }

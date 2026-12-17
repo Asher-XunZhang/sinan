@@ -31,6 +31,7 @@ export function rootId(jobs, job) {
 // those jobs. At claim time, follow already completed siblings in actual execution
 // order, preserving the original issuer and the reason for every handoff.
 export function linkExecution(jobs, job) {
+  if (job.restart) return
   const parent = parentJob(jobs, job)
   if (!parent) return
   job.conversationRoot = rootId(jobs, parent)
@@ -133,15 +134,21 @@ export function roleTrail(s, job, actor, resumedFrom) {
 // missing link, role switch, newer sibling or untracked legacy turn must not enter it.
 export function previousSession(state, job, actor) {
   if (!job.contextKey || job.kind !== 'work') return
-  const source = ancestors(state.jobs, job).find((x) => x.sessions?.some((t) => t.actor === actor))
+  const path = ancestors(state.jobs, job)
+  const source = path.find((x) => x.sessions?.some((t) => t.actor === actor))
   if (!source) return
-  const recover = job.resumeOf === source.id
+  const restart =
+    source.status === 'canceled' &&
+    path
+      .slice(0, path.indexOf(source) + 1)
+      .every((x, i) => (i ? path[i - 1] : job).resumeOf === x.id && !x.replacedBy)
+  const recover = job.resumeOf === source.id || restart
   if (
     !(
       source.contextKey === job.contextKey ||
       (job.sessionScope && source.sessionScope === job.sessionScope)
     ) ||
-    !(['done', 'blocked'].includes(source.status) || (recover && source.status === 'failed'))
+    !(['done', 'blocked'].includes(source.status) || (recover && source.status === 'failed') || restart)
   )
     return
   const session = source.sessions.find((t) => t.actor === actor)
@@ -149,7 +156,8 @@ export function previousSession(state, job, actor) {
     session.root !== rootId(state.jobs, job) ||
     !(
       session.status === 'archived' ||
-      (recover && source.recoverable && source.status === 'failed' && session.status === 'interrupted')
+      (session.status === 'interrupted' &&
+        (restart || (recover && source.recoverable && source.status === 'failed')))
     ) ||
     !session.threadId ||
     !session.turnIds?.length ||

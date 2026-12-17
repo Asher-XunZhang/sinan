@@ -204,12 +204,17 @@ export function codexArgs({ role, cwd, write }, dir) {
   return [...args, '-']
 }
 
-// Display-only editing has no role identity and never opens a task thread.
+// Ephemeral maintenance never opens or resumes a task thread.
 export async function invoke(spec, signal, onPid) {
-  check(spec.phase === 'present' && !spec.write, '界面编辑仅支持只读简报。')
+  check(
+    (spec.phase === 'present' || spec.phase === 'optimize') && !spec.write,
+    '仅支持只读简报和提示词优化。',
+  )
   const dir = mkdtempSync(join(tmpdir(), 'sinan-run-'))
   const env = codexEnvironment()
   const args = codexArgs(spec, dir)
+  if (spec.phase === 'optimize')
+    args.splice(1, 0, '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"')
   writeFileSync(
     join(dir, 'schema.json'),
     JSON.stringify(spec.outputSchema || resultContract(spec.phase, spec.study)),
@@ -568,12 +573,13 @@ export function scheduler(
         const o = item(s.orgs, task.org)
         const current = compatible(s, o) && o.roles.find((r) => r.id === actor)
         const previous = current ? previousSession(s, task, actor) : undefined
+        const source = s.jobs.find((t) => t.id === task.resumeOf)
+        const prior = source?.sessions?.find((t) => t.actor === actor && t.turnIds?.length)
         return {
           strict:
             task.requireThread === actor ||
-            !!s.jobs
-              .find((t) => t.id === task.resumeOf && t.recoverable)
-              ?.sessions?.some((t) => t.actor === actor && t.status === 'interrupted' && t.turnIds?.length),
+            !!(task.restart && (prior || previous?.recover)) ||
+            !!(source?.recoverable && prior?.status === 'interrupted'),
           model: current && { model: current.model, effort: current.effort },
           root: rootId(s.jobs, task),
           sources: (o.sources || []).map((t) => t.id),

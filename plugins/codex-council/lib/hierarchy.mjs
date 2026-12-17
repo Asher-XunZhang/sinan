@@ -1,10 +1,9 @@
+import { renderSections } from './prompt-sections.mjs'
 import { mayCombine, contextKey } from './collaboration.mjs'
 import { item } from './domain.mjs'
 
 const stop = (summary) => ({ status: 'blocked', summary })
 const brief = (out) => ({ role: out.role, status: out.status, summary: out.summary?.slice(0, 1800) })
-const instruction =
-  '核对实际交付和未解决项，不能把下级受阻说成完成。summary 简述证据和下一步。完成填 done，仍受阻填 blocked。'
 function validate(parts, allowed) {
   if (!Array.isArray(parts) || parts.length > 4 || new Set(parts.map((p) => p.role)).size !== parts.length)
     return '同层派工重复或超出每次四项的限制。'
@@ -39,6 +38,8 @@ function validate(parts, allowed) {
 // A manager releases its own model slot before waiting for children.
 // Each parent only receives its own immediate deliveries.
 export async function hierarchy({ j, ceo, options, context, stage, deliver, store, broker, signal }) {
+  const style = renderSections(j.promptPlan)
+  const instruction = style.report + '不能把下级受阻说成完成。完成填 done，仍受阻填 blocked。'
   const roles = j.snapshot,
     links = j.links
   const outgoing = (r) => {
@@ -141,7 +142,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           ? '你是唯一向用户汇报的负责人。汇总各部门结论、证据与待决事项，不再派工。'
           : '你负责本层验收。对照本项任务检查各交付的依赖、证据和风险，明确需上级协调的阻塞项。') +
           instruction +
-          context(leader.id) +
+          context(leader.id, task) +
           packet +
           '直接下属交付 ' +
           JSON.stringify(delivery),
@@ -178,10 +179,11 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
                     ? '本人最适合且符合复核要求时可返回空 assignments 自行执行。'
                     : '请从下列候选中派工。')
                 : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
-              '先把目标转成可核验的交付标准，优先一次完成。一个岗位能完成就不拆分，确需分工时按能力、负荷、成本和依赖拆为最多四项，每项只设一位责任人。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
+              style.dispatch +
+              '可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
               'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。独立任务必须并行，after 填空数组。仅真正依赖其他同层交付时才在 after 填同层 role ID。' +
               'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
-              context(leader.id) +
+              context(leader.id, task) +
               '本层范围 ' +
               packet +
               '候选 ' +

@@ -1,3 +1,4 @@
+import { editorNames } from '../plugins/codex-council/lib/prompt-sections.mjs'
 import { privileges } from './permissions'
 import { LayerBar, Relationships, RelationEdge } from './matrix'
 import { ActivityPanel, WorkBadge, workLabel } from './activity'
@@ -377,6 +378,8 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
   const voters = o.roles.filter((r) => r.voter)
   const book = o.books?.[chosen.id]?.duty === chosen.duty ? o.books[chosen.id] : null
   const children = tree.children.get(chosen.id) || []
+  const office = o.promptOffice
+  const editor = office?.editor && [office.specialist, ...o.roles].find((r) => r?.id === office.editor)
   return (
     <main className={'graph' + (online ? '' : ' offline')}>
       <section className="board">
@@ -439,6 +442,15 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
         </div>
         <div className="between graph-actions">
           <LayerBar {...{ o, projects, layer, setLayer, project, setProject, dept, setDept }} />
+          <button
+            className="btn office-entry"
+            aria-label="系统提示词"
+            title={editor ? editor.title + ' · 系统提示词' : '设置' + editorNames[o.template]}
+            onClick={() => open('prompts')}
+          >
+            {editor ? <Face r={editor} size={22} /> : <BookOpen />}
+            {editor && <span>{editor.title}</span>}系统提示词
+          </button>
           <AuditNow {...{ o, jobs, act, nav, online }} />
         </div>
         <div className={'stage' + (first ? ' picking-role' : '')}>

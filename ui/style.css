@@ -2159,3 +2159,127 @@ summary {
     overflow-wrap: anywhere;
   }
 }
+
+.restart-button {
+  color: var(--accent);
+  border-color: #a3cec3;
+}
+dialog.restart {
+  width: 490px;
+  max-width: calc(100vw - 24px);
+  border: 0;
+  color: var(--ink);
+}
+.restart::backdrop {
+  background: #152c3c46;
+}
+.restart p {
+  font-size: 13px;
+  color: var(--fg);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.restart-topic {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.restart-choices {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+}
+.restart-choice {
+  border: 1px solid var(--line);
+  padding: 14px 12px;
+  flex-direction: row;
+  align-items: center;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.restart-choice:has(:checked) {
+  border-color: var(--accent);
+  background: #eff9f5;
+}
+.restart-choice input {
+  margin: 0;
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.restart-choice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.restart-choice small {
+  display: block;
+  line-height: 1.5;
+  margin-top: 4px;
+  color: var(--fg);
+}
+.restart-choice b {
+  font-size: 11px;
+  color: var(--accent);
+  align-self: flex-start;
+}
+.restart .actions {
+  margin-top: 20px;
+}
+
+.office-entry span {
+  max-width: 8em;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--accent);
+}
+.modal:has(.prompt-office) {
+  width: 580px;
+}
+.prompt-office,
+.prompt-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.prompt-office p {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--fg);
+  margin: 2px 0;
+}
+.prompt-office .between {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.prompt-office .group {
+  min-width: 0;
+}
+.prompt-office summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.prompt-receipt {
+  background: #eff7f5;
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 13px;
+}
+.prompt-history {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.prompt-history details p {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #eef8f5;
+  margin-top: 6px;
+}
+.prompt-history details p.original {
+  background: #f3f5f6;
+}

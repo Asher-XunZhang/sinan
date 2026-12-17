@@ -47,6 +47,15 @@ export function openStore(home, models) {
           .sort((a, b) => a.ended - b.ended))
           indexStudy(o, job)
       }
+      if (o.promptOffice?.run?.state === 'running') {
+        delete o.promptOffice.run
+        o.promptOffice.generation++
+        o.promptOffice.last = {
+          at: Date.now(),
+          failed: true,
+          message: '服务中断，保留原提示词。可手动重试。',
+        }
+      }
       migrateRules(o)
       loadTree(o)
     }

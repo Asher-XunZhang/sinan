@@ -24,6 +24,7 @@ import {
 import { Face, phases, statuses, fmt } from './common'
 import { rosterRows } from './roster'
 import { RoleStatus } from './role-status'
+import { Restart } from './restart'
 import { request, headers } from './request'
 import { Picker } from './picker'
 import { continuationProject } from '../plugins/codex-council/lib/relations.mjs'
@@ -519,6 +520,7 @@ function Conversation({
             立即终止
           </button>
         )}
+        {!panel && <Restart job={current} {...{ jobs, o, act, online }} />}
         <WorkspaceButton {...{ trigger, current, pending, panel, setPanel, closePanel }} />
       </div>
       {!online && (
@@ -988,6 +990,8 @@ function Conversation({
           titles={titles}
           key={job || 'empty'}
           root={j}
+          o={o}
+          jobs={jobs}
           act={act}
           org={o.id}
           {...{

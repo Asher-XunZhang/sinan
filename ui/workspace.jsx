@@ -20,6 +20,7 @@ import {
 import { phases, statuses, fmt, IconBtn } from './common'
 import { request, headers } from './request'
 import { Picker } from './picker'
+import { Restart } from './restart'
 import { AttachmentScope } from './attachment'
 import { Reply } from './reply'
 import './workspace.css'
@@ -207,6 +208,9 @@ function RoleTree({ linked, actor, roles, choose, treeOpen, expandTree }) {
   )
 }
 function Task({
+  jobs,
+  o,
+  online,
   act,
   titles,
   org,
@@ -273,6 +277,7 @@ function Task({
         </p>
       ))}
       {current.resumeOf && <p className="ws-note">续接执行 · {current.resumeOf}</p>}
+      <Restart job={current} {...{ jobs, o, act, online }} />
       {current.dependency && (
         <p className="ws-note">
           {current.acceptedInput ? '已收到上游验收记录' : current.waitingReason || '关联上游'} ·{' '}
@@ -300,7 +305,7 @@ function Task({
         ))}
       {current.kind === 'work' &&
         ['failed', 'blocked'].includes(current.status) &&
-        !earlier.some((t) => t.resumeOf === current.id && t.status !== 'canceled') && (
+        !jobs.some((t) => t.resumeOf === current.id) && (
           <button className="btn" onClick={() => act({ type: 'resumeWork', id: current.id }, '已安排续接')}>
             从此处继续
           </button>
@@ -777,6 +782,7 @@ export function Workspace({
         )}
         {tab === 'task' ? (
           <Task
+            online={online}
             {...{ org, current, closePanel, show, inspect, ...props }}
             treeOpen={!!panel.treeOpen}
             expandTree={(treeOpen) => setPanel({ ...panel, treeOpen })}

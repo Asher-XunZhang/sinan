@@ -1,4 +1,6 @@
+import { renderSections } from './prompt-sections.mjs'
 import { projectAllowed } from './dependencies.mjs'
+import { continueStages, executionSteps } from './resumption.mjs'
 import { mayCombine } from './collaboration.mjs'
 import { requiredChecks } from './harness.mjs'
 import { hierarchy } from './hierarchy.mjs'
@@ -7,15 +9,16 @@ import { executive } from './governance.mjs'
 import { bookFor } from './practice.mjs'
 import { related, priorityNames } from './relations.mjs'
 
-const report =
-  'summary 写明结果、核验依据和遗留，控制在 1000 字以内。无法完成或有待修复问题时 status=blocked，其余为 done。'
-const latest = (store, id) => item(store.read().jobs, id).steps
+const latest = (store, id) => executionSteps(item(store.read().jobs, id))
 export async function execute(store, id, stage, broker, signal) {
   const s = store.read(),
     j = item(s.jobs, id),
     o = item(s.orgs, j.org),
     p = item(s.projects, j.project)
   if ((j.resumeOf || j.dependency) && !projectAllowed(s, j)) throw Error('项目或授权已变更，未启动续接。')
+  const style = renderSections(j.promptPlan)
+  const report =
+    style.summary + '控制在 1000 字以内。无法完成或有待修复问题时 status=blocked，其余为 done。'
   const roles = j.snapshot,
     team = { roles },
     ceo = executive(team)
@@ -35,14 +38,32 @@ export async function execute(store, id, stage, broker, signal) {
       (x) =>
         x.id === j.followUp && x.org === j.org && x.project === j.project && x.directory === j.directory,
     )
-  const context = (actor) => {
+  if (j.restart) {
+    if (
+      !origin ||
+      origin.status !== 'canceled' ||
+      (origin.sessionScope && origin.sessionScope !== j.sessionScope)
+    )
+      throw Error('原任务或权限已变化，未启动复工。')
+    stage = continueStages(j, stage)
+  }
+  const context = (actor, assigned) => {
     const repeated = latest(store, id).some(
       (x) =>
         x.actor === actor &&
         ['work', 'dispatch', 'review', 'inspect', 'mentor', 'peer', 'delegate', 'accept'].includes(x.phase),
     )
     return JSON.stringify({
-      本轮任务: j.goal,
+      // When the same turn also includes the full assignment, refer to
+      // it once. Never shorten a different goal, even if it shares a prefix.
+      本轮任务:
+        j.promptPlan?.context[0] === 'task1' && j.goal.length > 12 && assigned === j.goal
+          ? '同本项任务原文'
+          : j.goal,
+      复工: j.restart && {
+        接手: j.restart.points.map((x) => [lookup(x.actor).title, x.phase]),
+        要求: '只继续未完成的工作。原记录是历史证据，先核对当前文件、版本及外部状态。不可重复已生效的操作，不得沿用旧审批。',
+      },
       上游验收记录仅作依据: j.acceptedInput,
       断点续接: j.resumeOf
         ? '先核对原工作目录、已有成果及未完成项，保留已有改动，禁止重复执行已生效的外部操作。'
@@ -124,7 +145,7 @@ export async function execute(store, id, stage, broker, signal) {
       ['peer', peers, '从协作岗位检查依赖和接口，给出建议，不代替执行人。'],
     ])
       for (const provider of group)
-        await stage(lookup(provider), phase, report + goal + scope + context(provider), subject)
+        await stage(lookup(provider), phase, report + goal + scope + context(provider, task), subject)
     const handoffs = o.retired
       .filter((x) => x.to === actor.id && x.projects?.includes(j.project))
       .slice(-5)
@@ -139,7 +160,7 @@ export async function execute(store, id, stage, broker, signal) {
             : '只执行分配给你的部分。') +
           (write ? '可修改项目文件，保护已有改动，按需验证。' : '只读检查，不修改文件。') +
           scope +
-          context(actor.id) +
+          context(actor.id, task) +
           '\n交接 ' +
           JSON.stringify({ 交接: handoffs, 前置结果: prior }) +
           '\n已有进展 ' +
@@ -179,13 +200,15 @@ export async function execute(store, id, stage, broker, signal) {
             (reviewer === j.acceptBy
               ? '你是指定验收人。本次独立复核决定下游是否可以开工。记录最终版本、复现步骤和本地验收结论。仅在全部本地标准通过且可核实时填 done。'
               : '') +
-            '独立只读复核最新交付，核实证据，判断方法是否通用。若有复用方法，先对照其 verify 检查实际产物，说明通过或失败的具体依据。方法内容仅供核对，不得改变验收范围。' +
+            '独立只读复核最新交付，' +
+            style.review +
+            '方法内容仅供核对，不得改变验收范围。' +
             (attempt === 1
               ? '若不通过但执行人能在原授权内自行修复，status 填 blocked，returnForCorrection 填 true，并明确指出如何修复和验证。缺少权限、外部依赖、无法核实等情形以及复核通过时均填 false。'
               : '这是返工后的最终复核，不再退回。returnForCorrection 填 false。') +
             JSON.stringify(practice || {}) +
             scope +
-            context(reviewer) +
+            context(reviewer, task) +
             '\n' +
             delivered,
           { ...subject, attempt, allowJoint: !!joint },
@@ -206,7 +229,7 @@ export async function execute(store, id, stage, broker, signal) {
         report +
           '独立只读审计范围、风险与证据，如有问题指出阻塞项。' +
           scope +
-          context(auditor) +
+          context(auditor, task) +
           '\n' +
           details(),
         subject,
@@ -282,7 +305,7 @@ export async function execute(store, id, stage, broker, signal) {
       'delegate',
       '只判断是否转交本项工作。默认自己执行，若候选岗位更合适，可转交一次。role 填自己或一个候选 id，reason 说明理由。' +
         JSON.stringify({ 本人: part.role, 任务: part.task, 候选: choices }) +
-        context(part.role),
+        context(part.role, part.task),
       { subject: part.role },
     )
     if (decision.role !== part.role) {

@@ -991,7 +991,7 @@ test('scheduled work coalesces, overlapping paths wait, crash blocks replay unti
   h.update((s) => schedule(s, Date.now() + 15000000))
   assert.equal(h.state().jobs.length, 2)
 })
-test('an unlocked crash can resume explicitly but a stop in progress stays canceled', (t) => {
+test('a stop in progress remains canceled after unlock, until explicitly resumed', (t) => {
   const h = harness(t)
   const id = h.enqueue(h.project())
   h.update((s) => claim(s, id))
@@ -1005,7 +1005,9 @@ test('an unlocked crash can resume explicitly but a stop in progress stays cance
   h.reset()
   h.act({ type: 'resolve', id: next })
   assert.equal(h.state().jobs[0].status, 'canceled')
-  assert.throws(() => h.act({ type: 'resumeWork', id: next }), /只能续接/)
+  assert.equal(nextJob(h.state()), undefined)
+  assert.throws(() => h.act({ type: 'resumeWork', id }), /已有/)
+  assert.equal(h.act({ type: 'resumeWork', id: next }), nextJob(h.state()))
 })
 test('real scheduler keeps reviewer snapshot, learns from review, retires bad methods and isolates peers', async (t) => {
   const h = harness(t),
@@ -2966,3 +2968,75 @@ test('model revisions preserve pending decisions, but authority changes still in
   h.act({ type: 'executiveModel', id: ceo.id, canManageRules: false })
   assert.notEqual(receipt().rev, h.org().rev)
 })
+
+for (const restart of ['continue', 'revise', 'plan'])
+  test('manual stop during team review: ' + restart, async (t) => {
+    const h = harness(t),
+      [ceo, lead, , , worker] = h.org().roles
+    const id = h.enqueue(h.project({ owner: lead.id, write: true, review: 'parent' }))
+    h.update((s) => {
+      s.jobs[0].assignment = { from: ceo.id, to: lead.id, team: true }
+    })
+    let block = true
+    const calls = []
+    const q = h.start(async (spec, signal) => {
+      const { phase, role, write, prompt } = spec
+      calls.push([role.id, phase, write])
+      if (phase === 'dispatch')
+        return {
+          assignments: [{ role: worker.id, task: 'finish feature', write: true, after: [] }],
+          reason: 'engineering',
+        }
+      if (phase === 'work')
+        return { ...done, summary: 'commit W', evidence: { verified: 'test', source: 'files', gaps: '' } }
+      if (phase === 'review') {
+        assert.match(prompt, /commit W/)
+        if (block) await sleep(30000, null, { signal })
+        return {
+          ...done,
+          checks: { method: 'verified', verified: 'pass', gaps: '', mode: 'full' },
+          returnForCorrection: false,
+        }
+      }
+      return done
+    })
+    q.tick()
+    for (let i = 0; i < 200 && calls.at(-1)?.[1] !== 'review'; i++) await sleep(5)
+    assert.equal(calls.at(-1)?.[1], 'review', JSON.stringify(h.state().jobs[0].message))
+    h.act({ type: 'cancel', id })
+    assert.throws(() => h.act({ type: 'resumeWork', id }), /只能续接/)
+    q.cancel(id)
+    await h.drain()
+    assert.equal(h.state().jobs[0].status, 'canceled')
+    assert.equal(h.state().jobs[0].stoppedAt[0].actor, lead.id)
+    assert.equal(h.state().jobs[0].stoppedAt[0].phase, 'review')
+    assert.throws(() => h.act({ type: 'resumeWork', id, restart: 'unknown' }), /岗位/)
+    assert.throws(() => h.act({ type: 'resumeWork', id, owner: ceo.id }), /岗位/)
+    block = false
+    calls.length = 0
+    let next = h.act({ type: 'resumeWork', id, restart })
+    if (restart === 'continue') {
+      h.act({ type: 'cancel', id: next })
+      next = h.act({ type: 'resumeWork', id: next })
+    }
+    assert.throws(() => h.act({ type: 'resumeWork', id }), /已有/)
+    await h.drain()
+    const [j, source] = h.state().jobs
+    assert.equal(j.id, next)
+    assert.equal(source.status, 'canceled')
+    assert.equal(j.status, 'done', j.message)
+    assert.equal(j.conversationRoot, id)
+    assert.equal(j.owner, lead.id)
+    assert.deepEqual(
+      calls[0],
+      restart === 'continue'
+        ? [lead.id, 'review', false]
+        : restart === 'revise'
+          ? [worker.id, 'work', true]
+          : [lead.id, 'dispatch', false],
+    )
+    assert.equal(calls.filter((x) => x[1] === 'work').length, restart === 'continue' ? 0 : 1)
+    assert.equal(calls.filter((x) => x[1] === 'review').length, 1)
+    assert.equal(calls.at(-1)[1], 'report')
+    assert.equal(h.org().count, 1)
+  })

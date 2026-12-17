@@ -22,9 +22,10 @@ import { codexCommand } from './lib/cli.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { openStore } from './lib/store.mjs'
 import { waitingFor } from './lib/dependencies.mjs'
-import { scheduler } from './lib/runner.mjs'
+import { optimizer } from './lib/prompt-office.mjs'
+import { invoke, scheduler } from './lib/runner.mjs'
 import { modelCatalog } from './lib/templates.mjs'
-import { check, change } from './lib/domain.mjs'
+import { check, change, log } from './lib/domain.mjs'
 import { decisionFacts } from './lib/decision.mjs'
 
 process.umask(0o077)
@@ -34,7 +35,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.8.0'
+const version = '0.8.1'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -50,7 +51,12 @@ async function serve() {
     requests = requestBroker(db),
     queue = scheduler(db, home, undefined, models, undefined, undefined, requests),
     messages = questions(db, realpathSync(join(home, 'review')), undefined, queue),
-    screen = presenter(db, home)
+    screen = presenter(db, home),
+    prompts = optimizer(db, realpathSync(join(home, 'review')), invoke, log)
+  function tick() {
+    queue.tick()
+    prompts.tick()?.catch((error) => console.error('提示词优化失败', error.message))
+  }
   cleanUploads(db.read())
   const snapshot = () => {
     const s = db.read()
@@ -226,7 +232,7 @@ async function serve() {
           if (action.op === 'cancel') for (const id of action.ids) stopJob(id)
           if (action.op === 'directRole') for (const actor of action.ids) queue.deliver(action.job, actor)
         }
-        queue.tick()
+        tick()
         return send(200, { result, state: snapshot() })
       }
       send(404, { error: '路径无效。' })
@@ -235,8 +241,8 @@ async function serve() {
     }
   })
   await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve))
-  const timer = setInterval(queue.tick, 5000)
-  queue.tick()
+  const timer = setInterval(tick, 5000)
+  tick()
   console.log(url)
   let exiting = false
   async function close() {
@@ -245,7 +251,7 @@ async function serve() {
     clearInterval(timer)
     for (const closeStream of streams) closeStream()
     await new Promise((resolve) => server.close(resolve))
-    await Promise.all([account.stop(), queue.stop(), screen.stop(), messages.stop()])
+    await Promise.all([account.stop(), prompts.stop(), queue.stop(), screen.stop(), messages.stop()])
     cleanUploads(db.read())
     db.close()
   }

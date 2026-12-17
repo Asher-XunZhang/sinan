@@ -1,0 +1,318 @@
+import { comparePrompts } from './prompt-checks.mjs'
+import { uid } from './templates.mjs'
+import { validateModel } from './blueprint.mjs'
+import {
+  activePlan,
+  defaults,
+  editorDuty,
+  editorNames,
+  interval,
+  promptSize,
+  renderSections,
+  sections,
+} from './prompt-sections.mjs'
+
+// This appointment is outside the business reporting tree. It never creates
+// a project executor, a voter or another recipient of user messages.
+export function promptEditor(o) {
+  const p = o.promptOffice
+  if (!p?.editor) return
+  return p.editor === p.specialist?.id ? p.specialist : o.roles.find((r) => r.id === p.editor)
+}
+
+export function assignEditor(o, a, models) {
+  const p = (o.promptOffice ??= { generation: 0, active: 0, versions: [] })
+  if (a.editor === 'specialist') {
+    const model = a.model ?? models[0]?.name ?? ''
+    const effort =
+      a.effort ?? (models.find((m) => m.name === model)?.levels.includes('medium') ? 'medium' : '')
+    validateModel(model, effort, models)
+    const title = (typeof a.title === 'string' ? a.title : editorNames[o.template]).trim()
+    if (!title || title.length > 32 || o.roles.some((r) => r.title === title))
+      throw Error('请为独立岗位填写不重复的名称，最多 32 个字符。')
+    p.specialist = { id: p.specialist?.id || uid(), title, duty: editorDuty, model, effort, face: 7 }
+    p.editor = p.specialist.id
+  } else {
+    if (a.editor !== '' && !o.roles.some((r) => r.id === a.editor)) throw Error('所选提示词维护人不存在。')
+    p.editor = a.editor
+  }
+  p.auto = !!p.editor && a.auto === true
+  reset(p, o)
+}
+
+function reset(p, o) {
+  p.generation++
+  p.lastCount = o.count
+  delete p.run
+}
+export function officeAction(o, a, models) {
+  let p = o.promptOffice
+  if (a.generation !== (p?.generation ?? 0)) throw Error('提示词或权限有更新，请核对当前版本。')
+  if (a.type === 'assignEditor') {
+    assignEditor(o, a, models)
+    const editor = promptEditor(o)
+    return editor
+      ? '授权「' +
+          editor.title +
+          '」优化共享提示词' +
+          (o.promptOffice.auto ? '，已开启自动优化。' : '，仅按需优化。')
+      : '已撤销提示词优化权限。'
+  }
+  if (!p) throw Error('尚未配置提示词。')
+  if (a.type === 'rollbackPrompts') {
+    if (a.version === p.active || (a.version !== 0 && !p.versions.some((v) => v.id === a.version)))
+      throw Error('请选择其他有效版本。')
+    p.active = a.version
+    renderSections(activePlan(p))
+    reset(p, o)
+    const message = '已恢复共享提示词 v' + p.active + '，从下次任务开始生效。'
+    p.last = { at: Date.now(), message }
+    return message
+  }
+  if (!promptEditor(o) || p.run) throw Error('请先授权，或等待本次优化完成。')
+  p.run = { state: 'queued', manual: true }
+  p.generation++
+  return '已安排「' + promptEditor(o).title + '」优化共享提示词。'
+}
+
+function sample(s, o) {
+  const jobs = s.jobs
+    .filter(
+      (j) =>
+        j.org === o.id &&
+        j.kind === 'work' &&
+        (j.promptVersion ?? 0) === o.promptOffice.active &&
+        ['done', 'blocked'].includes(j.status),
+    )
+    .slice(0, interval)
+  const phases = {}
+  let duplicateChars = 0
+  const affected = new Map()
+  for (const j of jobs)
+    for (const step of j.steps) {
+      if (!['dispatch', 'work', 'review', 'accept', 'report', 'inspect'].includes(step.phase)) continue
+      if (
+        step.task &&
+        step.task === j.goal &&
+        step.task.length > 12 &&
+        !step.intake &&
+        !['environment', 'dependency'].includes(step.blockedBy) &&
+        j.promptPlan?.context[0] !== 'task1'
+      )
+        duplicateChars += step.task.length
+      if (
+        (step.returnForCorrection || step.status === 'blocked') &&
+        !['environment', 'dependency'].includes(step.blockedBy)
+      ) {
+        if (!affected.has(step.phase)) affected.set(step.phase, new Set())
+        affected.get(step.phase).add(j.id)
+      }
+      const stat = (phases[step.phase] ??= { calls: 0, blocked: 0, rework: 0, tokens: 0, metered: 0 })
+      stat.calls++
+      if (step.status === 'blocked') stat.blocked++
+      if (step.returnForCorrection) stat.rework++
+      if (Number.isSafeInteger(step.tokens) && step.tokens > 0) {
+        stat.metered++
+        stat.tokens += step.tokens
+      }
+    }
+  const repeated = [...affected].filter(([, ids]) => ids.size >= 2).map(([phase]) => phase)
+  return { version: o.promptOffice.active, jobs: jobs.length, phases, duplicateChars, repeated }
+}
+
+function request(o, cwd, metrics) {
+  const properties = {}
+  const options = {}
+  for (const [key, { clauses }] of Object.entries(sections)) {
+    options[key] = Object.fromEntries(
+      Object.entries(clauses).flatMap(([id, texts]) => texts.map((t, i) => [id + i, t])),
+    )
+    properties[key] = { type: 'array', items: { type: 'string', enum: Object.keys(options[key]) } }
+  }
+  properties.reason = { type: 'string' }
+  const version = o.promptOffice.versions.find((v) => v.id === o.promptOffice.active)
+  const previous = version && {
+    baseline: version.metrics,
+    plan: version.from === 0 ? defaults : o.promptOffice.versions.find((v) => v.id === version.from)?.plan,
+  }
+  return {
+    phase: 'optimize',
+    role: promptEditor(o),
+    write: false,
+    cwd,
+    outputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties,
+      required: Object.keys(properties),
+    },
+    prompt:
+      '你负责优化司南各岗位共享的系统提示词，无需访问任何工具。对比当前版与上一版执行统计，优先改善反复受阻或返工的阶段。样本不足时只精简明确冗余，不推断因果。调整信息顺序并精简冗余，保持语义、可读性和核验要求。每组按输出顺序选取短语编号；每个词根只选 0 或 1 一种，每个词根都要保留。summary 用顿号连接，其余直接拼接。每组不得变长。duplicateChars 为相同目标可能重复的字符数，有重复时优先用 task1。没有改进时原样保留。reason 用简体中文简述依据及取舍，限 160 字。tokens 为整阶段实测总量，可能仅覆盖部分调用，不能据此声称已节省 token。\n' +
+      JSON.stringify({
+        options,
+        current: activePlan(o.promptOffice),
+        metrics,
+        previous,
+        priorMisses: o.promptOffice.last?.checks?.rejected,
+      }),
+  }
+}
+
+function evaluate(p, answer) {
+  const { reason, tokens, ...plan } = answer
+  if (!reason?.trim() || reason.length > 200) throw Error('缺少有效的优化依据。')
+  const before = renderSections(activePlan(p)),
+    after = renderSections(plan)
+  for (const key of Object.keys(sections))
+    if (after[key].length > before[key].length) throw Error('优化后有段落变长。')
+  return {
+    plan,
+    reason: reason.trim(),
+    before: promptSize(before),
+    after: promptSize(after),
+    changed: JSON.stringify(before) !== JSON.stringify(after),
+  }
+}
+
+export function optimizer(db, cwd, invoke, log) {
+  let active,
+    closing = false
+  function tick() {
+    if (closing) return
+    const s = db.read()
+    if (active) {
+      if (!active.matches(s)) active.controller.abort()
+      return active.promise
+    }
+    if (
+      s.jobs.some((j) => ['running', 'stopping'].includes(j.status)) ||
+      [...s.orgs, ...s.jobs].some((t) => t.dialogue?.some((m) => m.status === 'thinking'))
+    )
+      return
+    const o = s.orgs.find((o) => {
+      const p = o.promptOffice
+      return (
+        promptEditor(o) &&
+        (p.run?.state === 'queued' || (p.auto && !p.run && o.count - p.lastCount >= interval))
+      )
+    })
+    if (!o) return
+    const p = o.promptOffice,
+      editor = promptEditor(o),
+      metrics = sample(s, o)
+    // Keep healthy windows local. A single blocked job, a known environment
+    // failure or a high token total alone is not a prompt regression.
+    if (!p.run?.manual && !metrics.repeated.length && metrics.duplicateChars < 1200) {
+      db.update((s) => {
+        const q = s.orgs.find((t) => t.id === o.id).promptOffice
+        q.lastCount = o.count
+        q.last = {
+          at: Date.now(),
+          metrics,
+          calls: 0,
+          message: '本轮未发现重复受阻或大量目标重复，未调用模型。',
+        }
+      })
+      return
+    }
+    const spec = request(o, cwd, metrics)
+    const id = uid(),
+      controller = new AbortController()
+    const matches = (s) => {
+      const org = s.orgs.find((t) => t.id === o.id)
+      const now = org && promptEditor(org)
+      return (
+        org?.promptOffice?.run?.id === id &&
+        now?.id === editor.id &&
+        now.model === editor.model &&
+        now.effort === editor.effort
+      )
+    }
+    db.update((s) => {
+      const q = s.orgs.find((t) => t.id === o.id).promptOffice
+      q.lastCount = o.count
+      q.run = { id, state: 'running', manual: !!p.run?.manual }
+    })
+    async function run() {
+      let candidate, error, checks
+      let calls = 0,
+        tokens = 0,
+        metered = 0
+      async function call(input) {
+        controller.signal.throwIfAborted()
+        if (!matches(db.read())) throw Error('权限变化。')
+        calls++
+        const response = await invoke(input, controller.signal, () => {})
+        if (Number.isSafeInteger(response.tokens)) {
+          tokens += response.tokens
+          metered++
+        }
+        return response
+      }
+      try {
+        const answer = await call(spec)
+        try {
+          candidate = evaluate(p, answer)
+        } catch (e) {
+          error = e.message
+        }
+        if (candidate?.changed) {
+          checks = await comparePrompts(spec, activePlan(p), candidate, call)
+          if (!checks.pass)
+            error = checks.rejected.length
+              ? '未通过模拟测试（' + checks.rejected.join('、') + '）。'
+              : '对照表现相同，文本未缩短。'
+        }
+      } catch {
+        error = '模型调用未完成，请检查登录和模型设置后重试。'
+      }
+      const current = db.read().orgs.find((t) => t.id === o.id)
+      if (current?.promptOffice?.run?.id !== id) return
+      if (!matches(db.read()) || controller.signal.aborted) error = '维护人或服务已变化，已丢弃本次结果。'
+      db.update((s) => {
+        const org = s.orgs.find((t) => t.id === o.id),
+          q = org.promptOffice
+        const info = {
+          at: Date.now(),
+          editor: editor.title,
+          model: editor.model,
+          metrics,
+          from: q.active,
+          manual: q.run.manual,
+          checks,
+          calls,
+          metered,
+          tokens: metered ? tokens : undefined,
+        }
+        let message
+        if (error) message = '提示词未更新。' + error
+        else if (!candidate.changed) message = '校验完成，保留当前提示词。'
+        else {
+          q.active = (q.versions.at(-1)?.id || 0) + 1
+          q.versions.push({ ...info, id: q.active, ...candidate })
+          message = '已校验并启用提示词 v' + q.active + '。'
+        }
+        q.last = { ...info, message, reason: candidate?.reason, failed: !!error }
+        delete q.run
+        q.generation++
+        log(s, org, '「' + editor.title + '」' + message)
+      })
+    }
+    active = {
+      matches,
+      controller,
+      promise: run().finally(() => {
+        active = undefined
+      }),
+    }
+    return active.promise
+  }
+  return {
+    tick,
+    stop() {
+      closing = true
+      active?.controller.abort()
+      return active?.promise
+    },
+  }
+}

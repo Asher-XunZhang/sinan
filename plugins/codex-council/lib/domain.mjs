@@ -1,3 +1,5 @@
+import { assignEditor, officeAction } from './prompt-office.mjs'
+import { activePlan } from './prompt-sections.mjs'
 import { rootId, linkExecution } from './lineage.mjs'
 import { routineWork } from './decision-trail.mjs'
 import { incoming } from './uploads.mjs'
@@ -9,6 +11,7 @@ import {
   indexSessionScope,
 } from './collaboration.mjs'
 import { depend, sameProject, projectAllowed, waitingFor, releaseEvidence } from './dependencies.mjs'
+import { canRestart, restartPlan, stopPoints } from './resumption.mjs'
 import { validateRequest, grant } from './authority.mjs'
 import { updateRule } from './org-rules.mjs'
 import { removeConversation, removeJob, removeThread } from './history-removal.mjs'
@@ -233,6 +236,7 @@ function project(s, o, a) {
 
 function stopJob(j) {
   check(['queued', 'running'].includes(j.status), '任务已结束或正在停止，请查看最新进度。')
+  if (j.kind === 'work') j.stoppedAt = stopPoints(j)
   j.status = j.status === 'running' ? 'stopping' : 'canceled'
   endOrders(j)
   if (j.status === 'canceled') j.ended = Date.now()
@@ -303,12 +307,20 @@ function roleContract(r) {
 // Recovery creates a new execution receipt on the old conversation. It never
 // rewrites the original outcome or silently replays an unrelated pending job.
 function resumeWork(s, o, old, a) {
-  check(old.kind === 'work' && ['blocked', 'failed'].includes(old.status), '只能续接受阻或失败的项目工作。')
+  const stopped = old.status === 'canceled'
   check(
-    !s.jobs.some((t) => t.resumeOf === old.id && t.status !== 'canceled'),
-    '已有续接记录，请查看最新执行。',
+    old.kind === 'work' && (stopped || ['blocked', 'failed'].includes(old.status)),
+    '只能续接已停止、受阻或失败的项目工作。',
   )
-  check(!old.dependency || !waitingFor(s, old), '原任务的交付条件尚未满足。')
+  if (stopped) {
+    check(canRestart(old, s.jobs), '已有续接记录或原方案已被替换，请查看最新执行。')
+    check(
+      !a.owner && !a.reviewer && !a.goal && !a.downstream && !a.previousModels,
+      '请从原分工选择复工岗位。',
+    )
+  }
+  check(!s.jobs.some((t) => t.resumeOf === old.id), '已有续接记录，请查看最新执行。')
+  check(!old.dependency || (stopped && !old.started) || !waitingFor(s, old), '原任务的交付条件尚未满足。')
   const p = item(s.projects, old.project)
   check(
     p.org === o.id && p.directory === old.directory && realpathSync(p.directory) === p.directory,
@@ -326,22 +338,38 @@ function resumeWork(s, o, old, a) {
   const prior = a.previousModels || []
   check(Array.isArray(prior) && prior.length <= o.roles.length, '旧模型记录无效。')
   indexSessionScope(o, p, old, prior)
-  const next = dispatch(s, o, p, a.goal || old.goal, actor, '断点续接', {
+  const next = dispatch(s, o, p, a.goal || old.goal, actor, stopped ? '手动复工' : '断点续接', {
     priority: old.priority,
     blocking: old.blocking,
+    deadline: old.deadline > Date.now() ? old.deadline : undefined,
   })
   next.write = old.write && p.write
   next.networkAccess = !!old.networkAccess && next.networkAccess
   next.ask = !!old.ask || next.ask
   next.resumeOf = next.followUp = old.id
   next.conversationRoot = rootId(s.jobs, old)
+  if (stopped) {
+    next.restart = restartPlan(old, o, a.restart)
+    next.shortTitle = old.shortTitle
+    if (old.manualStructure) next.manualStructure = true
+    check(!old.started || old.review === p.review, '复核要求已变化，请重新派工。')
+    if (old.sessionScope) {
+      const scope = sessionScope(o, p, {
+        ...next,
+        manager: p.manager || null,
+        links: o.links.filter((l) => inScope(l, p)),
+      })
+      next.sessionScope = scope
+      check(scope === old.sessionScope, '项目、权限或原分工已变化，请重新派工。')
+    } else check(!next.restart.steps.length || old.revision === o.rev, '无法核对旧分工，请重新派工。')
+  }
   next.acceptBy = a.reviewer || old.acceptBy
   if (next.acceptBy)
     check(actor !== 'auto' && (!old.assignment?.team || actor !== old.owner), '请指定原分工中的执行人。')
   if (a.requireThread) next.requireThread = actor
   if (old.files) next.files = old.files
   if (old.assignment && actor === old.owner) next.assignment = old.assignment
-  else if (actor !== 'auto')
+  else if (!stopped && actor !== 'auto')
     next.assignment = {
       team: false,
       to: actor,
@@ -350,7 +378,22 @@ function resumeWork(s, o, old, a) {
       fromTitle: o.roles.find((r) => r.id === old.owner)?.title,
       reason: '按原分工续接。',
     }
-  if (old.dependency) next.dependency = { ...old.dependency }
+  if (old.dependency) {
+    next.dependency = { ...old.dependency }
+    // An upstream job may have resumed while this dependent was canceled.
+    const seen = new Set()
+    while (!seen.has(next.dependency.id)) {
+      seen.add(next.dependency.id)
+      const successor = s.jobs.find(
+        (t) =>
+          t.resumeOf === next.dependency.id &&
+          sameProject(t, next) &&
+          rootId(s.jobs, t) === next.conversationRoot,
+      )
+      if (!successor) break
+      next.dependency.id = successor.id
+    }
+  }
   check(projectAllowed(s, next), '原执行人或验收人不符合当前项目权限。')
   for (const t of s.jobs) {
     if (t.status !== 'queued' || t.dependency?.id !== old.id || !sameProject(t, next)) continue
@@ -394,6 +437,7 @@ export function change(s, a, models) {
     const definition =
       a.definition === undefined ? savedTemplate(s, a.template, models) : blueprint(a.definition, models)
     const o = organization(str(a.name), a.template, models, definition)
+    if (a.specialist === true) assignEditor(o, { editor: 'specialist', auto: true }, models)
     validateSeats(o)
     s.orgs.push(o)
     log(s, o, '创建组织「' + o.name + '」')
@@ -419,6 +463,11 @@ export function change(s, a, models) {
       if (p) indexSessionScope(o, p, j)
     }
   switch (a.type) {
+    case 'assignEditor':
+    case 'optimizePrompts':
+    case 'rollbackPrompts':
+      log(s, o, officeAction(o, a, models))
+      return
     case 'resumeWork':
       return resumeWork(s, o, own(s.jobs), a)
     case 'organizationRule':
@@ -926,6 +975,10 @@ export function claim(s, id) {
   if (j.dependency) j.acceptedInput = releaseEvidence(s, j)
   Object.assign(j, { status: 'running', started: Date.now(), snapshot: structuredClone(o.roles) })
   if (j.kind === 'work') {
+    if (o.promptOffice) {
+      j.promptVersion = o.promptOffice.active
+      j.promptPlan = structuredClone(activePlan(o.promptOffice))
+    }
     linkExecution(s.jobs, j)
     j.revision = o.rev
     assignTiming(o, j)

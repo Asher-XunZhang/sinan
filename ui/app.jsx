@@ -1,6 +1,8 @@
+import { Prompts } from './prompts'
 import { OfficeComposer } from './office'
 import { ruleOutcome } from './permissions'
 import { DeleteRecord } from './history'
+import { Restart } from './restart'
 import { Picker } from './picker'
 import { Usage } from './usage'
 import { Requests, Inbox, DecisionCount } from './requests'
@@ -62,7 +64,7 @@ const tabs = [
   ['projects', '项目', FolderKanban],
   ['events', '组织决议', Scale],
 ]
-function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
+function Job({ j, jobs, open, act, events, nav, o, projects, talk, online }) {
   const report = j.steps.find((x) => x.phase === 'report')
   const decision = events.find((e) => e.job === j.id)
   const canReplay = j.study && !['running', 'queued', 'stopping'].includes(j.status)
@@ -232,6 +234,7 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk }) {
       )}
       <Sessions j={j} talk={talk} />
       <div className="job-actions">
+        <Restart job={j} {...{ jobs, o, act, online }} />
         <button
           className="textlink"
           onClick={() => talk(j.id, j.live?.[0]?.actor || j.sessions?.[0]?.actor)}
@@ -649,6 +652,7 @@ function Pages({
           office ? (
             <AttachmentScope key={p.id} org={o.id} job={p.id}>
               <Job
+                online={online}
                 o={o}
                 projects={projects}
                 jobs={jobs}
@@ -692,6 +696,7 @@ function Pages({
                     </button>
                   </div>
                 ))}
+              <Restart job={jobs.find((j) => j.project === p.id)} {...{ jobs, o, act, online }} />
               <div className="inline">
                 <Clock3 />
                 {!p.interval ? '手动' : p.paused ? '周期已暂停' : '下次 ' + fmt(p.next)} ·{' '}
@@ -1023,17 +1028,21 @@ function App() {
               sendKey={state.settings?.sendKey}
             />
           )}
-          {dialog && (
-            <Forms
-              key={dialog.type}
-              {...props}
-              dialog={dialog}
-              models={state.models}
-              state={state}
-              navigate={nav}
-              selectOrg={selectOrg}
-              close={() => modal(null)}
-            />
+          {dialog?.type === 'prompts' ? (
+            <Prompts o={o} models={state.models} act={act} close={() => modal(null)} />
+          ) : (
+            dialog && (
+              <Forms
+                key={dialog.type}
+                {...props}
+                dialog={dialog}
+                models={state.models}
+                state={state}
+                navigate={nav}
+                selectOrg={selectOrg}
+                close={() => modal(null)}
+              />
+            )
           )}
         </Briefs>
       </Streams>

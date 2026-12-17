@@ -110,3 +110,13 @@
 | `node tests/live-evolution.mjs` | 只给独立核实周报的业务需求，检查角色是否主动补足团队能力、下一轮能否调动新增岗位 |
 
 评估实际收益时，优先比较同一项目、难度和验收标准接近的任务。观察返工是否减少、复核结果是否稳定，再看耗时和用量。固定用例可以验证学习机制，真实复用能证明经验进入下一轮。两者都不能单独证明长期提速，也不能保证每次修订都优于旧版。
+
+## 提示词优化与复工的设计依据
+
+[GEPA](https://github.com/gepa-ai/gepa) 用执行反馈生成候选并保留表现好的版本。[LangMem](https://langchain-ai.github.io/langmem/reference/prompt_optimization/) 把不同用途的提示词分开优化。司南只把本组织的阶段统计、上一版基线和可编辑短语交给维护人。它可以改变分工、执行和复核等环节的信息顺序，选择简短措辞，或在目标与分工逐字相同时只保留一份原文。系统保留验收条件和权限。未引入完整的演化搜索，也不把用户项目当作可反复执行的训练样本。
+
+[DSPy 的 MIPROv2](https://dspy.ai/current/deep-dive/optimizers/miprov2/) 将提出候选和验证效果分开。[LangSmith 的优化示例](https://github.com/langchain-samples/langsmith-prompt-opt) 用程序核对必须调用的角色和操作顺序。司南将六个合成案例留在候选生成之外，第二次调用在同一批次处理随机标为 A、B 的版本，服务端对照答案。共用一次评测调用能控制成本，也意味着两次作答可能互相影响。这里验证基础行为，不能替代真实项目验收。单次用量上升不会触发改写。
+
+[Langfuse 的提示词版本管理](https://langfuse.com/docs/prompt-management/features/prompt-version-control) 将使用中的版本与历史版本分开。司南在领取任务时固定版本，人工回滚只切换后续使用的版本。参考 Apple 的[按钮](https://developer.apple.com/design/human-interface-guidelines/buttons)和[反馈](https://developer.apple.com/design/human-interface-guidelines/feedback)指引，把维护人、当前版本、是否调用模型和失败原因放在同一处，选择其他版本后就能看到恢复操作。
+
+[GitHub Actions 的重跑机制](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) 提供了仅重做部分工作的先例。司南通过 [Codex App Server](https://developers.openai.com/codex/app-server/) 核对最后一轮并恢复原线程。项目文件可能已变化，所以确认前列出接手人和阶段，接手人先核对工作现场。测试覆盖复核中断后继续、退回、重排、排队期间再终止、过期授权、错误候选、版本切换和窄屏操作。

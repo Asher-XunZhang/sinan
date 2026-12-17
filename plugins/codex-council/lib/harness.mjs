@@ -1,4 +1,5 @@
 import { related } from './relations.mjs'
+import { executionSteps } from './resumption.mjs'
 
 // Shared by every organization. Role editing, imports, and learned methods
 // cannot override the execution policy or the checklist frozen at claim.
@@ -17,12 +18,13 @@ export function requiredChecks(j, actor) {
 export function deliveryIssue(j) {
   if (j.kind !== 'work') return
   const final = new Map()
-  for (const [index, x] of j.steps.entries()) {
+  const steps = executionSteps(j)
+  for (const [index, x] of steps.entries()) {
     if (x.phase === 'work') final.set(JSON.stringify([x.actor, x.branch]), index)
   }
   if (!final.size) return '没有可核验的执行记录。'
   for (const index of final.values()) {
-    const work = j.steps[index]
+    const work = steps[index]
     const role = j.snapshot.find((r) => r.id === work.actor)
     if (!role || work.status !== 'done' || !work.summary?.trim()) return '执行结果缺失或尚未完成。'
     const { reviews, auditors } = requiredChecks(j, role)
@@ -31,7 +33,7 @@ export function deliveryIssue(j) {
       ['inspect', auditors, '监督审计'],
     ]) {
       for (const actor of required) {
-        const entry = j.steps
+        const entry = steps
           .slice(index + 1)
           .findLast(
             (x) =>
@@ -54,7 +56,7 @@ export function deliveryIssue(j) {
   }
   if (
     j.manager &&
-    !j.steps.some(
+    !steps.some(
       (x) => x.phase === 'accept' && x.actor === j.manager && x.status === 'done' && x.summary?.trim(),
     )
   )
