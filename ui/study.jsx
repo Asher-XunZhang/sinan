@@ -1,10 +1,24 @@
+import { SourcePicker, sourceLabel, useSources } from './agent-picker'
+import { sourceAgent } from '../plugins/codex-council/lib/agents.mjs'
 import { Picker } from './picker'
 import React, { useEffect, useState } from 'react'
 import { Search, MessageSquareText, History } from 'lucide-react'
 import { Modal, fmt } from './common'
 import { request, headers } from './request'
 
-export function Study({ projects, act, close, navigate, o, initial }) {
+export function Study({ projects, act, close, navigate, o, initial, authorize, source }) {
+  const sources = useSources()
+  const first = source || (initial?.study.threads[0] && sourceAgent(initial.study.threads[0].id))
+  const [agent, choose] = useState(
+    () => sources.find((s) => s.id === first)?.id || sources.find((s) => s.installed)?.id || sources[0].id,
+  )
+  const current = sources.find((s) => s.id === agent) || sources[0]
+  const revision = React.useRef(0)
+  const [skipped, skip] = useState(0)
+  const [submitting, submitBusy] = useState(false)
+  useEffect(() => {
+    if (current.id !== agent) choose(current.id)
+  }, [current.id, agent])
   const [threads, set] = useState([]),
     [chosen, select] = useState(initial?.study.threads || []),
     [cursor, page] = useState(null)
@@ -28,31 +42,42 @@ export function Study({ projects, act, close, navigate, o, initial }) {
   const [project, scope] = useState(projects.find((p) => p.id === initial?.study.project)?.id || ''),
     [goal, describe] = useState(initial?.study.structure !== undefined ? initial.goal : '')
   async function list(next) {
+    const rev = ++revision.current
+    if (!next) {
+      set([])
+      page(null)
+      skip(0)
+    }
     load(true)
     warn('')
     try {
       const res = await request('/api/threads', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ search, ...(next ? { cursor: next } : {}) }),
+        body: JSON.stringify({ agent, search, ...(next ? { cursor: next } : {}) }),
       })
       const data = await res.json()
+      if (rev !== revision.current) return
       if (!res.ok) throw Error(data.error)
+      skip(data.skipped || 0)
       set((before) => [
         ...new Map([...(next ? before : []), ...data.threads].map((x) => [x.id, x])).values(),
       ])
       page(data.nextCursor)
     } catch (e) {
-      warn(e.message)
+      if (rev === revision.current) warn(e.message)
     } finally {
-      load(false)
+      if (rev === revision.current) load(false)
     }
   }
   useEffect(() => {
     list()
-  }, [])
+    return () => {
+      revision.current++
+    }
+  }, [agent])
   async function submit(only = false) {
-    load(true)
+    submitBusy(true)
     const result = await act(
       {
         type: only ? 'shareHistory' : 'study',
@@ -67,30 +92,38 @@ export function Study({ projects, act, close, navigate, o, initial }) {
     if (result) {
       close()
       if (!only) navigate('office')
-    } else load(false)
+    } else submitBusy(false)
   }
   const enough = o.roles.filter((r) => r.voter && r.parent).length >= 2
   return (
-    <Modal name="从对话复盘" close={close}>
+    <Modal name={authorize ? '添加会话' : '从对话复盘'} close={close}>
       <div className="study">
-        <p>
-          全员学习 · {o.roles.length}{' '}
-          个岗位各自调用模型，依据所选会话改进本人方法。新方法直接试用，验证通过前保留旧版。
-        </p>
-        <div className="study-tabs">
-          <button aria-pressed={!reviewed} onClick={() => showReviewed(false)}>
-            选择会话
-          </button>
-          <button
-            aria-pressed={reviewed}
-            onClick={() => {
-              showReviewed(true)
-              setShare(false)
-            }}
-          >
-            已复盘会话（{history.length}）
-          </button>
-        </div>
+        {authorize ? (
+          <p>
+            选中的会话将供「{o.name}」各岗位检索。只读取已完成的问答，跳过附件和工具输出。本次不会调用模型。
+          </p>
+        ) : (
+          <>
+            <p>
+              全员学习 · {o.roles.length}{' '}
+              个岗位各自调用模型，依据所选会话改进本人方法。新方法直接试用，验证通过前保留旧版。
+            </p>
+            <div className="study-tabs">
+              <button aria-pressed={!reviewed} onClick={() => showReviewed(false)}>
+                选择会话
+              </button>
+              <button
+                aria-pressed={reviewed}
+                onClick={() => {
+                  showReviewed(true)
+                  setShare(false)
+                }}
+              >
+                已复盘会话（{history.length}）
+              </button>
+            </div>
+          </>
+        )}
         {reviewed ? (
           <>
             <input
@@ -118,7 +151,9 @@ export function Study({ projects, act, close, navigate, o, initial }) {
                           <input type="checkbox" checked={picked.has(t.id)} onChange={() => toggle(t)} />
                           <span>
                             {t.title}
-                            <small>{t.id.slice(-8)}</small>
+                            <small>
+                              {sourceLabel(t.id)} · {t.id.slice(-8)}
+                            </small>
                           </span>
                         </label>
                       </td>
@@ -150,12 +185,30 @@ export function Study({ projects, act, close, navigate, o, initial }) {
           </>
         ) : (
           <>
+            <SourcePicker
+              value={agent}
+              disabled={submitting}
+              change={(id) => {
+                if (id !== agent) {
+                  revision.current++
+                  choose(id)
+                  filter('')
+                  set([])
+                  warn('')
+                  page(null)
+                  skip(0)
+                }
+              }}
+            />
             <div className="group">
               <input
-                placeholder="搜索 Codex 对话"
-                aria-label="搜索 Codex 对话"
+                placeholder={'搜索 ' + current.title + ' 对话'}
+                aria-label={'搜索 ' + current.title + ' 对话'}
                 value={search}
-                onChange={(e) => filter(e.target.value)}
+                onChange={(e) => {
+                  filter(e.target.value)
+                  page(null)
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing && !busy) list()
                 }}
@@ -165,6 +218,7 @@ export function Study({ projects, act, close, navigate, o, initial }) {
                 搜索
               </button>
             </div>
+            {skipped > 0 && <small role="status">跳过 {skipped} 条无法读取的本地会话。</small>}
             {error && (
               <p role="alert" className="issue">
                 {error}
@@ -180,7 +234,7 @@ export function Study({ projects, act, close, navigate, o, initial }) {
                     <span>
                       {t.title}
                       <small>
-                        {fmt(t.updated)} · {t.id.slice(-8)}
+                        {sourceLabel(t.id)} · {fmt(t.updated)} · {t.id.slice(-8)}
                       </small>
                     </span>
                   </label>
@@ -219,71 +273,77 @@ export function Study({ projects, act, close, navigate, o, initial }) {
               onClick={() => select(chosen.filter((x) => x.id !== c.id))}
             >
               <MessageSquareText />
-              {c.title.slice(0, 25)} ×
+              {sourceLabel(c.id)} · {c.title.slice(0, 25)} ×
             </button>
           ))}
-        <label>
-          候选方法优先在哪个项目试用（可选）
-          <Picker
-            label="候选方法优先在哪个项目试用（可选）"
-            value={project}
-            onChange={scope}
-            options={[['', '暂不绑定，首次试用时确定项目'], ...projects.map((p) => [p.id, p.name])]}
-          />
-        </label>
-        <label>
-          重点关注（可选）
-          <textarea
-            maxLength={4000}
-            rows={2}
-            value={goal}
-            onChange={(e) => describe(e.target.value)}
-            placeholder="例如，哪些返工可以通过调整分工或复核步骤避免？"
-          />
-        </label>
-        <small>
-          分页检索已完成的用户消息和最终答复，节选相关内容供复盘。跳过工具输出和附件。可在司南设置中移除授权。
-        </small>
-        <label className="check">
-          <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
-          允许本组织所有角色日后检索所选会话
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={structure}
-            disabled={!enough}
-            onChange={(e) => setStructure(e.target.checked)}
-          />
-          同时审议组织调整（
-          {!enough
-            ? '需要两位决策者'
-            : o.autoStructure !== false && o.policy.mode === 'auto'
-              ? '表决通过后自动执行'
-              : '通过后由你确认'}
-          ）
-        </label>
+        {!authorize && (
+          <>
+            <label>
+              候选方法优先在哪个项目试用（可选）
+              <Picker
+                label="候选方法优先在哪个项目试用（可选）"
+                value={project}
+                onChange={scope}
+                options={[['', '暂不绑定，首次试用时确定项目'], ...projects.map((p) => [p.id, p.name])]}
+              />
+            </label>
+            <label>
+              重点关注（可选）
+              <textarea
+                maxLength={4000}
+                rows={2}
+                value={goal}
+                onChange={(e) => describe(e.target.value)}
+                placeholder="例如，哪些返工可以通过调整分工或复核步骤避免？"
+              />
+            </label>
+            <small>
+              分页检索已完成的用户消息和最终答复，节选相关内容供复盘。跳过工具输出和附件。可在司南设置中移除授权。
+            </small>
+            <label className="check">
+              <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+              允许本组织所有角色日后检索所选会话
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={structure}
+                disabled={!enough}
+                onChange={(e) => setStructure(e.target.checked)}
+              />
+              同时审议组织调整（
+              {!enough
+                ? '需要两位决策者'
+                : o.autoStructure !== false && o.policy.mode === 'auto'
+                  ? '表决通过后自动执行'
+                  : '通过后由你确认'}
+              ）
+            </label>
+          </>
+        )}
         <div className="actions">
           <button type="button" className="btn" onClick={close}>
             取消
           </button>
           <button
-            className="btn"
+            className={authorize ? 'btn primary' : 'btn'}
             type="button"
-            disabled={!share || busy || !chosen.length}
+            disabled={submitting || !share || busy || !chosen.length}
             onClick={() => submit(true)}
           >
-            仅授权检索
+            {submitting ? '正在提交…' : '仅授权检索'}
           </button>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={busy || !chosen.length || (structure && !enough)}
-            onClick={() => submit()}
-          >
-            <History />
-            开始复盘
-          </button>
+          {!authorize && (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={submitting || busy || !chosen.length || (structure && !enough)}
+              onClick={() => submit()}
+            >
+              <History />
+              开始复盘
+            </button>
+          )}
         </div>
       </div>
     </Modal>

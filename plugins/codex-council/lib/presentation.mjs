@@ -1,3 +1,4 @@
+import { binding, supports } from './agents.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -99,7 +100,7 @@ export function presenter(store, home, run = invoke) {
         JSON.stringify(pairs.map(([, text], index) => ({ index: String(index), text })))
       const role = o.roles.find((r) => !r.parent)
       const spec = {
-        role: { model: role.model, effort: role.effort },
+        role: { ...binding(role), model: role.model, effort: role.effort },
         phase: 'present',
         prompt,
         cwd: realpathSync(join(home, 'review')),
@@ -166,9 +167,10 @@ export function presenter(store, home, run = invoke) {
     }
     if (batch.size && !naming) {
       const pairs = [...batch]
+      const chief = o.roles.find((r) => !r.parent)
       const spec = {
         phase: 'present',
-        role: { model: o.roles.find((r) => !r.parent).model, effort: 'low' },
+        role: { ...binding(chief), model: chief.model, effort: !supports(chief, 'model') ? '' : 'low' },
         cwd: realpathSync(join(home, 'review')),
         write: false,
         prompt:

@@ -18,7 +18,8 @@ import { nextRequest } from './lib/request-groups.mjs'
 import { accounts } from './lib/account.mjs'
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { codexCommand } from './lib/cli.mjs'
+import { agents } from './lib/agents.mjs'
+import { codexCommand, agentCommand } from './lib/cli.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { openStore } from './lib/store.mjs'
 import { waitingFor } from './lib/dependencies.mjs'
@@ -35,7 +36,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.8.1'
+const version = '0.9.0'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -46,6 +47,7 @@ const assets = new Map([
 ])
 async function serve() {
   const models = modelCatalog()
+  const tools = agents.map((agent) => ({ ...agent, installed: !!agentCommand(agent.id) }))
   const db = openStore(home, models),
     account = accounts(),
     requests = requestBroker(db),
@@ -64,7 +66,7 @@ async function serve() {
     const jobs = s.jobs.map((j) =>
       j.status === 'queued' && j.dependency ? { ...j, waitingReason: waitingFor(s, j) } : j,
     )
-    return { ...s, jobs, requests: requests.list(), events, models, version }
+    return { ...s, jobs, requests: requests.list(), events, models, version, agents: tools }
   }
   const streams = new Set()
   const server = createServer(async (req, res) => {
@@ -89,7 +91,7 @@ async function serve() {
       }
       if (req.headers['x-council'] !== '1') return send(403, { error: '请从司南控制台访问。' })
       if (req.method === 'GET' && req.url === '/api/status')
-        return send(200, { service: 'codex-council', pid: process.pid, version, url })
+        return send(200, { service: 'codex-council', pid: process.pid, version, url, agents: tools })
       if (req.method === 'GET' && req.url === '/api/state') {
         const tag = '"' + db.read().seq + '"'
         if (req.headers['if-none-match'] === tag) {
@@ -194,8 +196,15 @@ async function serve() {
           requests.answer(action)
           return send(200, { state: snapshot() })
         }
-        if (action.type === 'account')
+        if (action.type === 'account' || action.type === 'agentAccount') {
+          const id = action.agent ?? 'codex'
+          check(
+            agents.some((x) => x.id === id && x.auth) &&
+              (action.type === 'account' ? id === 'codex' : !!action.agent),
+            '账号操作与 Agent 不匹配。',
+          )
           return send(200, { result: await account.handle(action), state: snapshot() })
+        }
         if (
           (action.type === 'directRole' || (action.type === 'batch' && action.op === 'directRole')) &&
           needsConfirmation([action.text, ...(action.annotations || []).map((n) => n.annotation)].join(' '))

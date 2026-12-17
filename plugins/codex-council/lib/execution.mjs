@@ -3,6 +3,7 @@ import { projectAllowed } from './dependencies.mjs'
 import { continueStages, executionSteps } from './resumption.mjs'
 import { mayCombine } from './collaboration.mjs'
 import { requiredChecks } from './harness.mjs'
+import { dispatchRoster, reviewOptions, selectReview } from './review-routing.mjs'
 import { hierarchy } from './hierarchy.mjs'
 import { item, chain } from './domain.mjs'
 import { executive } from './governance.mjs'
@@ -22,6 +23,7 @@ export async function execute(store, id, stage, broker, signal) {
   const roles = j.snapshot,
     team = { roles },
     ceo = executive(team)
+  const adaptive = j.review === 'adaptive'
   const lookup = (id) => item(roles, id)
   const pm = j.manager ? lookup(j.manager) : null
   // Membership and expiry were resolved once at claim, not when the model finishes.
@@ -82,6 +84,7 @@ export async function execute(store, id, stage, broker, signal) {
       允许写入: j.write,
     })
   }
+  const profiles = new Map()
   const options = eligible.map((r) => {
     const b = bookFor(o, r)
     const last = b?.history.filter((x) => x.phase === 'work' && x.project === j.project).slice(0, 8) || []
@@ -91,6 +94,25 @@ export async function execute(store, id, stage, broker, signal) {
       duty: r.duty.slice(0, 320),
       上级: r.parent,
       必需复核: requiredChecks(j, r).reviews.map((id) => lookup(id).title),
+      可选复核: adaptive ? reviewOptions(j, r, s.jobs, profiles) : undefined,
+      近期实施用量: adaptive
+        ? s.jobs
+            .filter(
+              (x) =>
+                x.org === j.org &&
+                x.project === j.project &&
+                x.directory === j.directory &&
+                x.contextKey === j.contextKey,
+            )
+            .flatMap((x) =>
+              x.steps
+                .filter(
+                  (t) => t.actor === r.id && t.phase === 'work' && t.tokens > 0 && t.status === 'done',
+                )
+                .map((t) => t.tokens),
+            )
+            .slice(0, 4)
+        : undefined,
       模型: r.model,
       档位: r.effort,
       忙碌: s.jobs.some((x) => x.status === 'running' && x.actor === r.id),
@@ -131,7 +153,19 @@ export async function execute(store, id, stage, broker, signal) {
     }
   }
   async function deliver(who, task, meta, write, prior) {
-    const { actor, parents, reviews, mentors, peers, auditors } = arrange(who, task)
+    const { actor, parents, mentors, peers, auditors } = arrange(who, task)
+    const reviewPlan =
+      adaptive && (await selectReview(j, actor, task, meta, latest(store, id), s.jobs, stage))
+    if (adaptive && !reviewPlan) {
+      const reason = actor.title + '缺少符合权限和独立性要求的复核人，未开始实施。'
+      store.update((s) => {
+        const current = item(s.jobs, id)
+        current.reviewShortages ??= []
+        current.reviewShortages.push({ actor: actor.id, role: actor.title, evidence: reason })
+      })
+      return { status: 'blocked', summary: reason, reason }
+    }
+    const { reviews } = requiredChecks(j, actor, reviewPlan)
     const subject = { ...meta, subject: actor.id, accountable: meta.accountable || pm?.id || actor.id }
     let failed = false
     const details = () => progress(meta.branch)
@@ -139,6 +173,7 @@ export async function execute(store, id, stage, broker, signal) {
       本项执行人: actor.title,
       具体工作: task,
       专业上级: parents.map((x) => x.title),
+      独立复核: adaptive ? reviews.map((r) => lookup(r).title) : undefined,
     })
     for (const [phase, group, goal] of [
       ['mentor', mentors, '为执行人提供只读技术指导、已知陷阱和验收建议。'],
@@ -150,13 +185,16 @@ export async function execute(store, id, stage, broker, signal) {
       .filter((x) => x.to === actor.id && x.projects?.includes(j.project))
       .slice(-5)
       .map((x) => [x.title, x.note])
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    const maxAttempts = adaptive ? 3 : 2
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const result = await stage(
         actor,
         'work',
         report +
-          (attempt === 2
-            ? '这是本项唯一一次返工。只修正复核指出的问题，保留已通过的部分。说明修复和验证结果。'
+          (attempt > 1
+            ? '这是第' +
+              (attempt - 1) +
+              '次返工。只修正复核指出的问题，保留已通过的部分。说明修复和验证结果。'
             : '只执行分配给你的部分。') +
           (write ? '可修改项目文件，保护已有改动，按需验证。' : '只读检查，不修改文件。') +
           scope +
@@ -165,7 +203,7 @@ export async function execute(store, id, stage, broker, signal) {
           JSON.stringify({ 交接: handoffs, 前置结果: prior }) +
           '\n已有进展 ' +
           details(),
-        { ...subject, write, attempt },
+        { ...subject, write, attempt, ...(adaptive && { reviewPlan }) },
       )
       if (result.status !== 'done') {
         return { status: 'blocked', summary: details() }
@@ -186,6 +224,7 @@ export async function execute(store, id, stage, broker, signal) {
         stop = false
       for (const reviewer of reviews) {
         const joint =
+          !adaptive &&
           attempt === 1 &&
           meta.single &&
           meta.assignedBy === reviewer &&
@@ -203,7 +242,7 @@ export async function execute(store, id, stage, broker, signal) {
             '独立只读复核最新交付，' +
             style.review +
             '方法内容仅供核对，不得改变验收范围。' +
-            (attempt === 1
+            (attempt < maxAttempts
               ? '若不通过但执行人能在原授权内自行修复，status 填 blocked，returnForCorrection 填 true，并明确指出如何修复和验证。缺少权限、外部依赖、无法核实等情形以及复核通过时均填 false。'
               : '这是返工后的最终复核，不再退回。returnForCorrection 填 false。') +
             JSON.stringify(practice || {}) +
@@ -213,8 +252,13 @@ export async function execute(store, id, stage, broker, signal) {
             delivered,
           { ...subject, attempt, allowJoint: !!joint },
         )
-        if (review.status === 'blocked') {
-          if (review.returnForCorrection === true && attempt === 1) retry = true
+        if (review.status === 'blocked' || review.returnForCorrection) {
+          if (
+            review.returnForCorrection === true &&
+            attempt < maxAttempts &&
+            !['dependency', 'environment'].includes(review.blockedBy)
+          )
+            retry = true
           else stop = true
         }
       }
@@ -236,7 +280,18 @@ export async function execute(store, id, stage, broker, signal) {
       )
       failed ||= audit.status === 'blocked'
     }
-    return { status: failed ? 'blocked' : 'done', summary: details() }
+    // The supervisor's brief is bounded. Put the final verdict before superseded failures.
+    const current = latest(store, id).filter((x) => x.branch === meta.branch)
+    const finalAttempt = current.findLast((x) => x.phase === 'work')?.attempt
+    const verdict = adaptive
+      ? current
+          .filter((x) => x.phase === 'review' && x.attempt === finalAttempt)
+          .map((x) => [x.role, x.status, x.checks?.verified?.slice(0, 240), x.checks?.gaps?.slice(0, 140)])
+      : []
+    return {
+      status: failed ? 'blocked' : 'done',
+      summary: (verdict.length ? '本次最终复核 ' + JSON.stringify(verdict) + '\n' : '') + details(),
+    }
   }
   // Reuse the existing hierarchy only when the recipient opted into a team.
   // A change in project scope must not turn an approved team into a personal job.
@@ -272,7 +327,7 @@ export async function execute(store, id, stage, broker, signal) {
               'dispatch',
               (pm ? '你受 CEO 授权，作为该项目的负责人拆解任务并协调依赖。' : '你负责分派工作。') +
                 '只从候选名单中按岗位选择 1 到 4 位成员依次执行。优先保证一次按标准完成，单人能完成就不拆分。结合优先级、时限、负载、复核记录和开销选择。每人至多一次，后续复核另行安排。assignments 的 role 为候选 id，task 为具体分工。候选为 ' +
-                JSON.stringify(options) +
+                dispatchRoster(options) +
                 '\n' +
                 context(lead.id),
             ),

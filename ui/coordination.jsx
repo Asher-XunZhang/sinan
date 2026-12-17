@@ -1,3 +1,4 @@
+import { sourceLabel } from './agent-picker'
 import React from 'react'
 import { phases } from './common'
 import { Copy } from './briefs'
@@ -129,6 +130,15 @@ export function StudyResult({ j, e, o, projects }) {
         {j.started && j.ended && <span>用时 {Math.round((j.ended - j.started) / 1000)} 秒</span>}
       </div>
       <p>{message}</p>
+      <details>
+        <summary>所选会话与来源</summary>
+        {j.study.threads.map((t) => (
+          <p key={t.id}>
+            {sourceLabel(t.id)} · {t.title}{' '}
+            {j.study.skippedIds?.includes(t.id) && <strong> · 未完整读取</strong>}
+          </p>
+        ))}
+      </details>
     </div>
   )
 }

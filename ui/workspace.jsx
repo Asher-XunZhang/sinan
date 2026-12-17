@@ -523,7 +523,7 @@ function Files({ org, job, projects, refresh, retry, changesOnly, chooseMode, ac
                 <Preview file={data} />
               ) : changesOnly ? (
                 <>
-                  <p className="ws-note">仅列出 Codex 记录的补丁。打开文件查看磁盘上的当前内容。</p>
+                  <p className="ws-note">仅列出 Agent 提供的补丁。打开文件查看磁盘上的当前内容。</p>
                   <HistoryNotice data={data} />
                   {!data.changes.length && <p className="ws-empty">未记录文件变更。</p>}
                   {data.changes.map((x) => (
@@ -584,6 +584,9 @@ function HistoryNotice({ data }) {
   return (
     <>
       {!!data.missing?.length && <p role="alert">部分会话读取失败 · {data.missing.join('、')}</p>}
+      {!!data.liveOnly?.length && (
+        <p className="ws-note">以下岗位的 Agent 仅提供执行中的命令记录 · {data.liveOnly.join('、')}</p>
+      )}
       {data.limited && <p className="ws-note">仅显示最近的记录，部分较早的内容已省略。</p>}
     </>
   )

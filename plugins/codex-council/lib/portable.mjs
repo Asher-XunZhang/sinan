@@ -1,3 +1,4 @@
+import { binding } from './agents.mjs'
 import { approach, personal } from './methodology.mjs'
 import { portablePolicy, timingFields } from './cadence.mjs'
 import { homedir } from 'node:os'
@@ -62,6 +63,7 @@ export function pack(s, id) {
       canManageRules,
       canManageOrg,
       canImproveResponse,
+      agent,
       model,
       effort,
       pos,
@@ -103,6 +105,7 @@ export function pack(s, id) {
         canManageRules,
         canManageOrg,
         canImproveResponse,
+        ...(agent ? { agent } : {}),
         model,
         effort,
         pos,
@@ -140,6 +143,7 @@ export function templateFor(o) {
       canManageRules,
       canManageOrg,
       canImproveResponse,
+      agent,
       model,
       effort,
     }) => ({
@@ -153,6 +157,7 @@ export function templateFor(o) {
       canImproveResponse: !parent || !!canImproveResponse,
       canManageRules: canManageRules ?? !parent,
       canManageOrg: !parent || !!canManageOrg,
+      ...(agent ? { agent } : {}),
       model,
       effort,
     }),
@@ -354,6 +359,7 @@ export function restore(s, b) {
       duty,
       pos,
       face: count(r.face, 9),
+      ...binding(r),
       model,
       effort,
       pinned: !parent || !!r.pinned,
@@ -377,7 +383,7 @@ export function restore(s, b) {
   validateSeats(o)
   o.bindings = b.projects.map((p) => {
     const owner = p.owner === 'auto' ? 'auto' : role(p.owner)
-    const review = ['none', 'parent'].includes(p.review) ? p.review : role(p.review)
+    const review = ['none', 'parent', 'adaptive'].includes(p.review) ? p.review : role(p.review)
     check(review !== owner, '项目复核人和执行人不能相同。')
     return {
       id: project(p.id),

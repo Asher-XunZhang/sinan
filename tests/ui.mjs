@@ -1,3 +1,4 @@
+import { agentDirectory } from './agent-directory.mjs'
 import { choose } from './picker.mjs'
 import { embedded } from './embedded.mjs'
 import { chatSelection } from './chat-selection.mjs'
@@ -131,6 +132,7 @@ try {
     await wait(380)
   }
   if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
+  await agentDirectory(ctx, url, await state(), output)
   await activity(ctx, url, await state())
   await chatSelection(ctx, url, await state())
   await page.goto(url)
@@ -185,14 +187,15 @@ try {
   await btn('恢复默认').click()
   await btn('确认恢复默认').click()
   await page.waitForFunction(() => document.querySelector('.pref-code')?.value.includes('研发总监'))
-  await btn('Codex 账号').click()
+  await btn('Agent 接入').click()
+  await page.locator('.agent-list').getByRole('button', { name: /Codex/ }).click()
   await page.getByText('a***@example.com').waitFor()
   await btn('切换 Codex 账号').click()
   await page.getByText('打开官方登录页').waitFor()
   await btn('取消登录').click()
   await btn('切换 Codex 账号').waitFor()
   await btn('会话检索').click()
-  await btn('选择 Codex 会话').click()
+  await btn('添加会话').click()
   await page.getByText('研发讨论 5').waitFor()
   await btn('全选已加载').click()
   await page.getByText('已选 6 条').waitFor()
@@ -410,6 +413,7 @@ try {
   await btn('项目').click()
   await btn('接入项目').click()
   await page.getByLabel('项目名称').fill('验证目录')
+  await page.getByText('由组织按任务安排', { exact: true }).waitFor()
   await btn('选择目录').click()
   await btn('研发 01').waitFor()
   assert.equal(await page.getByText('private.txt').count(), 0)
@@ -443,6 +447,7 @@ try {
   await choose(page.getByLabel('定期维护'), '60')
   await btn('保存').click()
   assert.equal((await state()).projects[0].priority, 2)
+  assert.equal((await state()).projects[0].review, 'adaptive')
   assert.equal((await state()).projects[0].directory, projectPath)
   await btn('司南设置').click()
   await page.getByLabel('允许执行角色修改项目文件').check()
@@ -450,12 +455,14 @@ try {
   await page.getByText('已自动保存').waitFor()
   await btn('关闭').click()
   await btn('项目设置').click()
+  await choose(page.getByLabel('技术复核', { exact: true }), 'parent')
   assert.equal(await page.getByLabel('允许执行角色修改项目文件').isChecked(), true)
   assert.equal(await page.getByLabel('项目联网').getAttribute('data-value'), 'off')
   await page.getByLabel('允许执行角色修改项目文件').uncheck()
   await btn('保存').click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.equal((await state()).projects[0].write, false)
+  assert.equal((await state()).projects[0].review, 'parent')
   await page.route('**/api/threads', (route) =>
     route.fulfill({
       json: {

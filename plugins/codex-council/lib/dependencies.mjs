@@ -4,6 +4,7 @@ import { rootId } from './lineage.mjs'
 import { executors, inScope } from './relations.mjs'
 import { permissions } from './settings.mjs'
 import { requiredChecks } from './harness.mjs'
+import { reviewCandidates } from './review-routing.mjs'
 import { executionSteps } from './resumption.mjs'
 
 function ensure(ok, message) {
@@ -59,10 +60,15 @@ export function projectAllowed(s, j) {
     if (
       !actor ||
       actor.id === j.acceptBy ||
-      !requiredChecks(
-        { review: p.review, links: o.links.filter((l) => inScope(l, p)) },
-        actor,
-      ).reviews.includes(j.acceptBy)
+      !(p.review === 'adaptive'
+        ? reviewCandidates(
+            { snapshot: o.roles, manager: p.manager, links: o.links.filter((l) => inScope(l, p)) },
+            actor,
+          ).some((r) => r.id === j.acceptBy)
+        : requiredChecks(
+            { review: p.review, links: o.links.filter((l) => inScope(l, p)) },
+            actor,
+          ).reviews.includes(j.acceptBy))
     )
       return false
   }

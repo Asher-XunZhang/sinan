@@ -55,6 +55,12 @@ function Cooperation({ job, jobs }) {
           <b>
             {names.get(d.owner)}负责 · {names.get(d.worker)}执行
           </b>
+          {d.reviewPlan && (
+            <div>
+              组织安排 · {names.get(d.reviewPlan.reviewer) || d.reviewPlan.title} · {d.reviewPlan.reason}
+              {d.reviewPlan.gap && ' · 能力缺口 ' + d.reviewPlan.gap}
+            </div>
+          )}
           <div>
             {d.review.length
               ? '独立复核 · ' + d.review.map((id) => names.get(id)).join('、')
@@ -65,7 +71,7 @@ function Cooperation({ job, jobs }) {
             .filter((x) => x.branch === d.branch && x.phase === 'work' && x.evidence)
             .map((x, i) => (
               <div key={i}>
-                <b>{x.attempt === 2 ? '返工后交付' : '交付证据'}</b> {x.evidence.source}
+                <b>{x.attempt > 1 ? '返工后交付' : '交付证据'}</b> {x.evidence.source}
                 {x.evidence.verified && <div>已核实 · {x.evidence.verified}</div>}
                 {x.evidence.gaps && <div>未覆盖 · {x.evidence.gaps}</div>}
               </div>

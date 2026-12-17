@@ -1,3 +1,4 @@
+import { binding, validSource } from './agents.mjs'
 import { assignEditor, officeAction } from './prompt-office.mjs'
 import { activePlan } from './prompt-sections.mjs'
 import { rootId, linkExecution } from './lineage.mjs'
@@ -202,8 +203,8 @@ function project(s, o, a) {
   const owner = !a.owner || a.owner === 'auto' ? 'auto' : item(o.roles, a.owner).id
   const interval = range(a.interval ?? 0, 0, 525600)
   check(!interval || interval >= 15, '周期最短为 15 分钟。')
-  const review = a.review || 'parent'
-  if (!['parent', 'none'].includes(review)) item(o.roles, review)
+  const review = a.review || old?.review || binding?.review || 'parent'
+  if (!['parent', 'none', 'adaptive'].includes(review)) item(o.roles, review)
   check(review !== owner, '执行人不能独立复核自己的工作。')
   const p = {
     id: old?.id || binding?.id || uid(),
@@ -688,7 +689,7 @@ export function change(s, a, models) {
       check(
         !r.parent &&
           Object.keys(a).every((k) =>
-            ['org', 'rev', 'type', 'id', 'title', 'model', 'effort', 'canManageRules'].includes(k),
+            ['org', 'rev', 'type', 'id', 'title', 'agent', 'model', 'effort', 'canManageRules'].includes(k),
           ),
         '最高负责人只允许更改名称、模型、推理档位和规则权限。',
       )
@@ -696,14 +697,16 @@ export function change(s, a, models) {
       check(!o.roles.some((x) => x.id !== r.id && x.title === title), '该角色名称已存在。')
       const effort = a.effort === undefined ? r.effort : str(a.effort, 24, true),
         model = a.model === undefined ? r.model : str(a.model, 100, true)
-      const changedModel = model !== r.model || effort !== r.effort
+      const engine = binding({ agent: a.agent === undefined ? r.agent : a.agent, model, effort })
+      const changedModel = engine.agent !== r.agent || model !== r.model || effort !== r.effort
       if (changedModel) validateModel(model, effort, models)
       check(a.canManageRules === undefined || typeof a.canManageRules === 'boolean', '规则权限值无效。')
       const changedRules = a.canManageRules !== undefined && a.canManageRules !== (r.canManageRules ?? true)
       if (changedRules) r.canManageRules = a.canManageRules
       if (title !== r.title || changedModel || changedRules) {
         const before = r.title
-        Object.assign(r, { title, model, effort })
+        delete r.agent
+        Object.assign(r, { title, model, effort, ...engine })
         o.rev++
         if (changedModel && !changedRules && title === before) carryMessages(s, o)
         const renamed = title !== before ? '将「' + before + '」改名为「' + title + '」' : ''
@@ -732,7 +735,10 @@ export function change(s, a, models) {
       const effort = str(a.effort, 24, true),
         model = str(a.model, 100, true)
       validateModel(model, effort, models)
+      const engine = binding({ agent: a.agent === undefined ? r.agent : a.agent, model, effort })
+      delete r.agent
       Object.assign(r, {
+        ...engine,
         title,
         duty: str(a.duty, 2000),
         model,
@@ -860,7 +866,7 @@ export function change(s, a, models) {
     case 'study': {
       check(Array.isArray(a.threads) && a.threads.length >= 1, '请至少选择一条对话。')
       const threads = a.threads.map((t) => {
-        check(typeof t.id === 'string' && /^[a-f0-9-]{36}$/i.test(t.id), '对话标识无效。')
+        check(validSource(t?.id), '对话标识无效。')
         return { id: t.id, title: str(t.title, 100) }
       })
       check(new Set(threads.map((t) => t.id)).size === threads.length, '同一对话不能重复选择。')
@@ -1030,12 +1036,16 @@ export function finish(s, id, status, message) {
       timing.target = interval
       if (!current) timing.stale = true
     }
-    const repeated = j.revision === o.rev && routine.filter((r) => r.previous)
+    const repeated = j.revision === o.rev ? routine.filter((r) => r.previous || r.missing) : []
+    const shortage = repeated.some((r) => r.kind === 'reviewGap')
     const pressure = repeated?.length > 0
     const entry = (j.reviewCheck = { position: o.count, revision: j.revision, routine, progress, interval })
     const reason =
-      (pressure ? '同项目管理者在多次执行中承担常规工作。' : '') +
-      (current && timing.reason ? timing.reason : '按组织复盘间隔判断。')
+      (shortage
+        ? '独立复核人缺失或同项目多次出现复核能力缺口。'
+        : pressure
+          ? '同项目管理者在多次执行中承担常规工作。'
+          : '') + (current && timing.reason ? timing.reason : '按组织复盘间隔判断。')
     const scheduled = s.jobs.find((x) => x.org === o.id && x.kind === 'audit' && pending(x))
     if (o.policy.mode === 'off') entry.reason = '自动复盘已关闭。'
     else if (!pressure && progress < interval)
@@ -1072,16 +1082,18 @@ export function finish(s, id, status, message) {
           ...(review.workload || []),
           ...repeated.map((r) => ({
             岗位: r.role,
+            问题: r.kind === 'reviewGap' ? '独立复核能力缺口' : '管理者承担常规工作',
+            本轮复核人: r.reviewer,
             任务: j.id,
             证据: r.evidence,
             前次: r.previous,
             前次证据: s.jobs
               .find((x) => x.id === r.previous)
-              ?.reviewCheck.routine.find((x) => x.actor === r.actor)?.evidence,
+              ?.reviewCheck.routine.find((x) => x.actor === r.actor && x.kind === r.kind)?.evidence,
           })),
         ].slice(-10)
         review.goal =
-          '复盘管理者反复承担常规执行工作的原因。区分独立验收与替代执行，优先改进派工、交付证据或自动化。只有确有持续能力缺口时才提议增岗，保留独立复核。'
+          '根据任务记录复盘管理者负担和独立复核能力。区分必要抽查与代替执行。先评估调整职责、改派合适的岗位或补充项目复核关系。确有持续能力缺口时可提议新增专业岗位，明确上级、验收范围和交接。保留强制复核和审计，不得降低验收标准。'
       }
       if (current) {
         timing.triggered = review.id

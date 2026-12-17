@@ -25,7 +25,7 @@ export function learningWindows(jobs, org, project) {
           j.status === 'done' &&
           !j.learning.rework &&
           j.steps.some((x) => x.phase === 'work' && x.status === 'done') &&
-          !j.steps.some((x) => x.phase === 'work' && x.attempt === 2),
+          !j.steps.some((x) => x.phase === 'work' && x.attempt > 1),
       ).length,
       metered: metered.length,
       meanTokens: metered.length ? Math.round(total('tokens') / metered.length) : null,

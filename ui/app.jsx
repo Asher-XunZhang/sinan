@@ -1,3 +1,7 @@
+import { sourceLabel } from './agent-picker'
+import { desktop, DesktopTools, TrayPanel } from './desktop'
+import { trayRows } from './tray.mjs'
+import { AgentCatalog } from './agent-picker'
 import { Prompts } from './prompts'
 import { OfficeComposer } from './office'
 import { ruleOutcome } from './permissions'
@@ -254,7 +258,7 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk, online }) {
           {j.steps.map((x, i) => (
             <div className="step" key={i}>
               <b>
-                {x.attempt === 2 ? (x.phase === 'work' ? '返工' : '再次复核') : phases[x.phase]} · {x.role}{' '}
+                {x.attempt > 1 ? (x.phase === 'work' ? '返工' : '再次复核') : phases[x.phase]} · {x.role}{' '}
                 {typeof x.approve === 'boolean' ? (x.approve ? '✓ 赞成' : '反对') : ''}
               </b>
               <small>
@@ -333,7 +337,8 @@ function Decision({ e, o, act }) {
               <p>做法　{m.how}</p>
               <p>怎么验证　{m.verify}</p>
               <small title={m.reference.turn}>
-                依据 · {m.reference.title} · {String(m.reference.turn).slice(-8)}
+                依据 · {sourceLabel(m.reference.thread)} · {m.reference.title} ·{' '}
+                {String(m.reference.turn).slice(-8)}
               </small>
             </div>
           ))}
@@ -341,8 +346,8 @@ function Decision({ e, o, act }) {
       )}
       {e.reason && <Copy block>{e.reason}</Copy>}
       {e.citations?.map((c) => (
-        <small key={c.turn} className="route" title={c.turn}>
-          依据 · {c.title} · {String(c.turn).slice(-8)}
+        <small key={c.thread + ':' + c.turn} className="route" title={c.turn}>
+          依据 · {sourceLabel(c.thread)} · {c.title} · {String(c.turn).slice(-8)}
         </small>
       ))}
       {e.plan?.methods?.map((m, i) => (
@@ -367,7 +372,8 @@ function Decision({ e, o, act }) {
           </p>
           {m.reference && (
             <small title={m.reference.turn}>
-              来自「{m.reference.title}」 · {String(m.reference.turn).slice(-8)}
+              {sourceLabel(m.reference.thread)} · 来自「{m.reference.title}」 ·{' '}
+              {String(m.reference.turn).slice(-8)}
             </small>
           )}
         </div>
@@ -677,6 +683,18 @@ function Pages({
                 </IconBtn>
               </div>
               <small>{p.directory}</small>
+              <div>
+                <small>
+                  技术复核 ·{' '}
+                  {p.review === 'adaptive'
+                    ? '由组织按任务安排'
+                    : p.review === 'parent'
+                      ? '执行人的直属上级'
+                      : p.review === 'none'
+                        ? '仅按关系复核'
+                        : o.roles.find((r) => r.id === p.review)?.title}
+                </small>
+              </div>
               <p>{p.goal}</p>
               {jobs
                 .filter((j) => j.project === p.id && ['queued', 'running', 'stopping'].includes(j.status))
@@ -736,6 +754,10 @@ function Pages({
   )
 }
 function App() {
+  const [mode, setMode] = useState('main')
+  const [edge, setEdge] = useState(null)
+  const [focusDecision, setDecision] = useState(null)
+
   const officeDrafts = useRef(new Map())
   const drafts = useRef(new Map()).current
   const [conversation, focusChat] = useState(null)
@@ -743,7 +765,7 @@ function App() {
   const [state, set] = useState(null),
     [tab, nav] = useState(() => {
       const requested = new URLSearchParams(window.location.search).get('tab')
-      return tabs.some(([key]) => key === requested) ? requested : 'graph'
+      return tabs.some(([key]) => key === requested) ? requested : desktop ? 'chat' : 'graph'
     }),
     [orgId, pick] = useState(() => {
       try {
@@ -800,8 +822,65 @@ function App() {
       document.removeEventListener('keydown', keys)
     }
   }, [tab])
+  useEffect(
+    () =>
+      desktop?.onCommand((cmd) => {
+        if ('edge' in cmd) setEdge(cmd.edge)
+        if (cmd.mode) {
+          setMode(cmd.mode)
+          if (cmd.mode !== 'main') nav('chat')
+        }
+        if (!state) return
+        if (cmd.page || cmd.job) modal(null)
+        if (cmd.page === 'settings') open('settings')
+        if (cmd.page === 'office' && (!cmd.org || cmd.org === o.id)) {
+          setDecision(cmd.decision ? { key: cmd.decision } : null)
+          nav('office')
+        }
+        if (cmd.page === 'new') talk(crypto.randomUUID(), o.roles[0].id)
+        if (cmd.job && cmd.org === o.id) talk(cmd.job, cmd.actor)
+      }),
+    [state, orgId],
+  )
+  useEffect(() => {
+    if (mode !== 'main' && dialog) desktop.mode('main')
+  }, [mode, dialog])
+  useEffect(() => {
+    if (!desktop || mode === 'main') return
+    let pass = false
+    function move(e) {
+      const ignore = e.target.matches('html, body, #root, .shell')
+      if (ignore === pass) return
+      pass = ignore
+      desktop.passThrough(pass)
+    }
+    function escape(e) {
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !document.querySelector('[role="dialog"],[role="listbox"]')
+      )
+        desktop.mode(mode === 'float' ? 'mini' : 'float')
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('keydown', escape)
+    return () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('keydown', escape)
+      if (pass) desktop.passThrough(false)
+    }
+  }, [mode])
   if (!state)
-    return <div className="empty">{online ? '正在连接司南…' : '服务未连接，请重新启动司南。'}</div>
+    return (
+      <div className="empty">
+        {desktop && !online && (
+          <button className="btn" onClick={() => desktop.retry()}>
+            重新连接
+          </button>
+        )}
+        {online ? '正在连接司南…' : '服务未连接，请重新启动司南。'}
+      </div>
+    )
   const o = state.orgs.find((x) => x.id === orgId) || state.orgs[0]
   const filter = (rows) => rows.filter((x) => x.org === o.id)
   const projects = filter(state.projects),
@@ -809,11 +888,13 @@ function App() {
     events = filter(state.events)
   const groups = requestGroups(state)
   const inbox = {
+    focusDecision,
     groups: groups.filter((g) => g.first.org === o.id),
     proposals: events.filter((e) => decisionState(e, o) === '待采纳'),
     drafts,
   }
   const count = inbox.groups.reduce((n, g) => n + g.items.length, inbox.proposals.length)
+  const rows = desktop ? trayRows(o, jobs, inbox) : []
   function selectOrg(id) {
     focusChat(null)
     pick(id)
@@ -907,151 +988,163 @@ function App() {
     talk,
   }
   return (
-    <div className="shell" onClick={() => expand(false)}>
-      <header>
-        <div className="left">
-          <img src={window.sinanLogo || '/compass.svg'} alt="" />
-          <strong>司南</strong>
-          <i />
-          <div className="menu" onClick={(e) => e.stopPropagation()}>
-            <button className="orgname" onClick={() => expand(!menu)}>
-              <span>{o.name}</span>
-              <ChevronDown />
-            </button>
-            <input
-              type="file"
-              hidden
-              ref={picker}
-              aria-label="导入组织文件"
-              accept=".yaml,.yml,.json,application/json"
-              onChange={(e) => {
-                const file = e.target.files[0]
-                e.target.value = ''
-                if (file) transfer(file)
-              }}
-            />
-            {menu && (
-              <div className="results">
-                <OrganizationList {...{ o, orgs: state.orgs, open, selectOrg }} />
-                <button onClick={() => open('rename')}>
-                  <Pencil />
-                  修改名称
-                </button>
-                <button onClick={() => open('create')}>
-                  <Plus />
-                  新建组织
-                </button>
-                <button onClick={() => open('export', { importBundle })}>
-                  <Download />
-                  组织 YAML 与导出
-                </button>
-                <button
-                  onClick={() => {
-                    expand(false)
-                    picker.current.click()
-                  }}
-                >
-                  <Upload />
-                  导入 YAML 或 JSON
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-        <nav>
-          {tabs.map(([key, t, Icon]) => (
-            <button
-              key={key}
-              className={tab === key ? 'on' : ''}
-              aria-label={t}
-              aria-description={key === 'office' && count ? count + ' 项待决策' : undefined}
-              onClick={() => {
-                if (key === 'chat' && tab !== key) focusChat(null)
-                nav(key)
-              }}
-            >
-              <Icon />
-              {t}
-              {key === 'office' && <DecisionCount count={count} />}
-              {key === 'events' && events.some((e) => e.proposal === 'pending' && e.revision === o.rev) && (
-                <b />
-              )}
-            </button>
-          ))}
-        </nav>
-        <div className="right">
-          <span className={'connection ' + (online ? '' : 'bad')}>
-            <i />
-            {online ? '服务在线' : '离线'}
-          </span>
-          <Requests
-            state={state}
-            act={act}
-            dock={tab === 'chat' ? dock : null}
-            inChat={tab === 'chat'}
-            groups={groups}
-            drafts={drafts}
-            office={tab === 'office'}
-          />
-          <IconBtn title="司南设置" onClick={() => open('settings')}>
-            <Settings />
-          </IconBtn>
-        </div>
-      </header>
-      <Streams
-        org={o.id}
-        enabled={
-          online &&
-          ['chat', 'office', 'events', 'projects'].includes(tab) &&
-          (jobs.some((x) => x.status === 'running') ||
-            [o, ...jobs].some((x) => x.dialogue?.some((m) => m.status === 'thinking')))
-        }
+    <AgentCatalog.Provider value={state.agents}>
+      <div
+        className="shell"
+        data-mac={desktop?.mac || undefined}
+        data-desktop={desktop ? mode : undefined}
+        onClick={() => expand(false)}
       >
-        <Briefs org={o.id} key={o.id}>
-          {tab === 'graph' ? (
-            <Graph key={o.id} {...props} />
-          ) : tab === 'chat' ? (
-            <Dialogue
-              setDock={setDock}
-              requests={state.requests}
-              config={state.settings}
-              key={o.id}
-              {...props}
-              initial={conversation?.org === o.id ? conversation : null}
-            />
-          ) : (
-            <Pages
-              key={o.id + tab}
-              inbox={inbox}
-              {...props}
-              officeDrafts={officeDrafts}
-              sendKey={state.settings?.sendKey}
-            />
-          )}
-          {dialog?.type === 'prompts' ? (
-            <Prompts o={o} models={state.models} act={act} close={() => modal(null)} />
-          ) : (
-            dialog && (
-              <Forms
-                key={dialog.type}
-                {...props}
-                dialog={dialog}
-                models={state.models}
-                state={state}
-                navigate={nav}
-                selectOrg={selectOrg}
-                close={() => modal(null)}
+        <header>
+          <div className="left">
+            <img src={window.sinanLogo || '/compass.svg'} alt="" />
+            <strong>司南</strong>
+            <i />
+            <div className="menu" onClick={(e) => e.stopPropagation()}>
+              <button className="orgname" onClick={() => expand(!menu)}>
+                <span>{o.name}</span>
+                <ChevronDown />
+              </button>
+              <input
+                type="file"
+                hidden
+                ref={picker}
+                aria-label="导入组织文件"
+                accept=".yaml,.yml,.json,application/json"
+                onChange={(e) => {
+                  const file = e.target.files[0]
+                  e.target.value = ''
+                  if (file) transfer(file)
+                }}
               />
-            )
-          )}
-        </Briefs>
-      </Streams>
-      {toast && (
-        <div className="toast" role="status">
-          {toast}
-        </div>
-      )}
-    </div>
+              {menu && (
+                <div className="results">
+                  <OrganizationList {...{ o, orgs: state.orgs, open, selectOrg }} />
+                  <button onClick={() => open('rename')}>
+                    <Pencil />
+                    修改名称
+                  </button>
+                  <button onClick={() => open('create')}>
+                    <Plus />
+                    新建组织
+                  </button>
+                  <button onClick={() => open('export', { importBundle })}>
+                    <Download />
+                    组织 YAML 与导出
+                  </button>
+                  <button
+                    onClick={() => {
+                      expand(false)
+                      picker.current.click()
+                    }}
+                  >
+                    <Upload />
+                    导入 YAML 或 JSON
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <nav>
+            {tabs.map(([key, t, Icon]) => (
+              <button
+                key={key}
+                className={tab === key ? 'on' : ''}
+                aria-label={t}
+                aria-description={key === 'office' && count ? count + ' 项待决策' : undefined}
+                onClick={() => {
+                  if (key === 'chat' && tab !== key) focusChat(null)
+                  nav(key)
+                }}
+              >
+                <Icon />
+                {t}
+                {key === 'office' && <DecisionCount count={count} />}
+                {key === 'events' &&
+                  events.some((e) => e.proposal === 'pending' && e.revision === o.rev) && <b />}
+              </button>
+            ))}
+          </nav>
+          <div className="right">
+            <span className={'connection ' + (online ? '' : 'bad')}>
+              <i />
+              {online ? '服务在线' : '离线'}
+            </span>
+            {['main', 'chat'].includes(mode) && (
+              <Requests
+                state={state}
+                act={act}
+                dock={tab === 'chat' ? dock : null}
+                inChat={tab === 'chat'}
+                groups={groups}
+                drafts={drafts}
+                office={tab === 'office'}
+              />
+            )}
+            <DesktopTools {...{ o, rows, count, online }} />
+            <IconBtn title="司南设置" onClick={() => open('settings')}>
+              <Settings />
+            </IconBtn>
+          </div>
+        </header>
+        <Streams
+          org={o.id}
+          enabled={
+            online &&
+            ['chat', 'office', 'events', 'projects'].includes(tab) &&
+            (jobs.some((x) => x.status === 'running') ||
+              [o, ...jobs].some((x) => x.dialogue?.some((m) => m.status === 'thinking')))
+          }
+        >
+          <Briefs org={o.id} key={o.id}>
+            {tab === 'graph' ? (
+              <Graph key={o.id} {...props} />
+            ) : tab === 'chat' ? (
+              <Dialogue
+                mode={mode}
+                mini={{ edge, running: rows.filter((row) => row.section === 'running').length }}
+                count={count}
+                setDock={setDock}
+                requests={state.requests}
+                config={state.settings}
+                key={o.id}
+                {...props}
+                initial={conversation?.org === o.id ? conversation : null}
+              />
+            ) : (
+              <Pages
+                key={o.id + tab}
+                inbox={inbox}
+                {...props}
+                officeDrafts={officeDrafts}
+                sendKey={state.settings?.sendKey}
+              />
+            )}
+            {dialog?.type === 'prompts' ? (
+              <Prompts o={o} models={state.models} act={act} close={() => modal(null)} />
+            ) : (
+              dialog && (
+                <Forms
+                  key={dialog.type}
+                  {...props}
+                  dialog={dialog}
+                  models={state.models}
+                  state={state}
+                  navigate={nav}
+                  selectOrg={selectOrg}
+                  close={() => modal(null)}
+                />
+              )
+            )}
+          </Briefs>
+        </Streams>
+        {toast && (
+          <div className="toast" role="status">
+            {toast}
+          </div>
+        )}
+      </div>
+    </AgentCatalog.Provider>
   )
 }
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(desktop?.panel ? <TrayPanel /> : <App />)

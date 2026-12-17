@@ -1,9 +1,11 @@
+import { supports, agentOf } from './agents.mjs'
 import { readdir, realpath, lstat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { check, item } from './domain.mjs'
 import { attachment } from './attachment.mjs'
-import { withServer, redact, executionTurns } from './history.mjs'
+import { redact } from './redact.mjs'
+import { runtime } from './agent-runtime.mjs'
 
 const names = new Intl.Collator('zh-CN', { numeric: true })
 const visible = (name) => !!name && !name.startsWith('.') && !/[\\/:\x00-\x1f]/.test(name)
@@ -82,7 +84,7 @@ export function taskActivity(job) {
       }
       return
     }
-    const key = JSON.stringify([threadId, turnId, item?.id || p.itemId])
+    const key = JSON.stringify([p.agent || 'codex', threadId, turnId, item?.id || p.itemId])
     const prev = commands.get(key)
     if (method === 'item/commandExecution/outputDelta') {
       if (!prev || typeof p.delta !== 'string' || prev.truncated) return
@@ -134,37 +136,46 @@ export function taskActivity(job) {
 
 async function archived(job, signal, open) {
   const log = taskActivity(job)
-  const sessions = (job.sessions || []).filter((x) => x.threadId)
-  if (job.study || !sessions.length) return log.read()
+  if (job.study) return log.read()
+  const all = (job.sessions || []).filter((x) => x.threadId)
+  const sessions = all.filter((x) => supports(x, 'archivedTools'))
+  const liveOnly = [...new Set(all.filter((x) => !supports(x, 'archivedTools')).map((x) => x.role))]
+  if (!sessions.length) return { ...log.read(), liveOnly }
   const missing = []
   let more = false
-  await open(async (rpc) => {
-    for (const session of sessions) {
-      signal?.throwIfAborted()
-      try {
-        const page = await executionTurns(rpc, session)
-        more ||= !!page.nextCursor
-        for (const turn of page.data.reverse()) {
-          for (const item of turn.items || []) {
-            if (item.type !== 'commandExecution' && item.type !== 'fileChange') continue
-            log.record(
-              session.role,
-              'item/completed',
-              { item, threadId: session.threadId, turnId: turn.id },
-              item.completedAtMs || turn.completedAt * 1000 || turn.startedAt * 1000 || 0,
-            )
+  for (const [agent, group] of Map.groupBy(sessions, agentOf)) {
+    await runtime({ agent }).read(
+      async (reader) => {
+        for (const session of group) {
+          signal?.throwIfAborted()
+          try {
+            const page = await reader.owned(session)
+            more ||= !!page.nextCursor
+            for (const turn of page.data.reverse()) {
+              for (const item of turn.items || []) {
+                if (item.type !== 'commandExecution' && item.type !== 'fileChange') continue
+                log.record(
+                  session.role,
+                  'item/completed',
+                  { item, agent, threadId: session.threadId, turnId: turn.id },
+                  item.completedAtMs || turn.completedAt * 1000 || turn.startedAt * 1000 || 0,
+                )
+              }
+            }
+          } catch {
+            missing.push(session.role)
           }
         }
-      } catch {
-        missing.push(session.role)
-      }
-    }
-  }, signal)
+      },
+      signal,
+      open,
+    )
+  }
   const result = log.read()
-  return { ...result, limited: result.limited || more, missing }
+  return { ...result, limited: result.limited || more, missing, liveOnly }
 }
 
-export async function workspace(s, args, queue, signal, open = withServer) {
+export async function workspace(s, args, queue, signal, open) {
   item(s.orgs, args.org)
   const j = args.job === undefined ? null : item(s.jobs, args.job)
   check(!j || j.org === args.org, '任务不属于当前组织。')

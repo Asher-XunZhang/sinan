@@ -2,9 +2,9 @@
   <img src="docs/media/sinan.png" width="76" height="76" alt="司南">
 </p>
 <h1 align="center">司南 · Sinan</h1>
-<p align="center"><strong>给 Codex 一支会分工、会复盘、能自己调整阵容的团队。</strong></p>
+<p align="center"><strong>让 Codex 和 DeepSeek Harness 在同一个团队里分工、交付和复盘。</strong></p>
 <p align="center">
-  <a href="https://github.com/Asher-XunZhang/sinan/releases/latest"><strong>下载 Windows 安装包</strong></a>　·　<a href="#快速开始">快速开始</a>　·　<a href="docs/guide.md">使用指南</a>　·　<a href="LICENSE">MIT</a>
+  <a href="https://github.com/Asher-XunZhang/sinan/releases/latest"><strong>下载桌面版和插件</strong></a>　·　<a href="#快速开始">快速开始</a>　·　<a href="docs/guide.md">使用指南</a>　·　<a href="LICENSE">MIT</a>
 </p>
 
 你只管说目标。谁来做、谁来验收、两个部门意见不一致怎么办，交给团队。中途想换方向，也只需告诉他们一句话。
@@ -43,7 +43,7 @@
 
 ## 快速开始
 
-**Windows 一键安装**　安装并登录 Codex 后，下载[最新版本](https://github.com/Asher-XunZhang/sinan/releases/latest)中的 `sinan-版本号.zip`，完整解压，双击 `Install-Sinan.cmd`。安装成功后会自动打开本机控制台。重新打开 Codex 即可使用插件。
+**Windows 插件安装**　安装并登录 Codex 后，下载[最新版本](https://github.com/Asher-XunZhang/sinan/releases/latest)中的 `sinan-版本号.zip`，完整解压，双击 `Install-Sinan.cmd`。安装成功后会自动打开本机控制台。重新打开 Codex 即可使用插件。
 
 安装程序会查找系统或 Codex 自带的 Node.js 24 及以上版本，无需 Git、npm 或管理员权限。如果提示缺少运行环境，或要升级旧版，请看 [Windows 安装说明](docs/guide.md#windows-安装)。
 
@@ -72,7 +72,7 @@ node plugins/codex-council/council.mjs start
 
 ## 用自己的团队开工
 
-- **设置司南**　点右上角齿轮管理项目联网和写入权限、对话偏好、模板、岗位资料、会话检索和 Codex 登录。[司南设置](docs/guide.md#司南设置)
+- **设置司南**　点右上角齿轮管理项目联网和写入权限、对话偏好、模板、岗位资料、会话检索和 Agent 接入。[司南设置](docs/guide.md#司南设置)
 - **从模板开始**　在「新建组织」里直接查看和编辑 [公司](plugins/codex-council/templates/company.yaml)、[政府](plugins/codex-council/templates/government.yaml)、[王朝](plugins/codex-council/templates/dynasty.yaml)或[军队](plugins/codex-council/templates/military.yaml)的 YAML。也能从空白组织搭建自己的角色、层级和职责。[自定义组织](docs/guide.md#自定义组织)
 - **问问题或交付工作**　在「角色对话」里点「新对话」，直接提问或交办工作。需要项目时再选择。可点「+」或拖入附件。派工后留在原对话，续办时各岗位接着自己的上下文工作。点标题栏右侧的任务状态，展开[工作区](docs/guide.md#右侧工作区)，查看进度、项目文件和终端输出。在已结束的任务里明确要求继续工作，司南会按原项目的当前权限创建后续任务。
 - **查找任务和消息**　点「任务与对话 → 查看全部」搜索、筛选或翻页。选中答复片段可直接批注，点注释列表里的编辑按钮回到原文。
@@ -83,13 +83,13 @@ node plugins/codex-council/council.mjs start
 - **决定谁能调整团队**　「管理组织规则」「管理组织架构」「优化指令响应」可分别授权。角色能向直属上级逐级申请本次或长期权限。打开「组织决议」查看分工和交接记录。[调整组织结构](docs/guide.md#调整组织结构)
 - **带走团队积累的经验**　在「组织 YAML 与导出」里选保存目录，需要迁移手册时选择「组织与手册 YAML」。多个组织可以批量导出。[导入与导出](docs/guide.md#导入与导出)
 
-司南目前是 Codex 插件。查看用量明细由本机直接统计。执行、复盘和界面简报会调用模型。岗位手册保存在本机，可查看方法的版本和使用记录，也能停用普通岗位的方法。
+当前发布版以 Codex 插件提供。查看用量明细由本机直接统计。执行、复盘和界面简报会调用模型。岗位手册保存在本机，可查看方法的版本和使用记录，也能停用普通岗位的方法。
 
-## 桌面版构想
+## 桌面版
 
-当前版本只接入了 **Codex**。未来想把司南做成独立桌面 IDE，在同一工作区里，让不同岗位分别使用 Codex、Antigravity 或 Claude Code，围绕同一份代码分工和验收。
+桌面主窗口沿用插件的组织架构、CEO 办公室、角色对话、项目、组织决议和设置。可以切换到悬浮窗，也可以从菜单栏或系统托盘查看待决策数量、返回最近的对话。
 
-下一步要先分清哪些能力由司南管理，哪些由各客户端提供。组织、任务、权限和手册归司南管理。会话续接、工具调用与中断能力则逐个验证。其他客户端的适配和独立桌面版尚未发布。
+在桌面版服务中，每个岗位可分别选用 Codex 或 DeepSeek Harness（dsh）。原有岗位默认继续使用 Codex。换 Agent 时可接续该岗位的进度，复盘也可以同时选取两种来源的会话。[下载 macOS 或 Windows 桌面版](https://github.com/Asher-XunZhang/sinan/releases/latest)，详见[安装、独立试用和能力范围](docs/desktop.md)。
 
 ## 参与项目
 

@@ -1,3 +1,4 @@
+import { binding } from './agents.mjs'
 import { timingFields } from './cadence.mjs'
 import { edgesKey, types, fillRanks, relationError } from './relations.mjs'
 
@@ -61,6 +62,7 @@ export function blueprint(value, models) {
         'title',
         'duty',
         'parent',
+        'agent',
         'model',
         'effort',
         'face',
@@ -88,6 +90,7 @@ export function blueprint(value, models) {
       r.face === undefined || (Number.isInteger(r.face) && r.face >= 0 && r.face <= 9),
       title + ' 的 face 应为 0 至 9 的整数。',
     )
+    binding(r)
     validateModel(
       r.model === '@primary' || r.model === undefined ? '' : r.model,
       r.effort === undefined ? '' : r.effort,

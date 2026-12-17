@@ -5,7 +5,7 @@ import { Face, phases, statuses } from './common'
 export function workLabel(item) {
   if (item.state === 'stopping') return statuses.stopping
   if (item.phase === 'waiting') return '排队中'
-  if (item.attempt === 2) return item.phase === 'work' ? '返工中' : '再次复核'
+  if (item.attempt > 1) return item.phase === 'work' ? '返工中' : '再次复核'
   return item.phase === 'work' ? '执行中' : phases[item.phase] || statuses.running
 }
 

@@ -1,6 +1,7 @@
 import { roleTrail } from './lineage.mjs'
 import { decisionContext, decisionAccess } from './decision-trail.mjs'
 import { incoming } from './uploads.mjs'
+import { supports, conversationRole } from './agents.mjs'
 import { assessConversation, consider, commitConversation } from './evolution.mjs'
 import { approachContext } from './methodology.mjs'
 import { edition, rulesContext } from './org-rules.mjs'
@@ -20,13 +21,14 @@ export function recipient(s, a) {
   const o = item(s.orgs, a.org)
   const j = a.job ? item(s.jobs, a.job) : null
   check(!j || j.org === o.id, '任务不属于当前组织。')
-  const member = j?.snapshot?.find((r) => r.id === a.actor) || o.roles.find((r) => r.id === a.actor)
+  const member = conversationRole(o, j, a.actor)
   const prior =
     j?.steps.findLast((r) => r.actor === a.actor) || j?.sessions?.find((r) => r.actor === a.actor)
   check(member || prior, '找不到这个角色，请重新选择。')
   const role = member || {
     id: a.actor,
     title: prior.role,
+    ...(prior.agent ? { agent: prior.agent } : {}),
     model: prior.model,
     effort: prior.effort,
     duty: '根据当时的任务记录回答。',
@@ -68,6 +70,8 @@ export function post(s, a) {
     )
   const order = a.type === 'directRole',
     team = a.type === 'teamRequest'
+  if (order && j?.live?.some((x) => x.actor === role.id))
+    check(supports(role, 'steer'), '当前 Agent 不支持插入指令。')
   if (team) check(j && ['queued', 'running'].includes(j.status), '请选择排队或运行中的任务。')
   const m = {
     id: uid(),

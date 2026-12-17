@@ -1,3 +1,5 @@
+import { supports } from '../plugins/codex-council/lib/agents.mjs'
+import { AgentPicker } from './agent-picker'
 import { editorNames, interval } from '../plugins/codex-council/lib/prompt-sections.mjs'
 import { Picker, ModelInput } from './picker'
 import React, { useRef, useState } from 'react'
@@ -298,27 +300,30 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
             )}
             <details>
               <summary>模型和推理档位</summary>
-              <div className="twocol">
-                <label>
-                  模型 ID
-                  <ModelInput
-                    models={models}
-                    maxLength={100}
-                    placeholder="自动选择"
-                    value={role.model ?? ''}
-                    onChange={(model) => edit({ model: model || undefined, effort: undefined })}
-                  />
-                </label>
-                <label>
-                  推理档位
-                  <Picker
-                    label="推理档位"
-                    value={role.effort ?? 'auto'}
-                    onChange={(v) => edit({ effort: v === 'auto' ? undefined : v })}
-                    options={[['auto', '自动选择'], ...['', ...levels].map((v) => [v, level[v] || v])]}
-                  />
-                </label>
-              </div>
+              <AgentPicker agent={role.agent} onChange={edit} />
+              {supports(role, 'model') && (
+                <div className="twocol">
+                  <label>
+                    模型 ID
+                    <ModelInput
+                      models={models}
+                      maxLength={100}
+                      placeholder="自动选择"
+                      value={role.model ?? ''}
+                      onChange={(model) => edit({ model: model || undefined, effort: undefined })}
+                    />
+                  </label>
+                  <label>
+                    推理档位
+                    <Picker
+                      label="推理档位"
+                      value={role.effort ?? 'auto'}
+                      onChange={(v) => edit({ effort: v === 'auto' ? undefined : v })}
+                      options={[['auto', '自动选择'], ...['', ...levels].map((v) => [v, level[v] || v])]}
+                    />
+                  </label>
+                </div>
+              )}
             </details>
             <p>
               定期复盘{modeName[policy.mode]}

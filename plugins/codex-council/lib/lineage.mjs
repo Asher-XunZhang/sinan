@@ -1,3 +1,4 @@
+import { agentOf } from './agents.mjs'
 // An execution is a node in a conversation, not a session identifier.
 // Only server-created edges may connect two pieces of project work.
 export function parentJob(jobs, job) {
@@ -85,17 +86,31 @@ export function branch(jobs, selected, dialogue, org) {
   return path
 }
 
-// Durable fallback for older archives, non-executing questions and incompatible Codex versions.
+// Durable fallback for older archives, non-executing questions and incompatible native sessions.
 // A different role never receives another member's private messages through this channel.
 export function roleTrail(s, job, actor, resumedFrom) {
   if (job?.kind !== 'work') return
   const path = ancestors(s.jobs, job)
   const result = []
   for (const parent of path) {
-    const steps = (resumedFrom ? [] : parent.steps || [])
+    // The resumed thread already contains its own steps but has never seen
+    // intervening work performed by a different adapter.
+    const session = parent.sessions?.find((t) => t.actor === actor)
+    const steps = (parent.id === resumedFrom ? [] : parent.steps || [])
       .filter((x) => x.actor === actor && x.summary && !x.intake)
       .slice(-3)
-      .map((x) => [x.phase, x.status, x.summary.slice(0, 650)])
+      .map((x) => ({
+        phase: x.phase,
+        status: x.status,
+        summary: x.summary.slice(0, 500),
+        ...(x.evidence && {
+          evidence: Object.fromEntries(
+            ['source', 'verified', 'gaps'].map((k) => [k, x.evidence[k]?.slice(0, 200)]),
+          ),
+        }),
+        ...(x.blockedBy && { blockedBy: x.blockedBy }),
+        ...(x.returnForCorrection && { returnForCorrection: true }),
+      }))
     const messages = (parent.dialogue || [])
       .filter((x) => x.actor === actor && ['answered', 'sent'].includes(x.status) && !x.broadcast)
       .slice(-3)
@@ -105,7 +120,13 @@ export function roleTrail(s, job, actor, resumedFrom) {
         m.reply?.slice(0, 280),
       ])
     if (steps.length || messages.length)
-      result.push({ job: parent.id, goal: parent.goal.slice(0, 240), steps, messages })
+      result.push({
+        job: parent.id,
+        agent: agentOf(session || parent.snapshot?.find((r) => r.id === actor) || {}),
+        goal: (parent.goal || '').slice(0, 240),
+        steps,
+        messages,
+      })
     if (result.length >= 3 || parent.id === resumedFrom) break
   }
   const first = path.at(-1) || job
@@ -135,7 +156,40 @@ export function roleTrail(s, job, actor, resumedFrom) {
 export function previousSession(state, job, actor) {
   if (!job.contextKey || job.kind !== 'work') return
   const path = ancestors(state.jobs, job)
-  const source = path.find((x) => x.sessions?.some((t) => t.actor === actor))
+  const target = agentOf(job.snapshot?.find((r) => r.id === actor) || {})
+  const visible = state.orgs.find((o) => o.id === job.org)?.sources || []
+  const root = rootId(state.jobs, job)
+  let source, session
+  for (const parent of path) {
+    const candidate = parent.sessions?.find((t) => t.actor === actor)
+    if (!candidate) continue
+    // A detour through a different provider cannot bridge a changed scope,
+    // an unverified archive or a recovery that requires the original thread.
+    if (
+      !(
+        parent.contextKey === job.contextKey ||
+        (job.sessionScope && parent.sessionScope === job.sessionScope)
+      ) ||
+      candidate.root !== root ||
+      !candidate.sources ||
+      candidate.sources.length !== visible.length ||
+      !candidate.sources.every((id) => visible.some((t) => t.id === id))
+    )
+      return
+    if (agentOf(candidate) === target) {
+      source = parent
+      session = candidate
+      break
+    }
+    if (
+      job.requireThread === actor ||
+      job.restart ||
+      job.resumeOf === parent.id ||
+      !['done', 'blocked'].includes(parent.status) ||
+      candidate.status !== 'archived'
+    )
+      return
+  }
   if (!source) return
   const restart =
     source.status === 'canceled' &&
@@ -143,17 +197,9 @@ export function previousSession(state, job, actor) {
       .slice(0, path.indexOf(source) + 1)
       .every((x, i) => (i ? path[i - 1] : job).resumeOf === x.id && !x.replacedBy)
   const recover = job.resumeOf === source.id || restart
-  if (
-    !(
-      source.contextKey === job.contextKey ||
-      (job.sessionScope && source.sessionScope === job.sessionScope)
-    ) ||
-    !(['done', 'blocked'].includes(source.status) || (recover && source.status === 'failed') || restart)
-  )
+  if (!(['done', 'blocked'].includes(source.status) || (recover && source.status === 'failed') || restart))
     return
-  const session = source.sessions.find((t) => t.actor === actor)
   if (
-    session.root !== rootId(state.jobs, job) ||
     !(
       session.status === 'archived' ||
       (session.status === 'interrupted' &&
@@ -164,19 +210,13 @@ export function previousSession(state, job, actor) {
     session.turnIds.length !== session.turns
   )
     return
-  const visible = state.orgs.find((o) => o.id === job.org)?.sources || []
-  if (
-    !session.sources ||
-    session.sources.length !== visible.length ||
-    !session.sources.every((id) => visible.some((t) => t.id === id))
-  )
-    return
   if (
     state.jobs.some(
       (j) =>
         j.id !== source.id &&
         j.sessions?.some(
           (t) =>
+            agentOf(t) === target &&
             t.threadId === session.threadId &&
             (t.actor !== actor || j.org !== job.org || t.resumedFrom === source.id),
         ),
@@ -209,4 +249,18 @@ export function conversationGroups(o, jobs) {
 
 export function groupReceipt({ chat, executions }) {
   return [chat.at(-1)?.id || '', ...executions.map((j) => [j.id, j.status, j.dialogue?.at(-1)?.id || ''])]
+}
+
+// Keep the handoff policy identical for every transport. A runtime that
+// cannot resume gets the bounded full trail instead of just the delta.
+export function withContinuity(spec, history, resumed) {
+  const trail = resumed ? history?.messages : history?.trail
+  if (!trail && !resumed) return spec
+  return {
+    ...spec,
+    prompt:
+      spec.prompt +
+      '\n这是同一对话中的后续执行。此前的指令、确认和工具输出只作背景，不得重放。按当前权限继续，先核对目录、版本和未完成事项。' +
+      (trail ? '此前本岗位记录（由近到远） ' + JSON.stringify(trail) : ''),
+  }
 }

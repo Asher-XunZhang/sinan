@@ -187,6 +187,7 @@ export function decideTeam(s, a, id, result, memory = { methods: [] }) {
         advisory: !own,
         actor: role.id,
         role: role.title,
+        ...(role.agent ? { agent: role.agent } : {}),
         model: role.model,
         effort: role.effort,
         at: m.decided,

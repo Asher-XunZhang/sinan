@@ -1,3 +1,5 @@
+import { sourceAgent } from '../plugins/codex-council/lib/agents.mjs'
+import { AgentSettings, SourcePicker, sourceLabel } from './agent-picker'
 import { ruleEditor } from '../plugins/codex-council/lib/relations.mjs'
 import { ruleOutcome } from './permissions'
 import { threads } from './history.mjs'
@@ -79,8 +81,10 @@ function Permissions({ config, projects, save, o, jobs }) {
       </label>
       <label className="pref-line">
         <span>
-          <b>允许 Codex 请求额外权限</b>
-          <small>执行时弹出审批。可逐项批准命令、文件或网络请求。关闭时不提权。</small>
+          <b>允许 Agent 请求额外权限</b>
+          <small>
+            按 Agent 支持的范围逐项审批。DeepSeek Harness 目前只支持单次命令审批。关闭时不提权。
+          </small>
         </span>
         <input
           role="switch"
@@ -242,8 +246,15 @@ function Templates({ config, save, o, state, notify }) {
   )
 }
 function Records({ o, jobs, save, history, open }) {
+  const [source, filter] = useState('')
   const rows = history
-    ? (o.sources || []).map((t) => [t.title, t.id, { kind: 'source', id: t.id }])
+    ? (o.sources || [])
+        .filter((t) => !source || sourceAgent(t.id) === source)
+        .map((t) => [
+          t.title,
+          sourceLabel(t.id) + ' · ' + t.id.split(':').at(-1),
+          { kind: 'source', id: t.id },
+        ])
     : [
         ...o.roles.flatMap((r) => {
           const b = o.books?.[r.id]
@@ -299,15 +310,19 @@ function Records({ o, jobs, save, history, open }) {
       </h3>
       <p>
         {history
-          ? '本组织的角色可以按需检索这些 Codex 会话。移除后停止提供新检索结果，已有引用保留。'
-          : '可删除岗位学到的方法、复盘记录和司南对话。删除不影响历史任务报告、原始 Codex 会话、备份或已安装的插件技能。'}
+          ? '本组织的角色可以按需检索已授权的会话。移除后停止提供新检索结果，已有引用保留。'
+          : '可删除岗位学到的方法、复盘记录和司南对话。删除不影响历史任务报告、各 Agent 的原始会话、备份或已安装的插件技能。'}
       </p>
       {history && (
-        <button className="btn" onClick={() => open('study')}>
-          选择 Codex 会话
-        </button>
+        <div className="source-actions">
+          <SourcePicker all value={source} change={filter} />
+          <button className="btn primary" onClick={() => open('study', { authorize: true, source })}>
+            添加会话
+          </button>
+        </div>
       )}
       <h4>共 {rows.length} 项</h4>
+      {history && !rows.length && <p>还没有授权的会话。添加后，角色可引用已完成的问答。</p>}
       {rows.map(([title, desc, key]) => (
         <div className="pref-line" key={JSON.stringify(key)}>
           <span>
@@ -326,12 +341,12 @@ function Records({ o, jobs, save, history, open }) {
     </>
   )
 }
-function Account({ act }) {
+function Account({ act, agent }) {
   const [data, show] = useState(null),
     [busy, wait] = useState(false)
   async function load(op) {
     wait(true)
-    const result = await act({ type: 'account', op })
+    const result = await act({ type: agent.auth ? 'agentAccount' : 'account', agent: agent.id, op })
     show((old) => (result?.pending ? { ...old, ...result } : result))
     wait(false)
   }
@@ -345,8 +360,7 @@ function Account({ act }) {
   }, [data, busy])
   return (
     <>
-      <h3>Codex 账号</h3>
-      <p>司南使用本机 Codex 的登录状态。切换账号会影响共享该登录状态的其他 Codex 会话。</p>
+      <p>司南使用本机 Codex 的登录状态。切换或退出会影响共享该登录状态的其他 Codex 会话。</p>
       <div className="pref-line">
         <span>
           <b>
@@ -368,6 +382,16 @@ function Account({ act }) {
       </div>
       {data?.outcome === 'failed' && <p className="danger">登录未完成或已超时，请重试。</p>}
       <div className="actions">
+        {data?.provider && agent.auth && !data.pending && (
+          <ConfirmButton
+            className="btn"
+            disabled={busy}
+            question="共享此登录的本机 Codex 也会退出。"
+            onConfirm={() => load('logout')}
+          >
+            退出登录
+          </ConfirmButton>
+        )}
         {data?.pending ? (
           <>
             <button className="btn" disabled={busy} onClick={() => load('cancel')}>
@@ -563,7 +587,7 @@ const tabs = [
   ['YAML 模板', FileCode2, Templates],
   ['保存的资料', BookOpen, Records],
   ['会话检索', Search, Records],
-  ['Codex 账号', CircleUserRound, Account],
+  ['Agent 接入', CircleUserRound, AgentSettings],
 ]
 export function Settings(props) {
   const [page, select] = useState(0)
@@ -586,7 +610,13 @@ export function Settings(props) {
           ))}
         </div>
         <div key={page} className="pref-detail">
-          <View {...props} config={config} history={tabs[page][0] === '会话检索'} save={save} />
+          <View
+            Account={Account}
+            {...props}
+            config={config}
+            history={tabs[page][0] === '会话检索'}
+            save={save}
+          />
         </div>
       </div>
     </Modal>

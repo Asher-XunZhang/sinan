@@ -288,3 +288,159 @@
   padding: 6px 12px;
   border-radius: 10px;
 }
+.agent-search {
+  display: flex;
+  align-items: center;
+  position: relative;
+  color: var(--fg);
+  margin: 3px;
+}
+.agent-search > svg {
+  position: absolute;
+  left: 11px;
+  pointer-events: none;
+}
+.agent-search input {
+  padding-inline: 34px;
+  width: 100%;
+  color: var(--ink);
+}
+.agent-search button {
+  position: absolute;
+  right: 5px;
+  padding: 5px;
+}
+.agent-list {
+  max-height: 43dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.agent-list h4 {
+  margin: 16px 0 6px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--fg);
+}
+.agent-list h4 span {
+  padding-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.agent-detail,
+.agent-list section button {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 12px;
+  white-space: normal;
+  width: 100%;
+  padding: 12px 8px;
+  outline-offset: -3px;
+}
+.agent-list section button + button {
+  position: relative;
+}
+.agent-list section button + button::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 56px;
+  right: 8px;
+  border-top: 1px solid var(--line);
+}
+.agent-list section button:hover {
+  background: #eff9f6;
+}
+.agent-list section button > svg {
+  color: var(--muted);
+}
+.agent-initials {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 10px;
+  background: #e2f4ef;
+  color: var(--accent);
+  font-weight: 650;
+}
+.agent-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-name small,
+.agent-usage {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fg);
+}
+.agent-name small {
+  display: block;
+  margin-top: 4px;
+}
+.agent-usage {
+  white-space: nowrap;
+}
+.agent-back {
+  padding: 6px 4px;
+  margin: 4px 0;
+  gap: 4px;
+  color: var(--accent);
+}
+.pref-detail .agent-detail {
+  padding-inline: 0;
+  margin: 0 0 6px;
+}
+.agent-roles {
+  margin-top: 18px;
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--fg);
+}
+.agent-roles summary {
+  cursor: pointer;
+}
+.agent-settings .btn {
+  white-space: normal;
+}
+@media (max-width: 460px) {
+  .agent-list section button {
+    gap: 8px;
+    padding-inline: 4px;
+  }
+}
+.agent-key small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.5;
+}
+.agent-key {
+  padding-top: 12px;
+}
+.agent-key input {
+  margin-top: 6px;
+}
+.agent-actions,
+.pref-detail .actions {
+  flex-wrap: wrap;
+}
+.agent-actions .btn {
+  white-space: normal;
+}
+.source-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pref-detail .source-actions .picker {
+  min-width: 160px;
+}
+.study .picker {
+  min-height: 38px;
+}
+.pref-line > span {
+  min-width: 0;
+}

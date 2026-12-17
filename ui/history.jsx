@@ -174,7 +174,7 @@ export function DeleteRecord({ row, org, act, done, compact }) {
                   : id === 'legacy'
                     ? '将删除早期未分组的全部独立对话。'
                     : '将删除本次独立对话中所有角色的消息，保留已创建的任务。'}
-              此操作无法撤销。组织规则、岗位手册、决议、项目文件和原始 Codex 会话保留。
+              此操作无法撤销。组织规则、岗位手册、决议、项目文件和各 Agent 的原始会话保留。
             </p>
             <div className="actions">
               <button className="btn" onClick={() => set(false)} disabled={busy}>

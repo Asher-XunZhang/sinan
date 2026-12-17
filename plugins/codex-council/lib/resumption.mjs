@@ -1,5 +1,15 @@
 // Completed receipts are evidence, never new calls, usage, learning samples or approvals.
-const stages = new Set(['dispatch', 'delegate', 'mentor', 'peer', 'work', 'review', 'inspect', 'accept'])
+const stages = new Set([
+  'dispatch',
+  'delegate',
+  'mentor',
+  'peer',
+  'work',
+  'reviewPlan',
+  'review',
+  'inspect',
+  'accept',
+])
 export function executionSteps(j) {
   return j.restart?.steps?.length ? [...j.restart.steps, ...j.steps] : j.steps
 }
@@ -99,6 +109,8 @@ export function restartPlan(old, org, key = 'continue') {
       delegateTo: t.delegateTo,
       evidence: t.evidence,
       checks: t.checks,
+      selection: t.selection,
+      reviewPlan: t.reviewPlan,
       returnForCorrection: t.returnForCorrection,
       acceptedTogether: t.acceptedTogether,
     }))
@@ -123,6 +135,7 @@ export function continueStages(j, stage) {
     if (t.task !== meta.task) throw Error('原分工已变化，未重复执行。')
     if (phase === 'dispatch') return { assignments: structuredClone(t.assignments) }
     if (phase === 'delegate') return { role: t.delegateTo }
+    if (phase === 'reviewPlan') return t.selection
     return t
   }
 }

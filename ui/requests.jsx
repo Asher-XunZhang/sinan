@@ -312,8 +312,11 @@ export function DecisionCount({ count }) {
   ) : null
 }
 
-export function Inbox({ o, groups, proposals, projects, drafts, act, renderDecision }) {
+export function Inbox({ o, groups, proposals, projects, drafts, act, renderDecision, focusDecision }) {
   const [selected, select] = useState(null)
+  useEffect(() => {
+    if (focusDecision?.key) select(focusDecision.key)
+  }, [focusDecision])
   const [postponed, delay] = useState([])
   const [newest, sort] = useState(false)
   const list = [

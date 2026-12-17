@@ -1,0 +1,218 @@
+.shell[data-desktop='mini'] .toast {
+  display: none;
+}
+.mini-anchor {
+  --surface: linear-gradient(165deg, #fffffffa, #f0f7f5f5);
+  --rim: #ffffff;
+  --needle: #078473;
+  --diameter: 60px;
+  --length: var(--diameter);
+  --depth: var(--diameter);
+  --angle: -90deg;
+  --direction: 1;
+  --offset: 21px;
+  --rise: 21px;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px #0c252637) drop-shadow(0 5px 9px #0c252622);
+}
+.mini-anchor[data-side='left'] {
+  --x: calc(var(--depth) / 2);
+  --angle: -90deg;
+}
+.mini-anchor[data-side='right'] {
+  --x: calc(100% - var(--depth) / 2);
+  --angle: 90deg;
+  --direction: -1;
+}
+.mini-anchor[data-side='top'] {
+  --y: calc(var(--depth) / 2);
+  --angle: 0deg;
+}
+.mini-anchor[data-side='bottom'] {
+  --y: calc(100% - var(--depth) / 2);
+  --angle: 180deg;
+  --direction: -1;
+}
+.mini-anchor[data-tab] {
+  --depth: 30px;
+  --length: 82px;
+}
+.mini-anchor[data-tab][data-active] {
+  --length: 104px;
+}
+.mini-anchor[data-tab][data-long] {
+  --length: 124px;
+  --depth: 36px;
+}
+.mini-anchor .float-mini,
+.mini-anchor .float-mini:not(:disabled):hover {
+  position: absolute;
+  left: var(--x, 50%);
+  top: var(--y, 50%);
+  width: var(--length);
+  height: var(--depth);
+  transform: translate(-50%, -50%) rotate(var(--angle));
+  background: none;
+  pointer-events: none;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+}
+.mini-content {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  background: var(--surface);
+  color: var(--needle);
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 0 1px var(--rim),
+    inset 0 -2px 5px #1c6b5b14;
+}
+/* The hit area and the surface follow the same four cubic curves. */
+.mini-outline {
+  d: path('M0 .5 C0 .776 .224 1 .5 1 C.776 1 1 .776 1 .5 C1 .224 .776 0 .5 0 C.224 0 0 .224 0 .5Z');
+}
+.mini-anchor[data-tab] .mini-outline {
+  d: path('M0 0 C.17 0 .055 1 .5 1 C.945 1 .83 0 1 0 C1 0 .75 0 .5 0 C.25 0 0 0 0 0Z');
+}
+.mini-anchor[data-tab] .mini-content {
+  border-radius: 0;
+  box-shadow: none;
+}
+.mini-anchor:has(.float-mini:focus-visible) {
+  filter: drop-shadow(0 0 2px #1875da) drop-shadow(0 4px 6px #0c25261c);
+}
+.mini-anchor[data-moving] .float-mini {
+  cursor: grabbing;
+}
+.mini-content .mini-dial {
+  transform: rotate(calc(-1 * var(--angle)));
+  width: 54px;
+  height: 54px;
+  pointer-events: none;
+}
+.mini-anchor[data-tab] .mini-dial {
+  width: 24px;
+  height: 24px;
+}
+.mini-summary > span {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  left: calc(50% + var(--direction) * var(--offset));
+  top: calc(50% + var(--rise));
+  transform: translate(-50%, -50%) rotate(calc(-1 * var(--angle)));
+  pointer-events: auto;
+  gap: 2px;
+  min-width: 21px;
+  height: 21px;
+  padding: 0 4px;
+  border: 1.6px solid var(--rim);
+  color: white;
+  border-radius: 20px;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 3px #0c252625;
+}
+.mini-summary svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.3;
+  pointer-events: none;
+}
+.mini-pending {
+  background: #ce5705;
+}
+.mini-summary .mini-busy {
+  left: calc(50% - var(--direction) * var(--offset));
+  background: #e4fbf6;
+  color: #006b5c;
+  height: 19px;
+}
+.mini-off {
+  background: #526575;
+}
+.mini-anchor[data-tab][data-active] .mini-dial,
+.mini-anchor[data-tab] .mini-busy svg {
+  display: none;
+}
+.mini-anchor[data-tab] .mini-summary {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(calc(-1 * var(--angle)));
+  display: flex;
+  gap: 5px;
+  pointer-events: auto;
+}
+.mini-anchor[data-tab]:is([data-side='left'], [data-side='right']) .mini-summary {
+  flex-direction: column;
+  gap: 3px;
+}
+.mini-anchor[data-tab] .mini-summary > span {
+  position: static;
+  transform: none;
+  box-shadow: none;
+  padding: 0;
+  border: none;
+  background: none;
+  min-width: 18px;
+  height: 16px;
+  font-size: 13px;
+  gap: 3px;
+  color: var(--tab-ink, #173832);
+}
+.mini-anchor[data-tab] .mini-summary > span:not(.mini-off)::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--dot, #d55218);
+}
+.mini-busy {
+  --dot: #008273;
+}
+.mini-anchor[data-long] .mini-summary > span {
+  font-size: 11px;
+}
+@media (prefers-color-scheme: dark) {
+  .mini-anchor {
+    --surface: linear-gradient(155deg, #324244f7, #162325f7);
+    --rim: #263332;
+    --needle: #64e3ce;
+    --tab-ink: #f0f7f5;
+    --dot: #ffa960;
+  }
+  .mini-summary .mini-busy {
+    background: #10433d;
+    color: #aef4e3;
+    --dot: #64e3ce;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mini-anchor[data-side] .mini-outline {
+    transition: d 160ms ease-out;
+  }
+  .mini-anchor[data-side] .float-mini {
+    transition:
+      width 160ms ease-out,
+      height 160ms ease-out,
+      left 160ms ease-out,
+      top 160ms ease-out;
+  }
+  .mini-anchor[data-side] .mini-dial {
+    transition:
+      width 160ms ease-out,
+      height 160ms ease-out;
+  }
+}

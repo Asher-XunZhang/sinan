@@ -1,3 +1,4 @@
+import { agentName } from '../plugins/codex-council/lib/agents.mjs'
 import React from 'react'
 import { phases } from './common'
 const states = {
@@ -30,23 +31,28 @@ export function Sessions({ j, talk }) {
         {!!archiveErrors.length && <span className="issue">　有会话未归档</span>}
       </summary>
       {j.sessions.map((s) => {
-        const turns = j.steps.filter((x) => x.threadId === s.threadId)
+        const turns = j.steps.filter((x) => x.actor === s.actor && x.threadId === s.threadId)
         const note = notes.find((x) => x.actor === s.actor)
         return (
-          <div key={s.threadId} className="session-row">
+          <div key={s.actor + ':' + s.threadId} className="session-row">
             <div className="between">
               <b>{s.role}</b>
               <button className="textlink" onClick={() => talk(j.id, s.actor)}>
                 进入对话
               </button>
               <small>
-                {s.turns} 轮 · {states[s.status]}
+                {agentName(s.agent)} · {s.turns} 轮 · {states[s.status]}
+                {s.continuity === 'resume'
+                  ? ' · 已续接'
+                  : s.continuity === 'summary'
+                    ? ' · 已接收岗位摘要'
+                    : ''}
               </small>
             </div>
             <p>
               {[
                 ...turns.map((x) =>
-                  x.attempt === 2 ? (x.phase === 'work' ? '返工' : '再次复核') : phases[x.phase],
+                  x.attempt > 1 ? (x.phase === 'work' ? '返工' : '再次复核') : phases[x.phase],
                 ),
                 ...(j.timing?.receipt && j.timing.actor === s.actor ? [phases.timing] : []),
                 ...(note

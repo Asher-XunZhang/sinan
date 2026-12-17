@@ -1,3 +1,4 @@
+import { binding, supports } from './agents.mjs'
 import { randomUUID } from 'node:crypto'
 import { fillRanks } from './relations.mjs'
 import { readFileSync } from 'node:fs'
@@ -119,7 +120,11 @@ export function organization(name, template, models, definition = example(templa
   const roles = rows.map((r, i) => {
     const manager = rows.some((x) => x.parent === r.title || (x.title === r.parent && !x.parent))
     const defaultModel = (manager || r.model === '@primary' ? models[0] : models[1]) || models[0]
-    const model = r.model === undefined || r.model === '@primary' ? defaultModel?.name || '' : r.model
+    const model = !supports(r, 'model')
+      ? ''
+      : r.model === undefined || r.model === '@primary'
+        ? defaultModel?.name || ''
+        : r.model
     const known = models.find((m) => m.name === model)
     const preference = manager ? 'high' : 'medium'
     return {
@@ -133,9 +138,11 @@ export function organization(name, template, models, definition = example(templa
       canImproveResponse: !r.parent || r.canImproveResponse === true,
       canManageRules: r.canManageRules ?? !r.parent,
       canManageOrg: !r.parent || r.canManageOrg === true,
+      ...binding(r),
       model,
-      effort:
-        r.effort ?? (!known || known.levels.includes(preference) ? preference : known.levels[0] || ''),
+      effort: !supports(r, 'model')
+        ? ''
+        : (r.effort ?? (!known || known.levels.includes(preference) ? preference : known.levels[0] || '')),
     }
   })
   const mapped = links.map((l) => ({

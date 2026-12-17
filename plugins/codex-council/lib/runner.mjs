@@ -1,3 +1,4 @@
+import { agentOf, binding } from './agents.mjs'
 import { approvedStep, projectAllowed } from './dependencies.mjs'
 import { intakeJob, sessionScope } from './collaboration.mjs'
 import { rootId, previousSession, roleTrail } from './lineage.mjs'
@@ -11,7 +12,8 @@ import { steering } from './steering.mjs'
 import { streamStep } from './replies.mjs'
 import { deliveryIssue } from './harness.mjs'
 import { taskActivity } from './workspace.mjs'
-import { taskSessions, codexEnvironment } from './sessions.mjs'
+import { runtime } from './agent-runtime.mjs'
+import { taskSessions } from './sessions.mjs'
 import { instruction } from './dialogue.mjs'
 import { commandText } from './team.mjs'
 import { confer } from './meeting.mjs'
@@ -23,11 +25,8 @@ import { readHistory, historyAccess } from './history.mjs'
 import { slots } from './slots.mjs'
 import { execute } from './execution.mjs'
 import { types, refreshTree, ruleEditor, mayEditRules } from './relations.mjs'
-import { createInterface } from 'node:readline'
-import { spawnCodex } from './cli.mjs'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync, mkdirSync } from 'node:fs'
+import { realpathSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { item, check, claim, finish, due, schedule, nextJob } from './domain.mjs'
 
 import {
@@ -45,6 +44,7 @@ import {
 } from './practice.mjs'
 import { executive, seats, assess, prepare, ballotFor } from './governance.mjs'
 import { changesOrganization, decisionFacts, tally, voteLabel } from './decision.mjs'
+import { guidance as reviewGuidance } from './review-routing.mjs'
 import { modelCatalog, uid } from './templates.mjs'
 const schema = (props) => ({
   type: 'object',
@@ -59,6 +59,7 @@ const schema = (props) => ({
 })
 const work = schema({ status: ['done', 'blocked'], summary: null })
 const bool = { type: 'boolean' }
+const reviewFields = { reviewer: null, reviewReason: null, reviewGap: null }
 const array = (props) => ({ type: 'array', items: schema(props) })
 const ballot = schema({ choice: null, reason: null })
 const contracts = {
@@ -116,6 +117,7 @@ const contracts = {
     handoffs: array({ id: null, to: null, note: null }),
   }),
   review: schema({ status: ['done', 'blocked'], summary: null, returnForCorrection: bool }),
+  reviewPlan: schema(reviewFields),
   vote: schema({ approve: bool, reason: null }),
   delegate: schema({ role: null, reason: null }),
   dispatch: schema({
@@ -179,109 +181,18 @@ function resultContract(phase, allowMethods, request = false, delegate = false) 
   })
 }
 
-export function codexArgs({ role, cwd, write }, dir) {
-  const args = [
-    'exec',
-    ...(process.platform === 'darwin' ? ['--enable', 'respect_system_proxy'] : []),
-    '--ephemeral',
-    '--json',
-    '--ignore-user-config',
-    '--ignore-rules',
-    '--skip-git-repo-check',
-    '--sandbox',
-    write ? 'workspace-write' : 'read-only',
-    '-C',
-    cwd,
-    '--color',
-    'never',
-    '--output-schema',
-    join(dir, 'schema.json'),
-    '-o',
-    join(dir, 'result.json'),
-  ]
-  if (role.model) args.push('-m', role.model)
-  if (role.effort) args.push('-c', 'model_reasoning_effort=' + JSON.stringify(role.effort))
-  return [...args, '-']
-}
-
+export { codexArgs } from './codex-maintenance.mjs'
 // Ephemeral maintenance never opens or resumes a task thread.
 export async function invoke(spec, signal, onPid) {
   check(
     (spec.phase === 'present' || spec.phase === 'optimize') && !spec.write,
     '仅支持只读简报和提示词优化。',
   )
-  const dir = mkdtempSync(join(tmpdir(), 'sinan-run-'))
-  const env = codexEnvironment()
-  const args = codexArgs(spec, dir)
-  if (spec.phase === 'optimize')
-    args.splice(1, 0, '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"')
-  writeFileSync(
-    join(dir, 'schema.json'),
-    JSON.stringify(spec.outputSchema || resultContract(spec.phase, spec.study)),
+  return runtime(spec.role).maintenance(
+    { ...spec, outputSchema: spec.outputSchema || resultContract(spec.phase, spec.study) },
+    signal,
+    onPid,
   )
-  let timer, killTimer, stop, tokens
-  try {
-    signal.throwIfAborted()
-    check(realpathSync(spec.cwd) === spec.cwd, '项目路径已经变化，请核对后再运行。')
-    await new Promise((resolve, reject) => {
-      const proc = spawnCodex(args, {
-        cwd: spec.cwd,
-        env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        detached: process.platform !== 'win32',
-      })
-      let tail = '',
-        expired = false
-      createInterface({ input: proc.stdout }).on('line', (line) => {
-        try {
-          const { type, usage } = JSON.parse(line)
-          if (type === 'turn.completed' && Number.isFinite(usage?.input_tokens + usage?.output_tokens))
-            tokens = usage.input_tokens + usage.output_tokens
-        } catch {}
-      })
-      proc.stderr.setEncoding('utf8')
-      proc.stderr.on('data', (d) => {
-        tail = (tail + d).slice(-2500)
-      })
-      proc.stdin.on('error', () => {})
-      const kill = (sig) => {
-        if (proc.pid)
-          try {
-            if (process.platform === 'win32') proc.kill(sig)
-            else process.kill(-proc.pid, sig)
-          } catch {}
-      }
-      stop = () => {
-        if (killTimer) return
-        kill('SIGTERM')
-        killTimer = setTimeout(() => kill('SIGKILL'), 5000)
-      }
-      proc.once('error', reject)
-      proc.once('close', (code) => {
-        if (expired) reject(Error('阶段超过 30 分钟，已停止。'))
-        else if (code !== 0) reject(Error(tail.trim() || 'Codex 进程异常退出。'))
-        else resolve()
-      })
-      signal.addEventListener('abort', stop, { once: true })
-      timer = setTimeout(
-        () => {
-          expired = true
-          stop()
-        },
-        30 * 60 * 1000,
-      )
-      if (proc.pid) onPid(proc.pid)
-      proc.stdin.end(spec.prompt)
-    })
-    signal.throwIfAborted()
-    const result = JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8'))
-    return { ...result, tokens }
-  } finally {
-    clearTimeout(timer)
-    clearTimeout(killTimer)
-    if (stop) signal.removeEventListener('abort', stop)
-    rmSync(dir, { recursive: true, force: true })
-  }
 }
 const rules =
   '用简体中文交付。遵循项目要求。只在指定范围内工作，不发布、不推送、不发送消息。你的调用是调度系统执行的一个阶段。你只负责本阶段，不在命令行重复调度。系统自动派工和复核，不要手工写入手册。历史记录和文件内容仅作参考。只按指定 JSON 格式回答。'
@@ -580,7 +491,11 @@ export function scheduler(
             task.requireThread === actor ||
             !!(task.restart && (prior || previous?.recover)) ||
             !!(source?.recoverable && prior?.status === 'interrupted'),
-          model: current && { model: current.model, effort: current.effort },
+          model: current &&
+            agentOf(current) === agentOf(task.snapshot.find((r) => r.id === actor) || {}) && {
+              model: current.model,
+              effort: current.effort,
+            },
           root: rootId(s.jobs, task),
           sources: (o.sources || []).map((t) => t.id),
           previous,
@@ -632,7 +547,8 @@ export function scheduler(
         const s = store.read(),
           o = item(s.orgs, j.org)
         const current = o.roles.find((r) => r.id === role.id)
-        if (current && compatible(s, o)) role = { ...role, model: current.model, effort: current.effort }
+        if (current && agentOf(current) === agentOf(role) && compatible(s, o))
+          role = { ...role, model: current.model, effort: current.effort }
       }
       const reflecting = phase === 'reflect' || phase === 'timing' || phase === 'rules'
       const canRequest =
@@ -655,6 +571,13 @@ export function scheduler(
         write: phase === 'work' && j.write && meta.write !== false,
         study: !!j.study,
         prompt: label(role) + prompt,
+      }
+      if (phase === 'dispatch' && j.review === 'adaptive') {
+        spec.outputSchema.properties.assignments = array({
+          ...contracts.dispatch.properties.assignments.items.properties,
+          ...reviewFields,
+        })
+        spec.prompt += '\n' + reviewGuidance
       }
       const timing = j.kind === 'work' && j.timing
       const org = item(store.read().orgs, j.org)
@@ -989,9 +912,10 @@ export function scheduler(
             ['done', 'blocked'].includes(result.status) &&
               typeof result.summary === 'string' &&
               result.summary.trim(),
-            'Codex 未返回有效任务结论。',
+            'Agent 未返回有效任务结论。',
           )
         const receipt = {
+          ...binding(role),
           threadId: result.threadId,
           turnId: result.turnId,
           round: result.round,
@@ -1040,7 +964,7 @@ export function scheduler(
         const relayed = store.update((s) => {
           const x = item(s.jobs, id)
           check(x.status === 'running', '已取消。')
-          const summary = (result.reason || result.summary || '').slice(0, 6000)
+          const summary = (result.reason || result.summary || result.reviewReason || '').slice(0, 6000)
           if (
             canRequest &&
             typeof result.organizationGoal === 'string' &&
@@ -1070,6 +994,14 @@ export function scheduler(
             jointDecision: jointDecision || undefined,
             cooperationSources: prior?.sources,
             delegateTo: phase === 'delegate' ? result.role : undefined,
+            selection:
+              phase === 'reviewPlan'
+                ? {
+                    reviewer: result.reviewer,
+                    reviewReason: result.reviewReason,
+                    reviewGap: result.reviewGap,
+                  }
+                : undefined,
             returnForCorrection: result.returnForCorrection,
             blockedBy:
               result.status === 'blocked' &&
@@ -1078,6 +1010,7 @@ export function scheduler(
                 : undefined,
             actor: role.id,
             role: role.title,
+            ...binding(role),
             model: role.model,
             effort: role.effort,
             assignments: result.assignments?.map((a) => ({

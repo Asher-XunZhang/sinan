@@ -103,6 +103,7 @@ test('workspace: archived reads only task-owned sessions, handles partial failur
     sessions: [
       { role: 'A', threadId: 'first' },
       { role: 'B', threadId: 'second' },
+      { role: 'C', threadId: 'third', agent: 'dsh' },
     ],
   }
   const s = { orgs: [{ id: 'o' }, { id: 'other' }], jobs: [job] }
@@ -135,6 +136,7 @@ test('workspace: archived reads only task-owned sessions, handles partial failur
   await assert.rejects(read({ ...args, org: 'other' }))
   const data = await read()
   assert.deepEqual(data.missing, ['B'])
+  assert.deepEqual(data.liveOnly, ['C'])
   assert.equal(data.commands[0].output, 'archived')
   assert.doesNotMatch(JSON.stringify(data), /private/)
   job.study = {}

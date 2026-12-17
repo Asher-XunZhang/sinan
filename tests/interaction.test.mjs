@@ -1361,6 +1361,52 @@ test('an upstream permanent structure grant cannot bypass manual adoption or alt
   assert.equal(propose(h, h.job().id).proposal, 'pending')
   assert.ok(!h.org().roles.find((r) => r.id === actor).canManageOrg)
 })
+test('adaptive staffing gaps use real review evidence and the existing organization decision gate', () => {
+  const h = setup()
+  h.act({ type: 'policy', mode: 'auto', every: 12 })
+  setStructure(h, false)
+  const run = (verified) => {
+    const id = h.start()
+    h.update((s) => {
+      const j = s.jobs[0]
+      j.review = 'adaptive'
+      const worker = j.snapshot.find((r) => r.parent === h.tech.id)
+      j.steps.push(
+        {
+          actor: worker.id,
+          role: worker.title,
+          phase: 'work',
+          branch: '1',
+          status: 'done',
+          summary: '交付',
+          attempt: 1,
+          reviewPlan: { reviewer: h.tech.id, reason: '核对版本', gap: '缺少独立回归能力' },
+        },
+        {
+          actor: h.tech.id,
+          role: h.tech.title,
+          phase: 'review',
+          branch: '1',
+          attempt: 1,
+          subject: worker.id,
+          status: 'done',
+          summary: '复核',
+          checks: { mode: 'full', method: '测试', verified },
+        },
+      )
+      finish(s, id, 'done')
+    })
+    return id
+  }
+  run('')
+  const first = run('回归记录1')
+  assert.equal(h.job().kind, 'work')
+  const second = run('回归记录2')
+  assert.equal(h.job().kind, 'audit')
+  assert.deepEqual([h.job().workload[0].前次, h.job().workload[0].任务], [first, second])
+  assert.match(h.job().goal, /新增专业岗位/)
+  assert.equal(propose(h, h.job().id).proposal, 'pending')
+})
 test('division review counts distinct jobs and verified routine work, keeps decisions scoped and respects off', () => {
   const h = setup()
   h.act({ type: 'policy', mode: 'auto', every: 12 })

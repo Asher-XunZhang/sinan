@@ -26,6 +26,7 @@ export function contextKey(o, p, j, session = false) {
       r.parent,
       session ? null : r.model,
       session ? null : r.effort,
+      ...(!session && r.agent ? [r.agent] : []),
       session ? !!r.canManageOrg : r.canManageOrg,
       session ? !!r.canManageRules : r.canManageRules,
       session ? !!r.canImproveResponse : r.canImproveResponse,
@@ -153,6 +154,7 @@ export function recordCollaboration(j) {
       branch: w.branch,
       owner: w.accountable || w.actor,
       worker: w.actor,
+      ...(w.reviewPlan && { reviewPlan: w.reviewPlan }),
       review: review.map((r) => r.actor),
       modes: review.map((r) => r.checks?.mode || ''),
       joint: review.some((r) => r.acceptedTogether),
@@ -180,15 +182,19 @@ export function recordCollaboration(j) {
     findings
       .filter((r) =>
         steps.some(
-          (x) => x.phase === 'work' && x.actor === r.subject && x.branch === r.branch && x.attempt === 2,
+          (x) =>
+            x.phase === 'work' &&
+            x.actor === r.subject &&
+            x.branch === r.branch &&
+            x.attempt === r.attempt + 1,
         ),
       )
-      .map((r) => r.branch),
+      .map((r) => JSON.stringify([r.branch, r.attempt])),
   ).size
   const external = steps.some(
     (x) => x.status === 'blocked' && ['environment', 'dependency'].includes(x.blockedBy),
   )
-  const rework = steps.some((x) => x.phase === 'work' && x.attempt === 2)
+  const rework = steps.some((x) => x.phase === 'work' && x.attempt > 1)
   const { total, complete } = stageUsage(j)
   const receipts = (j.dialogue || []).filter((m) => m.kind === 'order' && m.received >= m.at)
   const latest = steps.findLast((x) => x.phase === 'report')

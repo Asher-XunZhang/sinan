@@ -95,7 +95,7 @@ export function requestBroker(store) {
           '无法授予文件权限。',
         )
         Object.assign(view, { kind: 'permissions', permissions: p.permissions, cwd: p.cwd })
-      } else throw Error('不支持的 Codex 请求。')
+      } else throw Error('不支持的 Agent 请求。')
     }
     const done = Promise.withResolvers()
     const cancel = () => done.reject(Error('请求已失效。'))

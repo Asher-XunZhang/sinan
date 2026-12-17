@@ -1,0 +1,155 @@
+import { redact } from './redact.mjs'
+// ACP session/list doesn't grant transcript access. Only decode known, local
+// dsh v4 records, never run session/resume to preview or index a conversation.
+import { readdir, readFile, lstat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { zstdDecompress } from 'node:zlib'
+import { promisify } from 'node:util'
+import { dshHome } from './dsh-account.mjs'
+import { validSource } from './agents.mjs'
+const decompress = promisify(zstdDecompress)
+async function children(path) {
+  try {
+    const dir = await lstat(path)
+    if (!dir.isDirectory()) throw Error('会话目录无效。')
+    return await readdir(path, { withFileTypes: true })
+  } catch (e) {
+    if (e.code === 'ENOENT') return []
+    throw e
+  }
+}
+async function index(home, signal) {
+  const root = join(home, 'sessions')
+  const files = new Map()
+  for (const dir of await children(root)) {
+    signal?.throwIfAborted()
+    if (!dir.isDirectory()) continue
+    for (const s of await children(join(root, dir.name))) {
+      if (s.isDirectory() && validSource('dsh:' + s.name))
+        files.set(s.name, files.has(s.name) ? null : join(root, dir.name, s.name, 'session.v4.jsonl.zstd'))
+    }
+  }
+  return files
+}
+export async function listDsh({ search = '', cursor = 0 }) {
+  const home = dshHome()
+  const rows = []
+  const q = String(search).slice(0, 160).trim().toLowerCase()
+  const files = await index(home)
+  let skipped = 0
+  const cache = join(home, 'storages', 'session_projcache', 'sessions')
+  for (const [id, path] of files) {
+    try {
+      const stat = await lstat(path)
+      if (!stat.isFile() || !stat.size || stat.size > 32 * 1024 * 1024) throw Error()
+      let title
+      try {
+        const meta = join(cache, id + '.json')
+        const info = await lstat(meta)
+        if (info.isFile() && info.size < 2 * 1024 * 1024)
+          title = JSON.parse(await readFile(meta, 'utf8')).record?.rows?.title?.val
+      } catch {}
+      title =
+        typeof title === 'string' && title.trim()
+          ? redact(title).trim().slice(0, 90)
+          : '本地对话 · ' + id.slice(-8)
+      if (!q || (title + ' ' + id).toLowerCase().includes(q))
+        rows.push({ id: 'dsh:' + id, title, updated: Math.floor(stat.mtimeMs) })
+    } catch {
+      skipped++
+    }
+  }
+  rows.sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id))
+  const at = /^\d{1,8}$/.test(String(cursor)) ? Number(cursor) : 0
+  return {
+    threads: rows.slice(at, at + 24),
+    nextCursor: rows.length > at + 24 ? String(at + 24) : null,
+    skipped,
+  }
+}
+
+function text(parts) {
+  return Array.isArray(parts)
+    ? parts
+        .filter((p) => p.type === 'text' && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n')
+    : ''
+}
+async function transcript(id, signal, home = dshHome(), files) {
+  const path = (await (files || index(home, signal))).get(id)
+  if (!path) throw Error('未找到对应的 DeepSeek Harness 会话。')
+  const stat = await lstat(path)
+  if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw Error('会话文件不可用或过大。')
+  const raw = await decompress(await readFile(path, { signal }), { maxOutputLength: 64 * 1024 * 1024 })
+  const turns = []
+  let current, tip
+  for (const [i, line] of raw.toString().split('\n').entries()) {
+    if (!line.trim()) continue
+    const { type, version, id: session, time, data } = JSON.parse(line)
+    if (i === 0 && (type !== 'session' || version !== 4 || session !== id))
+      throw Error('会话格式或编号不匹配。')
+    if (type === 'turn/start') {
+      tip = null
+      current = { number: data.turn, startedAt: Math.floor(time / 1000), input: [], answer: '' }
+    }
+    if (!current) continue
+    if (type === 'user/message') {
+      current.input.push(text(data.content))
+      tip = current.input[0].match(/^\[sinan:([\da-f-]{36})\]\n/)?.[1]
+    }
+    if (data?.turn !== current.number) continue
+    if (type === 'assistant/message' && data.message?.role === 'assistant')
+      current.answer = text(data.message.content)
+    if (type !== 'turn/end') continue
+    const input = current.input.join('\n')
+    if (data.reason?.kind === 'completed' && input && current.answer) {
+      const owner = input.match(/^\[sinan:([\da-f-]{36})\]\n/)
+      turns.push({
+        id: owner?.[1] || String(current.number),
+        status: 'completed',
+        startedAt: current.startedAt,
+        items: [
+          { type: 'userMessage', content: [{ type: 'text', text: input.slice(owner?.[0].length || 0) }] },
+          { type: 'agentMessage', text: current.answer },
+        ],
+      })
+    }
+    current = null
+  }
+  signal?.throwIfAborted()
+  if (home !== dshHome()) throw Error('已切换账号，请重新读取。')
+  return { tip, turns: turns.reverse() }
+}
+
+export async function currentDshTip(session, signal) {
+  try {
+    const { tip } = await transcript(session.threadId, signal)
+    return !!tip && tip === session.turnIds?.at(-1)
+  } catch {
+    signal?.throwIfAborted()
+    return false
+  }
+}
+export function dshReader(consume, signal) {
+  let files
+  const home = dshHome()
+  const read = async (id) => (await transcript(id, signal, home, (files ??= index(home, signal)))).turns
+  return consume({
+    async page(id) {
+      if (!validSource(id) || !id.startsWith('dsh:')) throw Error('无效的会话来源。')
+      return { data: await read(id.slice(4)) }
+    },
+    async owned(session, cursor) {
+      if (!session.turnIds?.length) throw Error('该执行没有可核对的轮次。')
+      const ids = new Set(session.turnIds)
+      const turns = (await read(session.threadId)).filter((t) => ids.has(t.id))
+      if (!turns.length) throw Error('未找到可核对的已完成轮次。')
+      const start = /^\d{1,8}$/.test(cursor) ? Number(cursor) : 0
+      return {
+        data: turns.slice(start, start + 6),
+        nextCursor: start + 6 < turns.length ? String(start + 6) : null,
+      }
+    },
+  })
+}

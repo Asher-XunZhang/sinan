@@ -1,3 +1,4 @@
+import { binding } from './agents.mjs'
 import { mayOrganize } from './authority.mjs'
 import { personal } from './methodology.mjs'
 import { bookFor, focus, samePractice } from './practice.mjs'
@@ -67,7 +68,16 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
     }
     const title = text(r.title, 36),
       duty = text(r.duty, 2000)
-    const next = { id, parent, title, duty, model: r.model, effort: r.effort, voter: !!r.voter }
+    const next = {
+      ...binding({ agent: old?.agent, model: r.model, effort: r.effort }),
+      id,
+      parent,
+      title,
+      duty,
+      model: r.model,
+      effort: r.effort,
+      voter: !!r.voter,
+    }
     if (administrator === ceo.id && r.canImproveResponse !== undefined) {
       check(typeof r.canImproveResponse === 'boolean', '指令响应权限值无效。')
       if (r.canImproveResponse !== !!old?.canImproveResponse) {
@@ -227,6 +237,7 @@ export function applyTemplate(s, o, value, models) {
       'face',
       'pinned',
       'voter',
+      'agent',
       'model',
       'effort',
       'canManageOrg',
@@ -242,6 +253,7 @@ export function applyTemplate(s, o, value, models) {
       }
     }
     const result = { ...old, ...next }
+    if (!next.agent) delete result.agent
     if (old.parent !== next.parent || old.rank !== next.rank) {
       delete result.pos
       delete result.lastMove

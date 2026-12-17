@@ -35,7 +35,7 @@ export function tokenReview(book, j, step, status) {
   const issue =
     status !== 'done' ||
     step.status !== 'done' ||
-    j.steps.some((x) => x.attempt === 2 || x.status === 'blocked')
+    j.steps.some((x) => x.attempt > 1 || x.status === 'blocked')
   const strategy = issue
     ? 'quality'
     : !tokens || !baseline
@@ -58,7 +58,7 @@ export function nextAction(j, phase, meta) {
   const scope = j.steps.filter(
     (x) => !meta.branch || x.branch === meta.branch || x.branch?.startsWith(meta.branch + '.'),
   )
-  if (phase === 'work' && meta.attempt === 2) {
+  if (phase === 'work' && meta.attempt > 1) {
     const failed = scope.filter(
       (x) => x.phase === 'review' && x.status === 'blocked' && x.subject === meta.subject,
     )

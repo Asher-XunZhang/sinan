@@ -1,3 +1,4 @@
+import { agentName } from '../plugins/codex-council/lib/agents.mjs'
 import React from 'react'
 import { X } from 'lucide-react'
 export const level = {
@@ -30,6 +31,7 @@ export const phases = {
   accept: '项目验收',
   work: '执行',
   review: '技术复核',
+  reviewPlan: '安排复核',
   report: 'CEO 汇报',
   propose: '拟定方案',
   vote: '独立表决',
@@ -54,7 +56,7 @@ export const fmt = (t) =>
         minute: '2-digit',
       })
     : '—'
-export const display = (r) => (r?.model ? r.model.replace(/^gpt-/, 'GPT-') : '默认模型')
+export const display = (r) => (r?.model ? r.model.replace(/^gpt-/, 'GPT-') : agentName(r?.agent))
 export const kind = (r) => (!r.parent ? 'CEO' : r.voter ? '决策成员' : '执行成员')
 export function IconBtn({ title, children, ...props }) {
   return (

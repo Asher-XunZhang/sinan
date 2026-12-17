@@ -1,6 +1,7 @@
 import { renderSections } from './prompt-sections.mjs'
 import { mayCombine, contextKey } from './collaboration.mjs'
 import { item } from './domain.mjs'
+import { dispatchRoster } from './review-routing.mjs'
 
 const stop = (summary) => ({ status: 'blocked', summary })
 const brief = (out) => ({ role: out.role, status: out.status, summary: out.summary?.slice(0, 1800) })
@@ -87,7 +88,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       accountable: ancestors.length > 1 ? ancestors.at(-1) : leader.id,
     }
     const root = leader === ceo
-    const canWork = root && !selected && j.review !== 'parent' && j.review !== leader.id
+    const canWork = root && !selected && !['parent', 'adaptive', leader.id].includes(j.review)
     const forwarded = root && selected && selected !== ceo.id
     const allowed = forwarded
       ? [item(roles, selected)]
@@ -141,6 +142,9 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
         (root
           ? '你是唯一向用户汇报的负责人。汇总各部门结论、证据与待决事项，不再派工。'
           : '你负责本层验收。对照本项任务检查各交付的依赖、证据和风险，明确需上级协调的阻塞项。') +
+          (j.review === 'adaptive'
+            ? '依据独立复核证据作最终判断。核对高风险和未覆盖项，不重复执行已有充分证据的常规测试。'
+            : '') +
           instruction +
           context(leader.id, task) +
           packet +
@@ -180,6 +184,9 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
                     : '请从下列候选中派工。')
                 : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
               style.dispatch +
+              (j.review === 'adaptive'
+                ? '把技术指导、验收标准和边界写入分工。若有合适的独立验收岗位，不要亲自承担常规执行。'
+                : '') +
               '可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
               'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。独立任务必须并行，after 填空数组。仅真正依赖其他同层交付时才在 after 填同层 role ID。' +
               'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
@@ -187,7 +194,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
               '本层范围 ' +
               packet +
               '候选 ' +
-              JSON.stringify(candidates),
+              dispatchRoster(candidates),
             meta,
           ),
         )

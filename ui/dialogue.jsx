@@ -1,3 +1,11 @@
+import {
+  agentLabel,
+  supports,
+  agentName,
+  sourceAgent,
+  conversationRole,
+} from '../plugins/codex-council/lib/agents.mjs'
+import { Recent, desktop, FloatBar } from './desktop'
 import { branch } from '../plugins/codex-council/lib/lineage.mjs'
 import { FileChips, useUploads } from './uploads'
 import { Assignment, Workspace, WorkspaceButton } from './workspace'
@@ -66,7 +74,7 @@ function RunningTask({ job, step, team }) {
   )
 }
 
-function Records({ org, job, actor }) {
+function Records({ org, job, actor, agent }) {
   const [result, show] = useState(null),
     [error, fail] = useState(''),
     [busy, setBusy] = useState(false)
@@ -93,7 +101,7 @@ function Records({ org, job, actor }) {
       {(!result || result.nextCursor) && (
         <button className="textlink" onClick={read} disabled={busy}>
           <FileText />
-          {busy ? '正在读取…' : result ? '更早的消息' : '查看 Codex 原始对话'}
+          {busy ? '正在读取…' : result ? '更早的消息' : '查看 ' + agentName(agent) + ' 原始对话'}
         </button>
       )}
       {result && (
@@ -249,6 +257,7 @@ function RoutingFeedback({ j, act, select, jobs }) {
   )
 }
 function Conversation({
+  floating,
   setDock,
   titles,
   fileDrafts,
@@ -336,30 +345,32 @@ function Conversation({
       ? group.length
         ? role.names.join('、') + ' · 分别判断并回复。'
         : '在左侧选择收件人。'
-      : canDirect
-        ? all
-          ? '由' + chief.title + '判断并指挥相关岗位。明确要求整体换方案才会停止原任务。'
-          : current !== j
-            ? '可直接补充要求，新消息会发给当前任务。'
-            : manager
-              ? '可询问、调整当前工作或明确要求调整架构。'
-              : '直接提问或说明你希望调整的工作。'
-        : current
-          ? active
-            ? follow
-              ? '执行已结束，正在复盘。可在这里继续交办，后续任务会排队等待复盘结束。'
-              : '执行阶段已结束。'
-            : '此任务' +
-              statuses[current.status] +
-              '。' +
-              (follow
-                ? '追问会直接回复，明确要求执行会在「' +
-                  follow.name +
-                  '」另建任务（' +
-                  (follow.write ? '可写' : '只读') +
-                  '）。'
-                : '')
-          : ''
+      : !all && !supports(role, 'steer') && current?.live?.some((x) => x.actor === actor)
+        ? '此工具正在执行，可提问。请等本轮结束后补充要求。'
+        : canDirect
+          ? all
+            ? '由' + chief.title + '判断并指挥相关岗位。明确要求整体换方案才会停止原任务。'
+            : current !== j
+              ? '可直接补充要求，新消息会发给当前任务。'
+              : manager
+                ? '可询问、调整当前工作或明确要求调整架构。'
+                : '直接提问或说明你希望调整的工作。'
+          : current
+            ? active
+              ? follow
+                ? '执行已结束，正在复盘。可在这里继续交办，后续任务会排队等待复盘结束。'
+                : '执行阶段已结束。'
+              : '此任务' +
+                statuses[current.status] +
+                '。' +
+                (follow
+                  ? '追问会直接回复，明确要求执行会在「' +
+                    follow.name +
+                    '」另建任务（' +
+                    (follow.write ? '可写' : '只读') +
+                    '）。'
+                  : '')
+            : ''
   const thinking = messages.some((m) => m.status === 'thinking')
   const session = j?.sessions?.find((x) => x.actor === actor)
   const feed = useRef()
@@ -447,6 +458,7 @@ function Conversation({
       uploads.clear()
       pinned.current = true
       if (!group) track(ok)
+      if (floating && document.querySelector('[data-desktop="float"]')) desktop.mode('chat')
     }
     wait(false)
   }
@@ -470,23 +482,56 @@ function Conversation({
   }, [])
   useEffect(() => {
     followLatest()
-  }, [!!panel, panel?.big])
+  }, [!!panel, panel?.big, floating?.mode])
   const overlay = !!panel && (compact || panel.big)
   const roleState = live
     ? stage(live)
     : canDirect
       ? '可接收指令'
       : current?.projectName || (current ? '组织复盘' : '对话')
+  const writer = (
+    <textarea
+      ref={composer}
+      rows={floating ? 1 : 3}
+      maxLength={4000}
+      aria-label="消息内容"
+      placeholder={
+        group
+          ? '向所选成员提问或说明要求…'
+          : all
+            ? '向' + chief.title + '说明你的要求、问题或最新决定…'
+            : (floating ? '发给' : '发消息给') + role.title + '…'
+      }
+      value={text}
+      disabled={busy || (all && !canDirect)}
+      onChange={(e) => write(e.target.value)}
+      onKeyDown={(e) => {
+        if (
+          e.key !== 'Enter' ||
+          e.nativeEvent.isComposing ||
+          e.nativeEvent.keyCode === 229 ||
+          e.shiftKey ||
+          e.altKey ||
+          e.repeat
+        )
+          return
+        if (config?.sendKey === 'enter' ? !e.metaKey && !e.ctrlKey : e.ctrlKey || e.metaKey) send(e)
+      }}
+    />
+  )
+  const drafts = <AnnotationDrafts {...{ feed, notes, edit }} />
   const chat = (
     <section className="conversation" inert={overlay}>
       <div className="chat-head">
         <button className="icon" aria-label="切换角色列表" onClick={toggle}>
           <PanelLeft />
         </button>
-        {all ? <Users /> : <Face r={role} />}
+        {!floating && (all ? <Users /> : <Face r={role} />)}
         <div>
           <h2>
-            {editableRole ? (
+            {floating ? (
+              floating.title
+            ) : editableRole ? (
               <button
                 className="chat-edit-role"
                 type="button"
@@ -503,7 +548,7 @@ function Conversation({
             )}
           </h2>
           <small>
-            {roleState} · {all ? '当前任务团队' : role.model || 'Codex 默认'}
+            {roleState} · {all ? '当前任务团队' : agentLabel(role)}
           </small>
         </div>
         {active && (
@@ -614,7 +659,9 @@ function Conversation({
               )}
             </div>
           )}
-          {session && !j.study && <Records org={o.id} job={j.id} actor={actor} />}
+          {session && supports(session, 'history') && !j.study && (
+            <Records key={j.id + actor} agent={session.agent} org={o.id} job={j.id} actor={actor} />
+          )}
           {all &&
             current?.live
               ?.filter(includes)
@@ -636,9 +683,16 @@ function Conversation({
                 <p data-response={m.boundary.id + ':goal'} data-turn={m.boundary.id}>
                   {m.boundary.goal}
                 </p>
-                {m.boundary.sessions?.some((x) => x.actor === actor) && !m.boundary.study && (
-                  <Records org={o.id} job={m.boundary.id} actor={actor} />
-                )}
+                {m.boundary.sessions?.some((x) => x.actor === actor && supports(x, 'history')) &&
+                  !m.boundary.study && (
+                    <Records
+                      key={actor}
+                      agent={m.boundary.sessions.find((x) => x.actor === actor)?.agent}
+                      org={o.id}
+                      job={m.boundary.id}
+                      actor={actor}
+                    />
+                  )}
               </details>
             ) : m.kind ? (
               <React.Fragment key={m.id}>
@@ -760,8 +814,8 @@ function Conversation({
                       {m.historySources?.map((ref) => (
                         <div key={ref.thread + ':' + ref.turn}>
                           <small title={ref.turn}>
-                            依据 · {ref.title} · {ref.at ? fmt(ref.at) + ' · ' : ''}轮次{' '}
-                            {String(ref.turn).slice(-8)}
+                            依据 · {agentName(sourceAgent(ref.thread))} · {ref.title} ·{' '}
+                            {ref.at ? fmt(ref.at) + ' · ' : ''}轮次 {String(ref.turn).slice(-8)}
                           </small>
                         </div>
                       ))}
@@ -919,71 +973,52 @@ function Conversation({
       </div>
       <div className="chat-bottom">
         <div className="chat-width question-dock" ref={dock} />
-        <form className="chat-width" onSubmit={send} {...uploads.handlers}>
-          {uploads.chips}
-          <AnnotationDrafts {...{ feed, notes, edit }} />
-          <textarea
-            ref={composer}
-            rows={3}
-            maxLength={4000}
-            aria-label="消息内容"
-            placeholder={
-              group
-                ? '向所选成员提问或说明要求…'
-                : all
-                  ? '向' + chief.title + '说明你的要求、问题或最新决定…'
-                  : '发消息给' + role.title + '…'
-            }
-            value={text}
-            disabled={busy || (all && !canDirect)}
-            onChange={(e) => write(e.target.value)}
-            onKeyDown={(e) => {
-              if (
-                e.key !== 'Enter' ||
-                e.nativeEvent.isComposing ||
-                e.nativeEvent.keyCode === 229 ||
-                e.shiftKey ||
-                e.altKey ||
-                e.repeat
-              )
-                return
-              if (config?.sendKey === 'enter' ? !e.metaKey && !e.ctrlKey : e.ctrlKey || e.metaKey) send(e)
-            }}
-          />
-          <div className="between">
-            <div className="chat-tools">
-              {uploads.button}
-              <SendKey {...{ config, act }} />
-            </div>
-            <div className="inline">
-              {canDirect && (!all || group) && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={disabled || (!text.trim() && !notes.length)}
-                  onClick={(e) => send(e, true)}
-                >
-                  立即下发
+        {!floating && (
+          <form className="chat-width" onSubmit={send} {...uploads.handlers}>
+            {uploads.chips}
+            {drafts}
+            {writer}
+            <div className="between">
+              <div className="chat-tools">
+                {uploads.button}
+                <SendKey {...{ config, act }} />
+              </div>
+              <div className="inline">
+                {canDirect &&
+                  supports(role, 'steer') &&
+                  (!group || group.every((id) => supports(roles.get(id) || {}, 'steer'))) &&
+                  (!all || group) && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={disabled || (!text.trim() && !notes.length)}
+                      onClick={(e) => send(e, true)}
+                    >
+                      立即下发
+                    </button>
+                  )}
+                <button className="btn primary" disabled={disabled}>
+                  <Send />
+                  {group
+                    ? '发送给 ' + group.length + ' 人'
+                    : all
+                      ? thinking
+                        ? '正在研判…'
+                        : '发给' + chief.title
+                      : '发送'}
                 </button>
-              )}
-              <button className="btn primary" disabled={disabled}>
-                <Send />
-                {group
-                  ? '发送给 ' + group.length + ' 人'
-                  : all
-                    ? thinking
-                      ? '正在研判…'
-                      : '发给' + chief.title
-                    : '发送'}
-              </button>
+              </div>
             </div>
-          </div>
-        </form>
+          </form>
+        )}
       </div>
     </section>
   )
   return (
     <div className="chat-stage" ref={stageRef}>
+      {floating && (
+        <FloatBar {...floating} {...{ role, uploads, writer, drafts, send, disabled, online }} />
+      )}
       {chat}
       {panel && (
         <Workspace
@@ -1018,6 +1053,9 @@ function Conversation({
 }
 
 export function Dialogue({
+  mode = 'main',
+  mini,
+  count = 0,
   requests = [],
   config,
   o,
@@ -1028,6 +1066,7 @@ export function Dialogue({
   initial,
   open,
   setDock,
+  nav,
 }) {
   const [panel, setPanel] = useState(null)
   const fileDrafts = useRef(new Map())
@@ -1042,6 +1081,20 @@ export function Dialogue({
   })
   const shown = (row) => showAuto || !row.automatic
   const choices = rowsByTime.filter(shown)
+  const [recent, setRecent] = useState(() => !!desktop && !!choices.length)
+  useEffect(() => {
+    if (!desktop) return
+    return desktop.onCommand((cmd) => {
+      if (cmd.mode && cmd.mode !== 'main') setPanel(null)
+      if (cmd.mode === 'main') expand(innerWidth > 720)
+      if (cmd.page === 'new') {
+        setRecent(false)
+        select(crypto.randomUUID(), o.roles[0].id)
+      }
+      if (cmd.job && cmd.org === o.id) select(cmd.job, cmd.actor)
+    })
+  }, [o, jobs])
+
   const last =
     choices.find((x) => x.job?.status === 'running' && !x.job.outcome) ||
     choices.find((x) => x.job?.status === 'queued') ||
@@ -1089,6 +1142,8 @@ export function Dialogue({
     ...path.flatMap((x) => x.dialogue || []),
   ]
   function select(id, actorId, entry) {
+    if (mode === 'tree' && !entry) desktop.mode('chat')
+    if (mode === 'tree' && entry) desktop.mode('main')
     locate(entry ? { ...entry } : null)
     const task = jobs.find((x) => x.id === id)
     setScope(id)
@@ -1103,7 +1158,7 @@ export function Dialogue({
     )
     if (innerWidth <= 720) expand(false)
   }
-  const roles = new Map((j?.snapshot || o.roles).map((r) => [r.id, r]))
+  const roles = new Map((j?.snapshot || o.roles).map((r) => [r.id, conversationRole(o, j, r.id)]))
   const participants = new Set()
   for (const entry of [
     ...path.flatMap((t) => [...(t.live || []), ...(t.sessions || []), ...t.steps]),
@@ -1112,7 +1167,13 @@ export function Dialogue({
     if (!entry.actor) continue
     participants.add(entry.actor)
     if (!roles.has(entry.actor) && j)
-      roles.set(entry.actor, { id: entry.actor, title: entry.role, face: 0, model: entry.model })
+      roles.set(entry.actor, {
+        id: entry.actor,
+        title: entry.role,
+        face: 0,
+        agent: entry.agent,
+        model: entry.model,
+      })
   }
   function status(id) {
     const live = j?.live?.find((r) => r.actor === id)
@@ -1156,6 +1217,7 @@ export function Dialogue({
       return
     }
     setBatch(null)
+    if (mode === 'tree') desktop.mode('chat')
     pick(id)
     if (innerWidth <= 720) expand(false)
   }
@@ -1172,25 +1234,52 @@ export function Dialogue({
   const done = (id) => {
     if (id === groupId) clearScope()
   }
+  function tree(byTime) {
+    if (mode === 'tree' && byTime === recent) return desktop.mode('float')
+    setRecent(byTime)
+    search('')
+    desktop.mode('tree')
+  }
+  const side = mode === 'main' ? show : mode === 'tree'
   return (
-    <main className={'dialogue' + (show ? ' expanded' : '')}>
-      {show && (
+    <main className={'dialogue' + (side ? ' expanded' : '')}>
+      {side && (
         <aside className="chat-side">
           <div className="between">
             <h3>
               <MessagesSquare />
               角色对话
             </h3>
-            <button className="icon" aria-label="收起角色列表" onClick={() => expand(false)}>
+            <button
+              className="icon"
+              aria-label="收起角色列表"
+              onClick={() => (mode === 'tree' ? desktop.mode('float') : expand(false))}
+            >
               <PanelLeft />
             </button>
           </div>
           <div className="chat-start">
-            <button className="btn" onClick={() => select(crypto.randomUUID())}>
+            <button
+              className="btn"
+              onClick={() => {
+                setRecent(false)
+                select(crypto.randomUUID())
+              }}
+            >
               <MessageSquarePlus />
               新对话
             </button>
           </div>
+          {desktop && (
+            <div className="desk-tabs">
+              <button aria-pressed={recent} onClick={() => setRecent(true)}>
+                最近对话
+              </button>
+              <button aria-pressed={!recent} onClick={() => setRecent(false)}>
+                按角色
+              </button>
+            </div>
+          )}
           <div className="history-label">
             <span>任务与对话</span>
             <button
@@ -1203,13 +1292,15 @@ export function Dialogue({
               查看全部
             </button>
           </div>
-          <div className="history-picker">
-            <HistoryPicker
-              rows={records.filter(shown)}
-              org={o.id}
-              {...{ scope, selected, observe, act, done, select }}
-            />
-          </div>
+          {!recent && (
+            <div className="history-picker">
+              <HistoryPicker
+                rows={records.filter(shown)}
+                org={o.id}
+                {...{ scope, selected, observe, act, done, select }}
+              />
+            </div>
+          )}
           {browser && (
             <HistoryBrowser
               scope={groupId}
@@ -1229,97 +1320,137 @@ export function Dialogue({
               close={() => browse(false)}
             />
           )}
-          <input
-            aria-label="搜索对话角色"
-            placeholder="搜索角色"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          {j && (
-            <div className="chat-target">
+          {recent ? (
+            <Recent
+              rows={records.filter(shown)}
+              {...{ o, groupId, select, observe, act, done, status, current }}
+            />
+          ) : (
+            <>
+              <input
+                aria-label="搜索对话角色"
+                placeholder="搜索角色"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+              {j && (
+                <div className="chat-target">
+                  <button
+                    className="chat-team"
+                    aria-pressed={current === team}
+                    aria-label="全体成员"
+                    onClick={() => choose(team.id)}
+                  >
+                    <Users />
+                    <span>
+                      全体成员<small>负责人指挥 · 团队讨论</small>
+                    </span>
+                  </button>
+                  {(group || canReceive(j, current === team ? o.roles[0].id : current.id)) && (
+                    <button
+                      className="textlink"
+                      onClick={() => setBatch(group ? null : { job: j.id, ids: [] })}
+                    >
+                      {group ? '退出多选' : '多选'}
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="chat-roles">
+                {rows.map(({ role: r, depth, via, expandable, expanded }) => (
+                  <div
+                    className="chat-row"
+                    key={(via || 'direct') + r.id}
+                    style={{ paddingLeft: Math.min(depth, 5) * 13 }}
+                  >
+                    {expandable ? (
+                      <button
+                        className="chat-fold"
+                        aria-label={(expanded ? '收起' : '展开') + r.title + '的下属'}
+                        aria-expanded={expanded}
+                        disabled={!!query.trim()}
+                        onClick={() =>
+                          fold((prev) => {
+                            const f = new Set(prev)
+                            if (f.has(r.id)) f.delete(r.id)
+                            else f.add(r.id)
+                            return f
+                          })
+                        }
+                      >
+                        <ChevronRight />
+                      </button>
+                    ) : (
+                      <i />
+                    )}
+                    <button
+                      aria-label={r.title + (via ? '（项目管理）' : '')}
+                      aria-pressed={group ? group.includes(r.id) : current.id === r.id}
+                      disabled={!!group && !canReceive(j, r.id)}
+                      title={r.title}
+                      aria-describedby={'state-' + (via || 'direct') + '-' + r.id}
+                      onClick={() => choose(r.id)}
+                    >
+                      {group ? (
+                        <input
+                          type="checkbox"
+                          tabIndex={-1}
+                          readOnly
+                          checked={group.includes(r.id)}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Face r={r} size={31} />
+                      )}
+                      <span className="role-name">
+                        {r.title}
+                        <small>{via ? '项目管理' : r.rank ? r.rank + ' 级' : '历史角色'}</small>
+                      </span>
+                      <span className="role-indicator" id={'state-' + (via || 'direct') + '-' + r.id}>
+                        {status(r.id)}
+                      </span>
+                    </button>
+                  </div>
+                ))}
+                {!rows.length && <p>没有匹配的角色</p>}
+              </div>
+            </>
+          )}
+          {desktop && (
+            <div className="desk-foot">
               <button
-                className="chat-team"
-                aria-pressed={current === team}
-                aria-label="全体成员"
-                onClick={() => choose(team.id)}
+                onClick={() => {
+                  desktop.mode('main')
+                  nav('office')
+                }}
+                aria-label="前往 CEO 办公室"
               >
-                <Users />
-                <span>
-                  全体成员<small>负责人指挥 · 团队讨论</small>
-                </span>
+                CEO 办公室
               </button>
-              {(group || canReceive(j, current === team ? o.roles[0].id : current.id)) && (
+              {mode === 'tree' ? (
                 <button
                   className="textlink"
-                  onClick={() => setBatch(group ? null : { job: j.id, ids: [] })}
+                  onClick={() => {
+                    desktop.mode('main')
+                    nav('office')
+                  }}
                 >
-                  {group ? '退出多选' : '多选'}
+                  {count} 项待决策
+                </button>
+              ) : (
+                <button className="textlink" onClick={() => desktop.mode('float')}>
+                  悬浮窗
                 </button>
               )}
             </div>
           )}
-          <div className="chat-roles">
-            {rows.map(({ role: r, depth, via, expandable, expanded }) => (
-              <div
-                className="chat-row"
-                key={(via || 'direct') + r.id}
-                style={{ paddingLeft: Math.min(depth, 5) * 13 }}
-              >
-                {expandable ? (
-                  <button
-                    className="chat-fold"
-                    aria-label={(expanded ? '收起' : '展开') + r.title + '的下属'}
-                    aria-expanded={expanded}
-                    disabled={!!query.trim()}
-                    onClick={() =>
-                      fold((prev) => {
-                        const f = new Set(prev)
-                        if (f.has(r.id)) f.delete(r.id)
-                        else f.add(r.id)
-                        return f
-                      })
-                    }
-                  >
-                    <ChevronRight />
-                  </button>
-                ) : (
-                  <i />
-                )}
-                <button
-                  aria-label={r.title + (via ? '（项目管理）' : '')}
-                  aria-pressed={group ? group.includes(r.id) : current.id === r.id}
-                  disabled={!!group && !canReceive(j, r.id)}
-                  title={r.title}
-                  aria-describedby={'state-' + (via || 'direct') + '-' + r.id}
-                  onClick={() => choose(r.id)}
-                >
-                  {group ? (
-                    <input
-                      type="checkbox"
-                      tabIndex={-1}
-                      readOnly
-                      checked={group.includes(r.id)}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Face r={r} size={31} />
-                  )}
-                  <span className="role-name">
-                    {r.title}
-                    <small>{via ? '项目管理' : r.rank ? r.rank + ' 级' : '历史角色'}</small>
-                  </span>
-                  <span className="role-indicator" id={'state-' + (via || 'direct') + '-' + r.id}>
-                    {status(r.id)}
-                  </span>
-                </button>
-              </div>
-            ))}
-            {!rows.length && <p>没有匹配的角色</p>}
-          </div>
         </aside>
       )}
       <AttachmentScope org={o.id} job={j?.id}>
         <Conversation
+          floating={
+            mode !== 'main' ? { mode, mini, count, recent, tree, title: selected?.title || '新对话' } : null
+          }
           setDock={setDock}
           titles={titles}
           fileDrafts={fileDrafts}
@@ -1343,6 +1474,7 @@ export function Dialogue({
             config,
             panel,
             setPanel: (next) => {
+              if (next && mode !== 'main') desktop.mode('main')
               if (!next && innerWidth <= 720) expand(false)
               setPanel(next)
             },
@@ -1351,7 +1483,7 @@ export function Dialogue({
             act,
             online,
             select,
-            toggle: () => expand(!show),
+            toggle: () => (mode === 'main' ? expand(!show) : tree(false)),
           }}
         />
       </AttachmentScope>

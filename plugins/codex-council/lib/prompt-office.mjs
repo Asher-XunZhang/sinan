@@ -1,3 +1,4 @@
+import { binding, supports } from './agents.mjs'
 import { comparePrompts } from './prompt-checks.mjs'
 import { uid } from './templates.mjs'
 import { validateModel } from './blueprint.mjs'
@@ -23,14 +24,22 @@ export function promptEditor(o) {
 export function assignEditor(o, a, models) {
   const p = (o.promptOffice ??= { generation: 0, active: 0, versions: [] })
   if (a.editor === 'specialist') {
-    const model = a.model ?? models[0]?.name ?? ''
+    const model = a.model ?? (!supports(a, 'model') ? '' : (models[0]?.name ?? ''))
     const effort =
       a.effort ?? (models.find((m) => m.name === model)?.levels.includes('medium') ? 'medium' : '')
     validateModel(model, effort, models)
     const title = (typeof a.title === 'string' ? a.title : editorNames[o.template]).trim()
     if (!title || title.length > 32 || o.roles.some((r) => r.title === title))
       throw Error('请为独立岗位填写不重复的名称，最多 32 个字符。')
-    p.specialist = { id: p.specialist?.id || uid(), title, duty: editorDuty, model, effort, face: 7 }
+    p.specialist = {
+      id: p.specialist?.id || uid(),
+      title,
+      duty: editorDuty,
+      ...binding({ agent: a.agent, model, effort }),
+      model,
+      effort,
+      face: 7,
+    }
     p.editor = p.specialist.id
   } else {
     if (a.editor !== '' && !o.roles.some((r) => r.id === a.editor)) throw Error('所选提示词维护人不存在。')
@@ -224,6 +233,7 @@ export function optimizer(db, cwd, invoke, log) {
       return (
         org?.promptOffice?.run?.id === id &&
         now?.id === editor.id &&
+        now.agent === editor.agent &&
         now.model === editor.model &&
         now.effort === editor.effort
       )
@@ -275,6 +285,7 @@ export function optimizer(db, cwd, invoke, log) {
         const info = {
           at: Date.now(),
           editor: editor.title,
+          ...binding(editor),
           model: editor.model,
           metrics,
           from: q.active,

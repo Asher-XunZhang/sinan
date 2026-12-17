@@ -186,6 +186,7 @@ export const focus = {
   respond: '核对工作范围、提出替代分工和判断能否共用交付',
   arbitrate: '分歧的证据、对进度的影响与裁决依据',
   dispatch: '任务切分、匹配岗位、先后顺序和等待成本',
+  reviewPlan: '按任务风险、独立性和实际验证记录选择复核人',
   delegate: '保留还是转交及交接质量',
   mentor: '指导是否让执行人避开具体错误',
   peer: '依赖、接口和协作边界',
@@ -240,7 +241,7 @@ function followUp(s, j, step) {
       讨论耗时毫秒: meeting?.ended ? meeting.ended - meeting.at : undefined,
       送达确认: receipts.filter((m) => m.status === 'sent').length,
       未确认: receipts.filter((m) => m.status === 'unknown').length,
-      后续返工: j.steps.some((x) => x.phase === 'work' && x.attempt === 2),
+      后续返工: j.steps.some((x) => x.phase === 'work' && x.attempt > 1),
     })
   }
   if (j.kind === 'audit') {
@@ -314,9 +315,12 @@ function eligibleStep(j, step) {
     return false
   return !(
     step.phase === 'work' &&
-    step.attempt === 1 &&
     j.steps.some(
-      (x) => x.phase === 'work' && x.actor === step.actor && x.branch === step.branch && x.attempt === 2,
+      (x) =>
+        x.phase === 'work' &&
+        x.actor === step.actor &&
+        x.branch === step.branch &&
+        x.attempt > step.attempt,
     )
   )
 }
@@ -350,16 +354,16 @@ export function reflectionGroups(s, j, status) {
       ...(step.acceptedTogether ? { 同轮验收: step.acceptedTogether } : {}),
       used: step.usedMethod?.id || '',
       offered: step.offered,
-      rework: step.phase === 'work' && step.attempt === 2,
+      rework: step.phase === 'work' && step.attempt > 1,
       correction:
-        step.phase === 'work' && step.attempt === 2
+        step.phase === 'work' && step.attempt > 1
           ? text(
               j.steps.find(
                 (x) =>
                   x.phase === 'review' &&
                   x.subject === step.actor &&
                   x.branch === step.branch &&
-                  x.attempt === 1 &&
+                  x.attempt === step.attempt - 1 &&
                   x.returnForCorrection,
               )?.summary,
               420,
@@ -390,7 +394,7 @@ export function routineReflections(s, j, status) {
   if (
     !o ||
     o.rev !== j.revision ||
-    j.steps.some((x) => x.status !== 'done' || x.attempt === 2 || x.returnForCorrection)
+    j.steps.some((x) => x.status !== 'done' || x.attempt > 1 || x.returnForCorrection)
   )
     return eligible
   const work = j.steps.filter((x) => x.phase === 'work')
@@ -679,7 +683,8 @@ export function learn(s, j) {
       feedback,
       tokens: step.tokens,
       blockedBy: external ? blockers[0].blockedBy : step.blockedBy,
-      rework: step.phase === 'work' && step.attempt === 2,
+      rework: step.phase === 'work' && step.attempt > 1,
+      ...(step.agent ? { agent: step.agent } : {}),
       model: step.model,
       offered: step.offered?.length || 0,
       memoryChars: step.memoryChars,
@@ -717,7 +722,7 @@ export function learn(s, j) {
         const key = r.id + '/' + reused.id
         // Passing the task alone cannot validate its division of work.
         const corrected =
-          route && j.steps.some((x) => sameLine(step, x) && x.phase === 'work' && x.attempt === 2)
+          route && j.steps.some((x) => sameLine(step, x) && x.phase === 'work' && x.attempt > 1)
         const reviewed =
           route &&
           j.steps.some(
@@ -731,7 +736,7 @@ export function learn(s, j) {
           (step.phase !== 'work' || review?.status === 'done') &&
           (!coordination ||
             ((!meeting || ['confirmed', 'resolved'].includes(meeting.status)) &&
-              !j.steps.some((x) => x.phase === 'work' && x.attempt === 2) &&
+              !j.steps.some((x) => x.phase === 'work' && x.attempt > 1) &&
               j.steps.some((x) => x.phase === 'work' && x.at >= step.at && x.status === 'done') &&
               !j.dialogue?.some((m) => m.broadcast === step.request && m.status === 'unknown')))
         const grade =

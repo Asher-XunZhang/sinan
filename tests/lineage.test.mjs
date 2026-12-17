@@ -283,3 +283,72 @@ test('a confirmed interrupted tip resumes with a single model notice; strict rec
     }
   }
 })
+
+test('Codex → dsh → Codex resumes only this role and brings the intervening evidence', async () => {
+  const { state, first, middle, last, session } = fixture()
+  for (const job of [first, middle, last]) job.sessionScope = 'same-rights'
+  middle.snapshot = [{ id: 'two', agent: 'dsh' }]
+  middle.contextKey = 'dsh'
+  middle.sessions = [{ ...session, agent: 'dsh', threadId: 'deep', turns: 1, turnIds: ['d1'] }]
+  middle.steps.push({
+    phase: 'work',
+    status: 'blocked',
+    actor: 'two',
+    summary: 'migrated in dsh',
+    evidence: { source: 'abc123', verified: '12 tests', gaps: 'pending GPU' },
+  })
+  middle.dialogue = [
+    { actor: 'one', text: 'private-one', status: 'answered' },
+    { actor: 'two', text: 'hold deployment', status: 'answered' },
+  ]
+  assert.equal(previousSession(state, middle, 'two'), undefined)
+  assert.match(JSON.stringify(roleTrail(state, middle, 'two')), /role two result/)
+  const handoff = previousSession(state, last, 'two')
+  assert.equal(handoff.source, first.id)
+  let received
+  const server = {
+    async rpc(method, params) {
+      assert.notEqual(method, 'thread/start')
+      assert.equal(params.threadId, 'tf')
+      if (method === 'thread/turns/list') return { data: [{ id: 't2', status: 'completed' }] }
+      return { thread: { id: 'tf' } }
+    },
+    async turn(p, _, start) {
+      received = p.input[0].text
+      start('t3')
+      return {}
+    },
+    async close() {},
+  }
+  const signal = AbortSignal.timeout(4000)
+  const pool = taskSessions(
+    last,
+    last.directory,
+    undefined,
+    () => server,
+    signal,
+    undefined,
+    undefined,
+    (actor) => ({
+      root: 'A',
+      sources: [],
+      previous: handoff,
+      trail: roleTrail(state, last, actor),
+      messages: roleTrail(state, last, actor, handoff.source),
+    }),
+  )
+  try {
+    await pool.run({ role: { id: 'two' }, prompt: 'continue', cwd: last.directory }, signal)
+  } finally {
+    await pool.close()
+  }
+  for (const fragment of ['migrated in dsh', 'abc123', '12 tests', 'pending GPU', 'hold deployment'])
+    assert.ok(received.includes(fragment))
+  assert.doesNotMatch(received, /private-one|unrelated|role two result|confidential/)
+  assert.equal(previousSession(state, { ...last, requireThread: 'two' }, 'two'), undefined)
+  middle.sessions[0].sources = ['revoked']
+  assert.equal(previousSession(state, last, 'two'), undefined)
+  middle.sessions[0].sources = []
+  middle.sessionScope = 'other'
+  assert.equal(previousSession(state, last, 'two'), undefined)
+})

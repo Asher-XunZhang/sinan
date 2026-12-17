@@ -17,7 +17,7 @@ description: 在司南 Sinan 中通过 CEO 安排长期项目、查询汇报、�
 
 ```json
 {"type":"createOrg","template":"company","name":"文档组"}
-{"type":"project","org":"ORG","rev":1,"name":"手册","directory":"/absolute/path","goal":"检查文档中的失效链接","owner":"auto","review":"parent","interval":0,"write":false}
+{"type":"project","org":"ORG","rev":1,"name":"手册","directory":"/absolute/path","goal":"检查文档中的失效链接","owner":"auto","review":"adaptive","interval":0,"write":false}
 {"type":"run","org":"ORG","rev":2,"id":"PROJECT","goal":"核对安装文档，给出可复现的结论"}
 {"type":"audit","org":"ORG","rev":2,"goal":"结合近期任务决定组织结构和同岗人数"}
 {"type":"policy","org":"ORG","rev":2,"mode":"suggest","every":5}
@@ -40,7 +40,7 @@ description: 在司南 Sinan 中通过 CEO 安排长期项目、查询汇报、�
 - 查看 `learning` 时分开报告新增候选、实际复用、返工、环境限制和版本回退。一次复用不能证明提速。`avoid` 说明方法不适用的情形。
 
 - 保留唯一直属上级，跨部门管理使用 `link`。类型有 `manage`、`delegate`、`mentor`、`peer`、`review`、`audit`。方向为发起者到受益者，平级协作双向。可指定项目 ID 和毫秒时间戳 `until`。移除用 `unlink` 加关系 ID。
-- 新项目默认 `owner: "auto"`，不指定 `manager` 或执行人。负责人沿直属线、项目管理线和授权委派线协调工作。技术复核另行进行。优先级 `priority` 取 0、1、2，手动任务可指定 `deadline` 和 `blocking`。
+- 新项目默认 `owner: "auto"`，不指定 `manager` 或执行人。负责人沿直属线、项目管理线和授权委派线协调工作。新项目使用 `review: "adaptive"` 由组织按每项交付安排独立复核，保留原有必审与审计。用户指定的复核方式优先，旧项目沿用原设置。优先级 `priority` 取 0、1、2，手动任务可指定 `deadline` 和 `blocking`。
 - 多位负责人同时向同一人派工时，先查看任务的 `conflicts`。各方可以合并交付、商定先后或在授权内改派。有分歧时由最近的共同上级裁决。区分原始派工意向、协商结果和实际执行记录。协商本身不会改动组织架构。
 - 同一任务内每个岗位复用自己的会话。汇报后，按验收结果更新记录或在原会话内复盘，然后归档。新任务按需读取经验。查看 `learning.tokens` 时同时看返工、是否独立复核和 `learning.local` 省去的复盘调用。界面简报由 `humanizer-zh` 单独润色，核对结论以原始证据为准。
 - 每位参与者在自己的岗位和阶段复盘，查看本人手册的 `methods` 和 `history` 判断修订、反馈和实际复用情况。避免把参与次数当成能力提升的证明。

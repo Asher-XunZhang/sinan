@@ -26,6 +26,33 @@ export function routineWork(s, o, j) {
     if (!(step.phase === 'work' ? step.evidence : step.checks)?.verified) continue
     found.set(step.actor, { actor: step.actor, role: step.role, evidence: step.routine })
   }
+  if (j.review === 'adaptive') {
+    for (const gap of j.reviewShortages || [])
+      found.set('gap:' + gap.actor, { ...gap, kind: 'reviewGap', missing: true })
+    for (const task of j.steps) {
+      if (
+        task.phase !== 'work' ||
+        !task.reviewPlan?.gap ||
+        !j.steps.some(
+          (check) =>
+            check.phase === 'review' &&
+            check.actor === task.reviewPlan.reviewer &&
+            check.branch === task.branch &&
+            check.subject === task.actor &&
+            check.attempt === task.attempt &&
+            check.checks?.verified,
+        )
+      )
+        continue
+      found.set('gap:' + task.actor, {
+        kind: 'reviewGap',
+        actor: task.actor,
+        role: task.role,
+        evidence: task.reviewPlan.gap,
+        reviewer: task.reviewPlan.reviewer,
+      })
+    }
+  }
   const prior = s.jobs.filter(
     (x) =>
       x.org === o.id &&
@@ -36,7 +63,9 @@ export function routineWork(s, o, j) {
       x.reviewCheck.revision === j.revision,
   )
   return [...found.values()].map((x) => {
-    const previous = prior.find((job) => job.reviewCheck.routine?.some((r) => r.actor === x.actor))
+    const previous = prior.find((job) =>
+      job.reviewCheck.routine?.some((r) => r.actor === x.actor && r.kind === x.kind),
+    )
     return previous ? { ...x, previous: previous.id } : x
   })
 }

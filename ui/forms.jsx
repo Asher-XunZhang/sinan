@@ -1,3 +1,6 @@
+import { sourceLabel } from './agent-picker'
+import { supports, agentName } from '../plugins/codex-council/lib/agents.mjs'
+import { AgentPicker } from './agent-picker'
 import { Picker, ModelInput } from './picker'
 import { Settings } from './settings'
 import { Copy } from './briefs'
@@ -51,7 +54,7 @@ export function Forms({
           goal: '',
           owner: 'auto',
           priority: 1,
-          review: 'parent',
+          review: 'adaptive',
           interval: 0,
           write: false,
           network: 'inherit',
@@ -133,7 +136,15 @@ export function Forms({
     )
   }
   if (type === 'settings') return <Settings {...{ o, state, jobs, projects, open, act, notify, close }} />
-  if (type === 'study') return <Study initial={data.previous} {...{ o, act, projects, navigate, close }} />
+  if (type === 'study')
+    return (
+      <Study
+        authorize={data.authorize}
+        source={data.source}
+        initial={data.previous}
+        {...{ o, act, projects, navigate, close }}
+      />
+    )
   if (browsing)
     return (
       <DirectoryPicker
@@ -232,7 +243,8 @@ export function Forms({
               )}
               {m.reference && (
                 <small title={m.reference.turn}>
-                  来自「{m.reference.title}」 · {String(m.reference.turn).slice(-8)}
+                  {sourceLabel(m.reference.thread)} · 来自「{m.reference.title}」 ·{' '}
+                  {String(m.reference.turn).slice(-8)}
                 </small>
               )}
               <p>
@@ -373,6 +385,7 @@ export function Forms({
             type: 'executiveModel',
             id: data.id,
             title: d.title,
+            agent: d.agent,
             model: d.model,
             effort: d.effort,
             canManageRules: d.canManageRules,
@@ -417,25 +430,28 @@ export function Forms({
                   ([id]) => id !== d.id && (!edit || o.roles.find((r) => r.id === id).rank < data.rank),
                 ),
               )}
-            <div className="twocol">
-              <label>
-                模型 ID
-                <ModelInput
-                  models={models}
-                  placeholder="Codex 默认"
-                  value={d.model}
-                  onChange={(model) => {
-                    const info = models.find((x) => x.name === model)
-                    set({ ...d, model, effort: info && !info.levels.includes(d.effort) ? '' : d.effort })
-                  }}
-                />
-              </label>
-              {select(
-                'effort',
-                '推理档位',
-                ['', ...levels].map((x) => [x, level[x] || x]),
-              )}
-            </div>
+            <AgentPicker agent={d.agent} onChange={(patch) => set({ ...d, ...patch })} />
+            {supports(d, 'model') && (
+              <div className="twocol">
+                <label>
+                  模型 ID
+                  <ModelInput
+                    models={models}
+                    placeholder={agentName(d.agent) + ' 默认'}
+                    value={d.model}
+                    onChange={(model) => {
+                      const info = models.find((x) => x.name === model)
+                      set({ ...d, model, effort: info && !info.levels.includes(d.effort) ? '' : d.effort })
+                    }}
+                  />
+                </label>
+                {select(
+                  'effort',
+                  '推理档位',
+                  ['', ...levels].map((x) => [x, level[x] || x]),
+                )}
+              </div>
+            )}
             <RoleOptions role={d} update={setOne} />
           </>
         )}
@@ -457,7 +473,7 @@ export function Forms({
                       manager: binding?.manager || null,
                       priority: binding?.priority ?? 1,
                       owner: binding?.owner || 'auto',
-                      review: binding?.review || 'parent',
+                      review: binding?.review || 'adaptive',
                       shared: binding?.shared ?? true,
                       members: undefined,
                     })
@@ -511,12 +527,18 @@ export function Forms({
                 ],
                 Number,
               )}
-              {select('review', '技术复核人', [
+              {select('review', '技术复核', [
+                ['adaptive', '由组织按任务安排'],
                 ['parent', '执行人的直属上级'],
                 ['none', '仅按关系复核'],
                 ...roles.filter(([id]) => id !== d.manager && id !== d.owner),
               ])}
             </div>
+            {d.review === 'adaptive' && (
+              <p>
+                负责人按交付内容选择独立复核人，上级把关。保留必审和审计。直接指派时可能增加一次只读选人，最多返工两次。持续缺人会纳入组织复盘。
+              </p>
+            )}
             {select(
               'interval',
               '定期维护',

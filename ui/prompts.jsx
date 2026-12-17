@@ -1,3 +1,5 @@
+import { supports, agentName } from '../plugins/codex-council/lib/agents.mjs'
+import { AgentPicker } from './agent-picker'
 import React, { useState } from 'react'
 import { Settings2, RotateCcw, Sparkles } from 'lucide-react'
 import { Modal, Face, fmt, level, phases } from './common'
@@ -52,6 +54,7 @@ function Editor({ o, p, models, save, busy, cancel }) {
   const who = p.specialist
   const [editor, select] = useState(o.roles.some((r) => r.id === p.editor) ? p.editor : 'specialist')
   const [title, rename] = useState(who?.title || editorNames[o.template])
+  const [agent, setAgent] = useState(who?.agent)
   const [model, choose] = useState(who?.model ?? models[0]?.name ?? '')
   const levels = models.find((m) => m.name === model)?.levels || Object.keys(level).filter(Boolean)
   const [effort, setLevel] = useState(who?.effort ?? (levels.includes('medium') ? 'medium' : ''))
@@ -60,7 +63,7 @@ function Editor({ o, p, models, save, busy, cancel }) {
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        save({ type: 'assignEditor', editor, auto, title, model, effort })
+        save({ type: 'assignEditor', agent, editor, auto, title, model, effort })
       }}
     >
       <label>
@@ -81,29 +84,39 @@ function Editor({ o, p, models, save, busy, cancel }) {
             岗位名称
             <input required maxLength={32} value={title} onChange={(e) => rename(e.target.value)} />
           </label>
-          <div className="twocol">
-            <label>
-              模型 ID
-              <ModelInput
-                placeholder="Codex 默认"
-                models={models}
-                value={model}
-                onChange={(v) => {
-                  choose(v)
-                  setLevel('')
-                }}
-              />
-            </label>
-            <label>
-              推理档位
-              <Picker
-                label="推理档位"
-                value={effort}
-                onChange={setLevel}
-                options={['', ...levels].map((v) => [v, level[v] || v])}
-              />
-            </label>
-          </div>
+          <AgentPicker
+            agent={agent}
+            onChange={(patch) => {
+              setAgent(patch.agent)
+              choose('')
+              setLevel('')
+            }}
+          />
+          {supports({ agent }, 'model') && (
+            <div className="twocol">
+              <label>
+                模型 ID
+                <ModelInput
+                  placeholder={agentName(agent) + ' 默认'}
+                  models={models}
+                  value={model}
+                  onChange={(v) => {
+                    choose(v)
+                    setLevel('')
+                  }}
+                />
+              </label>
+              <label>
+                推理档位
+                <Picker
+                  label="推理档位"
+                  value={effort}
+                  onChange={setLevel}
+                  options={['', ...levels].map((v) => [v, level[v] || v])}
+                />
+              </label>
+            </div>
+          )}
           <p>独立岗位不参与派工、对话和表决。{editorDuty}</p>
         </>
       ) : (

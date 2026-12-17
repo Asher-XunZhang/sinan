@@ -1921,6 +1921,153 @@ function split(...targets) {
     })),
   }
 }
+test('adaptive reviews let the lead choose the verifier, fix twice with feedback and sign off separately', async (t) => {
+  const h = harness(t)
+  const [chief, lead, , , tester, worker] = h.org().roles
+  h.update((s) => {
+    const qa = s.orgs[0].roles.find((r) => r.id === tester.id)
+    qa.title = '测试工程师'
+    qa.duty = '独立复核交付及回归测试'
+  })
+  const p = h.project({ owner: 'auto', review: 'adaptive', write: true })
+  const id = h.enqueue(p)
+  let runs = 0,
+    checks = 0
+  h.start(async ({ role, phase, write, outputSchema, prompt }) => {
+    if (phase === 'dispatch') {
+      assert.ok(outputSchema.properties.assignments.items.required.includes('reviewer'))
+      if (role.id === chief.id) return split({ ...lead, write: true })
+      assert.match(prompt, /测试工程师/)
+      return {
+        assignments: [
+          {
+            role: worker.id,
+            task: '按技术方案实现',
+            write: true,
+            after: [],
+            reviewer: tester.id,
+            reviewReason: '独立回归',
+            reviewGap: '',
+          },
+        ],
+      }
+    }
+    if (phase === 'work') {
+      assert.equal(role.id, worker.id)
+      assert.equal(write, true)
+      if (runs) assert.ok(prompt.includes('问题' + runs))
+      return {
+        ...done,
+        summary: '版本' + ++runs,
+        evidence: { source: 'v' + runs, verified: '本地提交', gaps: '' },
+      }
+    }
+    assert.equal(write, false)
+    if (phase === 'review') {
+      assert.equal(role.id, tester.id)
+      const needs = ++checks < 3
+      return {
+        status: needs ? 'blocked' : 'done',
+        summary: '问题' + checks,
+        blockedBy: needs ? 'delivery' : 'none',
+        returnForCorrection: needs,
+        checks: { mode: 'targeted', method: '回归', verified: '版本' + checks, gaps: '' },
+      }
+    }
+    assert.notEqual(phase, 'reviewPlan')
+    return done
+  })
+  await h.drain()
+  const job = h.state().jobs.find((x) => x.id === id)
+  assert.equal(job.status, 'done', job.message + JSON.stringify(job.steps.map((x) => [x.phase, x.summary])))
+  assert.equal(runs, 3)
+  assert.equal(checks, 3)
+  assert.equal(job.cooperation.delivered[0].reviewPlan.reason, '独立回归')
+  assert.equal(job.cooperation.reviewReturns, 2)
+  assert.equal(job.steps.find((x) => x.phase === 'accept').actor, lead.id)
+  assert.equal(job.steps.find((x) => x.phase === 'report').actor, chief.id)
+})
+test('repeated verification gaps can staff a new reviewer by ballot for the next execution', async (t) => {
+  const h = harness(t)
+  const [, lead, , , , worker] = h.org().roles
+  h.act({ type: 'policy', mode: 'auto', every: 12 })
+  const p = h.project({ owner: worker.id, review: 'adaptive' })
+  const hired = () => h.org().roles.find((r) => r.title === '质量专员')
+  h.start(async ({ phase, prompt }) => {
+    if (phase === 'reviewPlan') {
+      if (hired()) assert.match(prompt, /质量专员/)
+      return {
+        reviewer: hired()?.id || lead.id,
+        reviewReason: '验收覆盖',
+        reviewGap: hired() ? '' : '日常回归需要独立岗位',
+      }
+    }
+    if (phase === 'review')
+      return { ...done, checks: { mode: 'full', method: '回归', verified: '日志', gaps: '' } }
+    if (phase === 'propose') {
+      assert.match(prompt, /日常回归需要独立岗位/)
+      return {
+        keep: false,
+        reason: '补足回归能力',
+        roster: [
+          ...h.org().roles.slice(1),
+          { ...worker, id: 'new-verifier', title: '质量专员', duty: '负责独立验证', parent: lead.id },
+        ],
+        relations: [],
+        handoffs: [],
+      }
+    }
+    if (phase === 'vote') return { approve: true, reason: '通过' }
+    return done
+  })
+  h.enqueue(p)
+  await h.drain()
+  assert.ok(!hired())
+  h.enqueue(p)
+  await h.drain()
+  assert.ok(hired())
+  const id = h.enqueue(p)
+  await h.drain()
+  const job = h.state().jobs.find((j) => j.id === id)
+  assert.equal(job.status, 'done')
+  assert.equal(job.steps.find((x) => x.phase === 'review').actor, hired().id)
+})
+test('adaptive direct assignment rejects self-review before writing and keeps mandatory reviewers', async (t) => {
+  const h = harness(t)
+  const [, lead, , , tester, worker] = h.org().roles
+  const p = h.project({ owner: worker.id, review: 'adaptive', write: true })
+  const id = h.enqueue(p)
+  let bad = true,
+    writes = 0
+  h.start(async ({ phase, role, write }) => {
+    if (write) writes++
+    if (phase === 'reviewPlan') {
+      assert.equal(role.id, lead.id)
+      return { reviewer: bad ? worker.id : tester.id, reviewReason: '技术适配', reviewGap: '' }
+    }
+    if (phase === 'review')
+      return { ...done, checks: { mode: 'full', verified: '核验', method: '验证', gaps: '' } }
+    return done
+  })
+  await h.drain()
+  assert.equal(h.state().jobs.find((x) => x.id === id).status, 'blocked')
+  assert.equal(writes, 0)
+  bad = false
+  const good = h.enqueue(p)
+  await h.drain()
+  const job = h.state().jobs.find((x) => x.id === good)
+  assert.equal(job.status, 'done', job.message)
+  assert.equal(job.steps.find((x) => x.phase === 'review').actor, tester.id)
+  h.act({ type: 'link', source: lead.id, target: worker.id, kind: 'review' })
+  const required = h.enqueue(p)
+  await h.drain()
+  assert.ok(
+    h
+      .state()
+      .jobs.find((x) => x.id === required)
+      .steps.some((x) => x.phase === 'review' && x.actor === lead.id),
+  )
+})
 test('three managers across uneven branches negotiate a single lead before any work and all receive the result', async (t) => {
   const h = harness(t),
     [ceo, tech, ops, product, fe, , pm] = h.org().roles

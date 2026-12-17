@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, isAbsolute } from 'node:path'
 
 // npm's Windows shim needs a shell. Run its JS entry directly so paths and
 // arguments stay separate, including paths containing spaces or ampersands.
@@ -63,4 +63,18 @@ export function codexArgsFor(command, args) {
 export function spawnCodex(args, options) {
   const [file, argv] = codexArgsFor(codexCommand(), args)
   return spawn(file, argv, { ...options, windowsHide: true })
+}
+
+export function agentCommand(id, env = process.env) {
+  if (!['codex', 'dsh'].includes(id)) return
+  const windows = process.platform === 'win32'
+  const name = id === 'codex' ? codexCommand(env) : env.COUNCIL_DSH || (windows ? 'dsh.exe' : 'dsh')
+  const entries = (env.PATH || env.Path || '')
+    .split(delimiter)
+    .filter(Boolean)
+    .map((dir) => join(dir.replace(/^"|"$/g, ''), name))
+  if (process.platform === 'darwin' && id === 'dsh' && !env.COUNCIL_DSH)
+    entries.push('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh')
+  if (windows && name === 'codex') entries.unshift(...entries.map((p) => p + '.exe'))
+  return (isAbsolute(name) ? [name] : entries).find((p) => isAbsolute(p) && existsSync(p))
 }

@@ -1,14 +1,30 @@
 import { related } from './relations.mjs'
+import { reviewCandidates } from './review-routing.mjs'
 import { executionSteps } from './resumption.mjs'
 
 // Shared by every organization. Role editing, imports, and learned methods
 // cannot override the execution policy or the checklist frozen at claim.
 export const mandate =
   '以用户目标和可核验的交付为准，优先一次完成。先保证正确和必要复核，再缩短等待、节省 token。复用已有证据，按需协作，避免重复调用。不得以节省为由降低验收标准、扩大权限或忽略用户新指令。'
-export function requiredChecks(j, actor) {
-  const primary = j.review === 'parent' ? actor.parent : j.review === 'none' ? null : j.review
+export function requiredChecks(j, actor, plan) {
+  const primary =
+    j.review === 'parent'
+      ? actor.parent
+      : j.review === 'none'
+        ? null
+        : j.review === 'adaptive'
+          ? plan?.reviewer
+          : j.review
   return {
-    reviews: [...new Set([primary, ...related(j.links || [], actor.id, 'review')].filter(Boolean))],
+    reviews: [
+      ...new Set(
+        [
+          primary,
+          j.review === 'adaptive' && j.acceptBy,
+          ...related(j.links || [], actor.id, 'review'),
+        ].filter(Boolean),
+      ),
+    ],
     auditors: related(j.links || [], actor.id, 'audit'),
   }
 }
@@ -27,7 +43,13 @@ export function deliveryIssue(j) {
     const work = steps[index]
     const role = j.snapshot.find((r) => r.id === work.actor)
     if (!role || work.status !== 'done' || !work.summary?.trim()) return '执行结果缺失或尚未完成。'
-    const { reviews, auditors } = requiredChecks(j, role)
+    const { reviews, auditors } = requiredChecks(j, role, work.reviewPlan)
+    if (
+      j.review === 'adaptive' &&
+      (!work.reviewPlan?.reason ||
+        !reviewCandidates(j, role).some((r) => r.id === work.reviewPlan.reviewer))
+    )
+      return role.title + '的最终交付缺少有效的独立复核安排。'
     for (const [phase, required, label] of [
       ['review', reviews, '技术复核'],
       ['inspect', auditors, '监督审计'],
@@ -47,6 +69,7 @@ export function deliveryIssue(j) {
           actor === work.actor ||
           entry?.status !== 'done' ||
           !entry.summary?.trim() ||
+          (j.review === 'adaptive' && phase === 'review' && !entry.checks) ||
           (entry.checks && (!entry.checks.method || !entry.checks.verified)) ||
           entry.returnForCorrection
         )
