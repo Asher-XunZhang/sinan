@@ -13,6 +13,9 @@ if (process.argv.includes('exec') && process.argv.includes('shell_tool')) {
     等待: '等待',
     汇报: 'blocked',
     放行: '启动',
+    交接: '核对新版本',
+    回执: '先查回执',
+    资料: '列为待验证',
     摘要: '修复完成，8 项通过，生产未验证',
   }
   const result = schema.properties.A

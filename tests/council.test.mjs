@@ -3187,3 +3187,22 @@ for (const restart of ['continue', 'revise', 'plan'])
     assert.equal(calls.at(-1)[1], 'report')
     assert.equal(h.org().count, 1)
   })
+
+test('only the assigned work turn gets proactive research guidance within its actual network grant', async (t) => {
+  for (const enabled of [false, true]) {
+    const h = harness(t)
+    const specs = []
+    h.start(async (spec) => {
+      specs.push(spec)
+      return done
+    })
+    h.enqueue(h.project({ network: enabled ? 'on' : 'off' }))
+    await h.drain()
+    const work = specs.filter((s) => s.phase === 'work')
+    assert.equal(work.length, 1)
+    assert.equal(work[0].networkAccess, enabled)
+    assert.match(work[0].prompt, enabled ? /按需查权威原文/ : /仅用本地授权资料/)
+    assert.doesNotMatch(work[0].prompt, enabled ? /仅用本地授权资料/ : /按需查权威原文/)
+    assert.ok(specs.filter((s) => s.phase !== 'work').every((s) => !s.prompt.includes('按需查权威原文')))
+  }
+})

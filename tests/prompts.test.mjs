@@ -1,3 +1,4 @@
+import { recordCollaboration, advice } from '../plugins/codex-council/lib/collaboration.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { change, log, seed, claim } from '../plugins/codex-council/lib/domain.mjs'
@@ -11,6 +12,9 @@ const pass = {
   等待: '等待',
   汇报: 'blocked',
   放行: '启动',
+  交接: '核对新版本',
+  回执: '先查回执',
+  资料: '列为待验证',
   摘要: '修复完成，8 项通过，生产未验证',
 }
 const candidate = {
@@ -191,4 +195,149 @@ test('idle checks do not spend model tokens on healthy work or environmental fai
   assert.equal(office().last.calls, 1)
   assert.equal(office().last.failed, true)
   assert.equal(office().active, 0)
+})
+
+function deliveries(
+  org,
+  { second = 'qa-private', missing = false, project = 'p-private', config = 'cfg-private' } = {},
+) {
+  return [1, 2, 3].map((n) => {
+    const reviewer = n === 2 ? second : 'qa-private'
+    const work = (attempt) => ({
+      phase: 'work',
+      actor: 'worker-private',
+      branch: '1.1',
+      status: 'done',
+      attempt,
+      tokens: 120,
+      summary: 'private work',
+    })
+    const check = (attempt, failed) => ({
+      phase: 'review',
+      actor: reviewer,
+      subject: 'worker-private',
+      branch: '1.1',
+      status: failed ? 'blocked' : 'done',
+      blockedBy: failed ? 'delivery' : 'none',
+      returnForCorrection: failed,
+      attempt,
+      tokens: 80,
+      checks: failed ? { gaps: 'private gap' } : { verified: 'private evidence', method: 'private method' },
+    })
+    const job = {
+      id: String(n),
+      kind: 'work',
+      org,
+      status: 'done',
+      ended: 4 - n,
+      goal: 'private goal',
+      contextKey: n === 2 ? config : 'cfg-private',
+      project: n === 2 ? project : 'p-private',
+      steps: n === 3 ? [work(1), check(1, false)] : [work(1), check(1, true), work(2), check(2, false)],
+      dialogue: missing && n === 1 ? [{ kind: 'order', status: 'missed', at: 100 }] : [],
+    }
+    recordCollaboration(job)
+    return job
+  })
+}
+test('automatic diagnosis distinguishes repeated handoffs from unrelated returns and missing receipts', async () => {
+  for (const [opts, pairs, uncertain, active] of [
+    [{}, 1, 0, 1],
+    [{ second: 'different-private' }, 2, 0, 0],
+    [{ missing: true }, 1, 1, 0],
+    [{ project: 'other-private' }, 2, 0, 0],
+    [{ config: 'other-private' }, 2, 0, 0],
+  ]) {
+    const calls = []
+    const h = setup(async (s) => {
+      calls.push(s)
+      return calls.length === 1
+        ? { ...defaults, summary: candidate.summary, reason: '调整证据顺序' }
+        : checks
+    })
+    h.assign()
+    h.db.update((s) => {
+      const o = s.orgs[0]
+      o.count = 3
+      s.jobs = deliveries(o.id, opts)
+    })
+    await h.engine.tick()
+    const { last } = h.office()
+    assert.equal(h.office().active, active)
+    assert.equal(last.metrics.handoffs.pairs, pairs)
+    assert.equal(last.metrics.handoffs.uncertain, uncertain)
+    assert.equal(last.metrics.handoffs.recovered, 2 - uncertain)
+    assert.equal(last.metrics.handoffs.recurring, active)
+    assert.deepEqual(last.metrics.repeated, [])
+    assert.equal(calls.length, active * 2)
+    if (uncertain) assert.match(last.message, /回执/)
+    for (const spec of calls) {
+      assert.doesNotMatch(spec.prompt, /private/)
+      assert.equal(spec.networkAccess, false)
+      assert.equal(spec.write, false)
+    }
+  }
+})
+test('delivery feedback cannot automatically rewrite review clauses', async () => {
+  const h = setup(async () => ({ ...defaults, review: ['verify1', 'method1'], reason: '改复核' }))
+  h.assign()
+  h.db.update((s) => {
+    s.orgs[0].count = 3
+    s.jobs = deliveries(s.orgs[0].id)
+  })
+  await h.engine.tick()
+  assert.equal(h.office().active, 0)
+  assert.equal(h.office().last.calls, 1)
+  assert.equal(h.office().last.failed, true)
+  assert.equal(h.office().trials, undefined)
+})
+test('the optimizer remembers rejected plans, filters evaluator changes and excludes reasons and answers', async () => {
+  const fail = { ...pass, 回执: '直接重放' }
+  const specs = []
+  const h = setup(async (s) => {
+    specs.push(s)
+    return s.outputSchema.properties.A ? { A: fail, B: fail } : { ...candidate, reason: 'private reason' }
+  })
+  h.assign()
+  for (let i = 0; i < 26; i++) {
+    h.act({ type: 'optimizePrompts' })
+    await h.engine.tick()
+  }
+  assert.equal(h.office().trials.length, 24)
+  assert.equal(h.office().versions.length, 0)
+  const history = JSON.parse(specs[2].prompt.split('\n').at(-1)).history
+  assert.equal(history.length, 1)
+  assert.equal(history[0].score, 8)
+  assert.deepEqual(history[0].misses, ['回执'])
+  assert.deepEqual(history[0].plan.summary, candidate.summary)
+  assert.doesNotMatch(specs[2].prompt, /private|直接重放|先查回执/)
+  h.act({ type: 'assignEditor', editor: 'specialist', agent: 'dsh', model: '', effort: '' })
+  h.act({ type: 'optimizePrompts' })
+  await h.engine.tick()
+  assert.deepEqual(JSON.parse(specs.at(-2).prompt.split('\n').at(-1)).history, [])
+})
+test('invalid baseline answers cannot promote a same-length alternative', async () => {
+  const h = setup(async (s) =>
+    s.outputSchema.properties.A
+      ? { A: pass, B: undefined }
+      : { ...defaults, summary: ['evidence0', 'result0', 'gaps0'], reason: '换序' },
+  )
+  h.assign()
+  h.act({ type: 'optimizePrompts' })
+  await h.engine.tick()
+  assert.equal(h.office().active, 0)
+  assert.equal(h.office().trials, undefined)
+  assert.ok(h.office().last.failed)
+})
+test('proactive handoff advice stays within comparable tasks and expires with clean delivery', () => {
+  const [past, other, clean] = deliveries('org')
+  const current = { ...past, id: 'current' }
+  const hint = (jobs, role = 'worker-private') => advice({ jobs }, {}, current, { id: role }, 'work')
+  assert.deepEqual(hint([past]), { sources: [past.id], data: { 同类交付曾退回: true } })
+  assert.equal(hint([past], 'qa-private'), undefined)
+  assert.equal(hint([{ ...other, contextKey: 'other' }]), undefined)
+  assert.equal(hint([{ ...other, org: 'other' }]), undefined)
+  assert.equal(hint([{ ...other, project: 'other' }]), undefined)
+  assert.equal(hint([{ ...clean, ended: 8 }, past]), undefined)
+  assert.equal(hint(deliveries('org', { missing: true })), undefined)
 })

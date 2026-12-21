@@ -113,9 +113,16 @@
 
 ## 提示词优化与复工的设计依据
 
-[GEPA](https://github.com/gepa-ai/gepa) 用执行反馈生成候选并保留表现好的版本。[LangMem](https://langchain-ai.github.io/langmem/reference/prompt_optimization/) 把不同用途的提示词分开优化。司南只把本组织的阶段统计、上一版基线和可编辑短语交给维护人。它可以改变分工、执行和复核等环节的信息顺序，选择简短措辞，或在目标与分工逐字相同时只保留一份原文。系统保留验收条件和权限。未引入完整的演化搜索，也不把用户项目当作可反复执行的训练样本。
+执行人和复核人可能各自做对了工作，却在交接时缺少版本或证据。原先同一对岗位连续退回两次、两对岗位各退回一次、另有指令未送达这三组样本会生成相同的优化输入。现在先在本地核对交付和回执，再决定要不要让模型改写。运行中的任务和优化器分开，后者只接收汇总信号、内置短语及受限的评测历史。
 
-[DSPy 的 MIPROv2](https://dspy.ai/current/deep-dive/optimizers/miprov2/) 将提出候选和验证效果分开。[LangSmith 的优化示例](https://github.com/langchain-samples/langsmith-prompt-opt) 用程序核对必须调用的角色和操作顺序。司南将六个合成案例留在候选生成之外，第二次调用在同一批次处理随机标为 A、B 的版本，服务端对照答案。共用一次评测调用能控制成本，也意味着两次作答可能互相影响。这里验证基础行为，不能替代真实项目验收。单次用量上升不会触发改写。
+| 借鉴的机制 | 司南如何采用 | 边界与验收 |
+| --- | --- | --- |
+| [MAPRO 第 3 节](https://aclanthology.org/2026.findings-eacl.233.pdf)区分岗位表现和交接效果。[MAS-PromptBench 适配说明](https://github.com/juyangbai/MAS-PromptBench/blob/ca336b14bed6d8be963914f36495ad309f332eb0/optimizers/mapro/regime.py#L80-L100)记录了工程简化 | 以项目、配置、执行人和复核人分组，在同一分支和轮次匹配实际交付。记录退回后是否有再次交付及独立核验。保留已验证的复核要求 | 只定位交接信号，不推断责任，不跑全组织组合搜索。用不同岗位、不同配置、送达存疑和返工后通过的样本核对 |
+| [OPRO](https://github.com/google-deepmind/opro/blob/a76bdce2cbf6d4a0d1e570a6fcfe17be9c2abdd7/opro/optimization/opt_utils.py#L49-L86)保留候选与评分，[GEPA](https://github.com/gepa-ai/gepa/blob/a1c0d0339aaac1b547448c3b7f0aa7eab63ecc47/src/gepa/core/adapter.py#L16-L34)利用逐例反馈 | 保留最近 24 次有效对照。按维护人 Agent 类型、模型、推理档位与题集过滤，按渲染后的内容去重，优先选最近一次未采纳和高分短方案，最多四组 | 只回传题目类别，不带答案、项目对话或自由评价。检查历史上限、切换 Agent 和撤权。模拟成绩不能证明真实用量下降 |
+| [Self-RAG](https://arxiv.org/abs/2310.11511)按需取证，[Apple 机器学习指南](https://developer.apple.com/design/human-interface-guidelines/machine-learning)提醒主动建议需降低误报 | 同类任务最近一次交付退回时提醒执行人先核对证据。缺口影响决策才按当前授权查原始资料。未确认送达时提示先查回执 | 沿用执行轮次和原权限，不增设后台联网或独立会话。检查已授权和离线任务、正常交付后停止提醒 |
+| [prompt_evolution 的洞见手册](https://github.com/Skyseezhang321/prompt_evolution/blob/cef14468d6d03c1b2bbc5035a51f6f37addcde54/docs/insight_handbook_20260609.md#L9-L18)将外部依据与本地验证分开，[Promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/)用程序断言检查结果 | 派工、复核、等待、汇报、放行和摘要之外，增加版本交接、未知回执、资料尚未本地验证三项。任一版缺答或超出选项都不采纳 | 仍用同一批次处理随机标为 A、B 的版本，节省调用但作答可能互相影响。两版都满分时只采纳更短者。固定案例不能替代真实项目验收 |
+
+复现入口为 `tests/prompts.test.mjs`、`tests/council.test.mjs` 和 `tests/ui.mjs`。界面复用原有系统提示词窗口，在评测记录里查看基线、候选分数、错项和采用结果。已采用版本仍从原入口回滚。
 
 [Langfuse 的提示词版本管理](https://langfuse.com/docs/prompt-management/features/prompt-version-control) 将使用中的版本与历史版本分开。司南在领取任务时固定版本，人工回滚只切换后续使用的版本。参考 Apple 的[按钮](https://developer.apple.com/design/human-interface-guidelines/buttons)和[反馈](https://developer.apple.com/design/human-interface-guidelines/feedback)指引，把维护人、当前版本、是否调用模型和失败原因放在同一处，选择其他版本后就能看到恢复操作。
 

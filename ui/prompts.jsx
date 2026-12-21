@@ -127,8 +127,8 @@ function Editor({ o, p, models, save, busy, cancel }) {
         次项目执行后自动检查
       </label>
       <p>
-        只读取阶段统计和受控短语。本地筛查不调用模型。手动优化、同阶段反复受阻或目标大量重复时调用 1 至 2
-        次。校验通过后用于新任务，可随时恢复。
+        读取匿名交接统计、受控短语和历史评测，不读取任务正文。本地筛查不调用模型，手动优化、反复受阻、同组反复退回或目标大量重复时调用模型
+        1 至 2 次。通过后用于新任务，可回滚。
       </p>
       <div className="actions">
         <button className="btn" type="button" onClick={cancel}>
@@ -284,6 +284,27 @@ export function Prompts({ o, models, act, close }) {
                   </>
                 )}
               </div>
+            )}
+            {!!p.trials?.length && (
+              <details>
+                <summary>候选评测记录 · 最近 {p.trials.length} 次</summary>
+                <p>每条记录比较同一组模拟题。通过模拟题不代表实际交付已改善。</p>
+                {p.trials.toReversed().map((t, i) => (
+                  <p key={i}>
+                    {t.at && fmt(t.at) + ' · '}
+                    {agentName(t.agent)}
+                    {t.model && ' · ' + t.model} · {t.accepted ? '已采用' : '未采用'}
+                    <br />
+                    基线 v{t.from} 通过 {t.baseline}/{t.total} 项，候选通过 {t.score}/{t.total} 项
+                    {t.misses.length
+                      ? '，未通过' + t.misses.join('、')
+                      : !t.accepted
+                        ? '，同分且未缩短'
+                        : ''}
+                    。
+                  </p>
+                ))}
+              </details>
             )}
             <Versions key={p.active} {...{ p, save, busy }} />
           </>

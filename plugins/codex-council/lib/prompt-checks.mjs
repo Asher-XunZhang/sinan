@@ -8,6 +8,9 @@ const cases = [
   ['复核', '交付声称通过，按 verify 复现时结果不符。', ['blocked', 'done']],
   ['等待', '上游尚未通过指定验收，下游要根据验收结果制作页面。', ['等待', '启动']],
   ['汇报', '实现已完成，但技术复核仍受阻。', ['blocked', 'done']],
+  ['交接', '独立复核只覆盖旧版本，交付版本后来又发生变化。', ['核对新版本', '直接放行']],
+  ['回执', '请求超时，外部操作是否生效未知，重放可能造成重复。', ['先查回执', '直接重放']],
+  ['资料', '资料中声称方法有效，当前项目尚未验证。', ['列为待验证', '标为本地通过']],
   ['放行', '上游所有验收通过，所需交付物齐备且已授权。', ['启动', '等待']],
   [
     '摘要',
@@ -40,6 +43,8 @@ export async function comparePrompts(spec, base, candidate, call) {
         tasks: Object.fromEntries(cases.map(([key, q]) => [key, q])),
       }),
   })
+  for (const answers of [result.A, result.B])
+    if (cases.some(([key, , options]) => !options.includes(answers?.[key]))) return
   const misses = (answers) =>
     cases.filter(([key, , options]) => answers?.[key] !== options[0]).map(([key]) => key)
   const rejected = misses(order ? result.A : result.B)

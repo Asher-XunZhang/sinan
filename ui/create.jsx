@@ -347,7 +347,7 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
           添加独立岗位「{editorNames[template]}」并授权优化系统提示词
         </label>
         <p>
-          每 {interval} 次项目执行后在本地检查，发现反复受阻或目标大量重复时调用模型 1 至 2
+          每 {interval} 次项目执行后在本地检查，发现反复受阻、同组反复退回或目标大量重复时调用模型 1 至 2
           次。通过校验后自动生效，可在组织架构中回滚或撤权。
         </p>
         {error && (

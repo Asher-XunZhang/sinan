@@ -136,6 +136,30 @@ export function lostOrders(j) {
   )
 }
 
+// A rejection can be good independent checking. Pair it with the actual
+// delivery, not the organization's current reporting line.
+export function returnedDelivery(job, review) {
+  return (
+    review.phase === 'review' &&
+    review.status === 'blocked' &&
+    review.returnForCorrection &&
+    review.blockedBy === 'delivery' &&
+    review.actor &&
+    review.subject &&
+    review.actor !== review.subject &&
+    review.branch &&
+    Number.isInteger(review.attempt) &&
+    job.steps.some(
+      (w) =>
+        w.phase === 'work' &&
+        w.status === 'done' &&
+        w.actor === review.subject &&
+        w.branch === review.branch &&
+        w.attempt === review.attempt,
+    )
+  )
+}
+
 export function recordCollaboration(j) {
   if (j.kind !== 'work' || !j.contextKey || !['done', 'blocked'].includes(j.status)) return
   const steps = j.steps
@@ -267,13 +291,28 @@ export function alternatives(samples) {
 export function advice(s, o, j, role, phase, subject) {
   const checking = phase === 'review'
   if (phase === 'work') {
-    const last = comparable(s.jobs, j).find(
+    const recent = comparable(s.jobs, j)
+    const last = recent.find(
       (x) => x.routingFeedback && x.cooperation.delivered.some((d) => d.worker === role.id),
     )
-    if (last)
+    // Use a categorical reminder only. Do not inject old task details into a
+    // fresh conversation, or keep reminding a worker after a clean delivery.
+    const previous = recent.find((x) => x.cooperation.delivered.some((d) => d.worker === role.id))
+    const returned =
+      previous &&
+      !previous.cooperation.missed &&
+      !previous.cooperation.external &&
+      previous.steps.some((r) => r.subject === role.id && returnedDelivery(previous, r))
+    if (last || returned)
       return {
-        sources: [last.id],
-        data: { 上次反馈: short(last.routingFeedback.note, 240), 反馈类型: last.routingFeedback.kind },
+        sources: [...new Set([last?.id, returned && previous.id].filter(Boolean))],
+        data: {
+          ...(last && {
+            上次反馈: short(last.routingFeedback.note, 240),
+            反馈类型: last.routingFeedback.kind,
+          }),
+          ...(returned && { 同类交付曾退回: true }),
+        },
       }
     return
   }

@@ -305,6 +305,7 @@ export async function execute(store, id, stage, broker, signal) {
       ceo,
       'report',
       report +
+        style.report +
         '你是唯一对接用户的角色。根据以下实际执行、技术复核和项目验收记录汇总，不重复派工，不把受阻说成完成。岗位复盘将在你汇报后进行。' +
         context(ceo.id) +
         '\n' +
@@ -326,7 +327,8 @@ export async function execute(store, id, stage, broker, signal) {
               lead,
               'dispatch',
               (pm ? '你受 CEO 授权，作为该项目的负责人拆解任务并协调依赖。' : '你负责分派工作。') +
-                '只从候选名单中按岗位选择 1 到 4 位成员依次执行。优先保证一次按标准完成，单人能完成就不拆分。结合优先级、时限、负载、复核记录和开销选择。每人至多一次，后续复核另行安排。assignments 的 role 为候选 id，task 为具体分工。候选为 ' +
+                style.dispatch +
+                '只从候选名单中按岗位选择 1 到 4 位成员依次执行。结合优先级、时限、负载、复核记录和开销选择。每人至多一次，后续复核另行安排。assignments 的 role 为候选 id，task 为具体分工。候选为 ' +
                 dispatchRoster(options) +
                 '\n' +
                 context(lead.id),

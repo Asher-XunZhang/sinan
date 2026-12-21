@@ -1,4 +1,5 @@
 import { binding, supports } from './agents.mjs'
+import { observations, diagnosis, history, trackTrial } from './prompt-feedback.mjs'
 import { comparePrompts } from './prompt-checks.mjs'
 import { uid } from './templates.mjs'
 import { validateModel } from './blueprint.mjs'
@@ -93,11 +94,14 @@ function sample(s, o) {
         (j.promptVersion ?? 0) === o.promptOffice.active &&
         ['done', 'blocked'].includes(j.status),
     )
+    .sort((a, b) => (b.ended || 0) - (a.ended || 0))
     .slice(0, interval)
+  const { handoffs, excluded } = observations(jobs)
   const phases = {}
   let duplicateChars = 0
   const affected = new Map()
-  for (const j of jobs)
+  for (const j of jobs) {
+    if (excluded.has(j)) continue
     for (const step of j.steps) {
       if (!['dispatch', 'work', 'review', 'accept', 'report', 'inspect'].includes(step.phase)) continue
       if (
@@ -110,6 +114,7 @@ function sample(s, o) {
       )
         duplicateChars += step.task.length
       if (
+        !(step.phase === 'review' && step.returnForCorrection) &&
         (step.returnForCorrection || step.status === 'blocked') &&
         !['environment', 'dependency'].includes(step.blockedBy)
       ) {
@@ -125,11 +130,12 @@ function sample(s, o) {
         stat.tokens += step.tokens
       }
     }
+  }
   const repeated = [...affected].filter(([, ids]) => ids.size >= 2).map(([phase]) => phase)
-  return { version: o.promptOffice.active, jobs: jobs.length, phases, duplicateChars, repeated }
+  return { version: o.promptOffice.active, jobs: jobs.length, phases, duplicateChars, repeated, handoffs }
 }
 
-function request(o, cwd, metrics) {
+function request(o, cwd, metrics, limited) {
   const properties = {}
   const options = {}
   for (const [key, { clauses }] of Object.entries(sections)) {
@@ -148,6 +154,7 @@ function request(o, cwd, metrics) {
     phase: 'optimize',
     role: promptEditor(o),
     write: false,
+    networkAccess: false,
     cwd,
     outputSchema: {
       type: 'object',
@@ -156,24 +163,38 @@ function request(o, cwd, metrics) {
       required: Object.keys(properties),
     },
     prompt:
-      '你负责优化司南各岗位共享的系统提示词，无需访问任何工具。对比当前版与上一版执行统计，优先改善反复受阻或返工的阶段。样本不足时只精简明确冗余，不推断因果。调整信息顺序并精简冗余，保持语义、可读性和核验要求。每组按输出顺序选取短语编号；每个词根只选 0 或 1 一种，每个词根都要保留。summary 用顿号连接，其余直接拼接。每组不得变长。duplicateChars 为相同目标可能重复的字符数，有重复时优先用 task1。没有改进时原样保留。reason 用简体中文简述依据及取舍，限 160 字。tokens 为整阶段实测总量，可能仅覆盖部分调用，不能据此声称已节省 token。\n' +
+      (limited
+        ? '本轮只能调整 summary，' +
+          (metrics.duplicateChars >= 1200 ? '也可合并重复目标 context，' : '') +
+          '其余段落和顺序必须保持原样。'
+        : '') +
+      '你负责优化司南各岗位共享的系统提示词，无需访问任何工具。先看 handoffs，区分交付缺口、交接遗漏和复核失误。退回可能是正确拦截，不能据此削弱独立复核。uncertain 表示送达存疑，已排除。recurring 表示同一配置、执行人和复核人跨任务重复退回，优先改进摘要的交付依据。对照 history 的短语组合、模拟成绩和未通过项，保留互补优点，避免重复失败。模拟通过不代表实际收益。样本不足时只精简明确冗余，不推断因果。调整信息顺序并精简冗余，保持语义、可读性和核验要求。每组按输出顺序选取短语编号；每个词根只选 0 或 1 一种，每个词根都要保留。summary 用顿号连接，其余直接拼接。每组不得变长。duplicateChars 为相同目标可能重复的字符数，有重复时优先用 task1。没有改进时原样保留。reason 用简体中文简述依据及取舍，限 160 字。tokens 为整阶段实测总量，可能仅覆盖部分调用，不能据此声称已节省 token。\n' +
       JSON.stringify({
         options,
         current: activePlan(o.promptOffice),
         metrics,
         previous,
-        priorMisses: o.promptOffice.last?.checks?.rejected,
+        history: history(o.promptOffice, promptEditor(o)),
       }),
   }
 }
 
-function evaluate(p, answer) {
+function evaluate(p, answer, limited, metrics) {
   const { reason, tokens, ...plan } = answer
-  if (!reason?.trim() || reason.length > 200) throw Error('缺少有效的优化依据。')
+  if (typeof reason !== 'string' || !reason.trim() || reason.length > 200)
+    throw Error('缺少有效的优化依据。')
   const before = renderSections(activePlan(p)),
     after = renderSections(plan)
-  for (const key of Object.keys(sections))
+  for (const key of Object.keys(sections)) {
     if (after[key].length > before[key].length) throw Error('优化后有段落变长。')
+    if (
+      limited &&
+      key !== 'summary' &&
+      !(key === 'context' && metrics.duplicateChars >= 1200) &&
+      after[key] !== before[key]
+    )
+      throw Error('交付退回只能优化摘要及大量重复的目标，不能改动其他段落。')
+  }
   return {
     plan,
     reason: reason.trim(),
@@ -211,7 +232,13 @@ export function optimizer(db, cwd, invoke, log) {
       metrics = sample(s, o)
     // Keep healthy windows local. A single blocked job, a known environment
     // failure or a high token total alone is not a prompt regression.
-    if (!p.run?.manual && !metrics.repeated.length && metrics.duplicateChars < 1200) {
+    const note = diagnosis(metrics)
+    if (
+      !p.run?.manual &&
+      !metrics.repeated.length &&
+      !metrics.handoffs.recurring &&
+      metrics.duplicateChars < 1200
+    ) {
       db.update((s) => {
         const q = s.orgs.find((t) => t.id === o.id).promptOffice
         q.lastCount = o.count
@@ -219,12 +246,13 @@ export function optimizer(db, cwd, invoke, log) {
           at: Date.now(),
           metrics,
           calls: 0,
-          message: '本轮未发现重复受阻或大量目标重复，未调用模型。',
+          message: (note || '本轮未发现重复受阻或大量目标重复。') + '未调用模型。',
         }
       })
       return
     }
-    const spec = request(o, cwd, metrics)
+    const limited = !p.run?.manual && metrics.handoffs.recurring > 0 && !metrics.repeated.length
+    const spec = request(o, cwd, metrics, limited)
     const id = uid(),
       controller = new AbortController()
     const matches = (s) => {
@@ -232,6 +260,7 @@ export function optimizer(db, cwd, invoke, log) {
       const now = org && promptEditor(org)
       return (
         org?.promptOffice?.run?.id === id &&
+        org.promptOffice.active === p.active &&
         now?.id === editor.id &&
         now.agent === editor.agent &&
         now.model === editor.model &&
@@ -262,13 +291,14 @@ export function optimizer(db, cwd, invoke, log) {
       try {
         const answer = await call(spec)
         try {
-          candidate = evaluate(p, answer)
+          candidate = evaluate(p, answer, limited, metrics)
         } catch (e) {
           error = e.message
         }
         if (candidate?.changed) {
           checks = await comparePrompts(spec, activePlan(p), candidate, call)
-          if (!checks.pass)
+          if (!checks) error = '模拟测试答复不完整，未采用候选。'
+          else if (!checks.pass)
             error = checks.rejected.length
               ? '未通过模拟测试（' + checks.rejected.join('、') + '）。'
               : '对照表现相同，文本未缩短。'
@@ -295,6 +325,7 @@ export function optimizer(db, cwd, invoke, log) {
           metered,
           tokens: metered ? tokens : undefined,
         }
+        if (checks && !controller.signal.aborted && matches(s)) trackTrial(q, editor, candidate, checks)
         let message
         if (error) message = '提示词未更新。' + error
         else if (!candidate.changed) message = '校验完成，保留当前提示词。'
@@ -303,10 +334,10 @@ export function optimizer(db, cwd, invoke, log) {
           q.versions.push({ ...info, id: q.active, ...candidate })
           message = '已校验并启用提示词 v' + q.active + '。'
         }
-        q.last = { ...info, message, reason: candidate?.reason, failed: !!error }
+        q.last = { ...info, message: message + note, reason: candidate?.reason, failed: !!error }
         delete q.run
         q.generation++
-        log(s, org, '「' + editor.title + '」' + message)
+        log(s, org, '「' + editor.title + '」' + q.last.message)
       })
     }
     active = {
