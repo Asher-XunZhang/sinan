@@ -2,7 +2,7 @@
 
 从 [GitHub Releases](https://github.com/Asher-XunZhang/sinan/releases/latest) 下载对应系统的压缩包并完整解压。Apple 芯片的 Mac 选 `macOS-arm64`，将「司南.app」放进「应用程序」。Windows 64 位电脑选 `Windows-x64`，保留整个目录，运行「司南.exe」。首次打开后在「司南设置 → Agent 接入」检查本机命令和登录状态。
 
-0.9.0 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。系统可能限制打开应用。也可以按下文从源码构建。
+0.9.1 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。系统可能限制打开应用。也可以按下文从源码构建。
 
 ## 先选用哪份数据
 
@@ -62,6 +62,8 @@ Codex 通过官方页面登录，退出会影响共享账号的本机客户端�
 - [Apple 菜单栏](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar)、[窗口](https://developer.apple.com/design/human-interface-guidelines/windows)和 [Windows 通知区域](https://learn.microsoft.com/en-us/windows/win32/shell/notification-area)用于确定常用入口和快捷键。待决策提示在主窗口也可见。参考 [Electron 安全指南](https://www.electronjs.org/docs/latest/tutorial/security)，渲染进程使用沙盒和上下文隔离，只开放限定的窗口与服务操作。打包应用测试覆盖导航、工具切换、草稿保留及拒绝缺少标头的请求。
 
 参考 [Apple 设置](https://developer.apple.com/design/human-interface-guidelines/settings)，账号和安装状态放在同一个入口，岗位编辑只选择 Agent 和它支持的模型选项。参考 [Apple 面板](https://developer.apple.com/design/human-interface-guidelines/panels)和 [Electron 自定义标题栏](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar)，Mac 主窗口保留系统按钮和拖动区域，导航与标题栏合并。悬浮窗把收件人、附件和发送放在一行，菜单栏按待确认、执行中和最近对话分组。打包测试检查窄窗口、草稿、收件人、授权移除和菜单面板里的待决策跳转。
+
+折叠悬浮窗松手时以透明窗口的外沿判断是否贴边。默认缩放下窗口宽 128 点，磁针圆盘宽 60 点。这样窗口被菜单栏挡住时，剩余的透明留白也能触发吸附。采用 [Apple 窗口指南](https://developer.apple.com/design/human-interface-guidelines/windows)的窗口操作习惯，拖动时保留自由移动，释放时才贴边。位置测试覆盖多种缩放和屏幕原点，桌面测试模拟拖到上沿再移开。
 
 ## 在 macOS 上构建与检查
 

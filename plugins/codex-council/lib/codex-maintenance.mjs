@@ -34,10 +34,10 @@ export async function codexMaintenance(spec, signal, onPid) {
   const dir = mkdtempSync(join(tmpdir(), 'sinan-run-'))
   const env = codexEnvironment()
   const args = codexArgs(spec, dir)
-  if (spec.phase === 'optimize')
+  if (['optimize', 'criteria'].includes(spec.phase))
     args.splice(1, 0, '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"')
   writeFileSync(join(dir, 'schema.json'), JSON.stringify(spec.outputSchema))
-  let timer, killTimer, stop, tokens
+  let timer, killTimer, stop, tokens, breakdown
   try {
     signal.throwIfAborted()
     check(realpathSync(spec.cwd) === spec.cwd, '项目路径已经变化，请核对后再运行。')
@@ -53,8 +53,12 @@ export async function codexMaintenance(spec, signal, onPid) {
       createInterface({ input: proc.stdout }).on('line', (line) => {
         try {
           const { type, usage } = JSON.parse(line)
-          if (type === 'turn.completed' && Number.isFinite(usage?.input_tokens + usage?.output_tokens))
-            tokens = usage.input_tokens + usage.output_tokens
+          if (type === 'turn.completed' && Number.isFinite(usage?.input_tokens + usage?.output_tokens)) {
+            const { input_tokens: input, cached_input_tokens: cached, output_tokens: output } = usage
+            tokens = input + output
+            if ([input, cached, output].every((n) => Number.isSafeInteger(n) && n >= 0) && cached <= input)
+              breakdown = { input, cached, output }
+          }
         } catch {}
       })
       proc.stderr.setEncoding('utf8')
@@ -93,7 +97,7 @@ export async function codexMaintenance(spec, signal, onPid) {
     })
     signal.throwIfAborted()
     const result = JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8'))
-    return { ...result, tokens }
+    return { ...result, tokens, ...(spec.phase === 'criteria' && breakdown && { usage: breakdown }) }
   } finally {
     clearTimeout(timer)
     clearTimeout(killTimer)

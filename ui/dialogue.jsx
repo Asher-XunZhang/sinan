@@ -10,6 +10,7 @@ import { branch } from '../plugins/codex-council/lib/lineage.mjs'
 import { FileChips, useUploads } from './uploads'
 import { Assignment, Workspace, WorkspaceButton } from './workspace'
 import { HistoryBrowser, HistoryPicker, useRecordTitles } from './history'
+import { feedbackKinds } from '../plugins/codex-council/lib/acceptance.mjs'
 import { timeline } from './history.mjs'
 import { Usage } from './usage'
 import { SendKey } from './settings'
@@ -166,6 +167,38 @@ function Meeting({ entry }) {
     </article>
   )
 }
+function TaskProgress({ job, pending }) {
+  const live = job.live || []
+  const stageText = live
+    .slice(0, 3)
+    .map((x) => {
+      const step =
+        x.attempt > 1 && (x.phase === 'work' || x.phase === 'review')
+          ? (x.phase === 'work' ? '返工' : '复验') + ' · 第 ' + x.attempt + ' 次'
+          : stage(x)
+      return [x.role, step].filter(Boolean).join(' · ')
+    })
+    .join('，')
+  const latest = job.steps?.at(-1)
+  const text = pending
+    ? '待你确认，请查看当前会话的决策请求'
+    : job.waitingReason ||
+      (job.status === 'queued'
+        ? '已排队，等待执行'
+        : stageText ||
+          (job.outcome
+            ? '交付结论已记录，正在复盘'
+            : latest?.returnForCorrection
+              ? '复核已退回，等待执行人修正'
+              : '正在衔接下一步'))
+  return (
+    <div className="chat-progress" role="status" aria-live="polite">
+      {text}
+      {!pending && live.length > 3 ? ' 等 ' + live.length + ' 项' : ''}
+    </div>
+  )
+}
+
 function RoutingFeedback({ j, act, select, jobs }) {
   const [note, edit] = useState(j.routingFeedback?.note || '')
   const previousKind = j.routingFeedback?.kind || 'note'
@@ -222,13 +255,7 @@ function RoutingFeedback({ j, act, select, jobs }) {
         value={kind}
         onChange={chooseKind}
         disabled={busy}
-        options={[
-          ['note', '补充建议'],
-          ['route', '分工需要调整'],
-          ['miss', '复核有遗漏'],
-          ['unnecessary', '复核重复或误退'],
-          ['verified', '已核实交付正确'],
-        ]}
+        options={Object.entries(feedbackKinds).filter(([k]) => k !== 'unnecessary' || previousKind === k)}
       />
       <textarea
         aria-label="分工反馈"
@@ -568,6 +595,7 @@ function Conversation({
         {!panel && <Restart job={current} {...{ jobs, o, act, online }} />}
         <WorkspaceButton {...{ trigger, current, pending, panel, setPanel, closePanel }} />
       </div>
+      {active && online && <TaskProgress job={current} pending={pending} />}
       {!online && (
         <div role="status" className="task-ended">
           服务离线
@@ -1303,6 +1331,8 @@ export function Dialogue({
           )}
           {browser && (
             <HistoryBrowser
+              projects={projects}
+              requests={requests}
               scope={groupId}
               {...{ select, act, done }}
               org={o.id}
@@ -1322,6 +1352,8 @@ export function Dialogue({
           )}
           {recent ? (
             <Recent
+              projects={projects}
+              requests={requests}
               rows={records.filter(shown)}
               {...{ o, groupId, select, observe, act, done, status, current }}
             />

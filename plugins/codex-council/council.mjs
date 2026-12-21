@@ -22,11 +22,10 @@ import { agents } from './lib/agents.mjs'
 import { codexCommand, agentCommand } from './lib/cli.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { openStore } from './lib/store.mjs'
-import { waitingFor } from './lib/dependencies.mjs'
 import { optimizer } from './lib/prompt-office.mjs'
 import { invoke, scheduler } from './lib/runner.mjs'
 import { modelCatalog } from './lib/templates.mjs'
-import { check, change, log } from './lib/domain.mjs'
+import { check, change, log, queueReason } from './lib/domain.mjs'
 import { decisionFacts } from './lib/decision.mjs'
 
 process.umask(0o077)
@@ -36,7 +35,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.9.0'
+const version = '0.9.1'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -63,9 +62,7 @@ async function serve() {
   const snapshot = () => {
     const s = db.read()
     const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
-    const jobs = s.jobs.map((j) =>
-      j.status === 'queued' && j.dependency ? { ...j, waitingReason: waitingFor(s, j) } : j,
-    )
+    const jobs = s.jobs.map((j) => (j.status === 'queued' ? { ...j, waitingReason: queueReason(s, j) } : j))
     return { ...s, jobs, requests: requests.list(), events, models, version, agents: tools }
   }
   const streams = new Set()

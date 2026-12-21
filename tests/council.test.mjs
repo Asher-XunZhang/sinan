@@ -67,6 +67,32 @@ function harness(t) {
       db,
       dir,
       async (spec, signal) => {
+        if (spec.phase === 'criteria') {
+          assert.equal(spec.write, false)
+          assert.equal(spec.networkAccess, false)
+          assert.notEqual(spec.cwd, dir)
+          return {
+            criteria: Object.fromEntries(
+              Object.keys(spec.outputSchema.properties.criteria.properties).map((key) => [
+                key,
+                { required: true, test: '验证 ' + key },
+              ]),
+            ),
+          }
+        }
+        if (spec.phase === 'review' && spec.outputSchema.properties.coverage) {
+          const result = await run(spec, signal)
+          return {
+            checks: { mode: 'full', method: '独立验证', verified: result.summary, gaps: '' },
+            coverage: Object.fromEntries(
+              Object.keys(spec.outputSchema.properties.coverage.properties).map((key) => [
+                key,
+                { status: 'pass', evidence: key + ' 复现' },
+              ]),
+            ),
+            ...result,
+          }
+        }
         if (spec.phase !== 'reflect') return run(spec, signal)
         const j = state().jobs.find((j) => j.id === spec.jobId)
         const steps = reflectionGroups(state(), j, j.outcome).get(spec.role.id)
@@ -2249,7 +2275,10 @@ test('task-scoped role context supports one correction, keeps feedback, and rese
   assert.match(attempts[1].prompt, /add-specific-case/)
   assert.match(attempts[1].prompt, /1 条退回意见/)
   assert.doesNotMatch(attempts[0].prompt, /退回意见/)
-  assert.deepEqual(j.reflections.find((x) => x.actor === j.steps[0].actor).steps, ['3'])
+  assert.deepEqual(
+    j.reflections.find((x) => x.actor === j.steps.find((s) => s.phase === 'work').actor).steps,
+    ['4'],
+  )
   assert.equal(h.org().books[h.org().roles[4].id].history[0].outcome, 'done')
   h.enqueue(b)
   await h.drain()
@@ -2367,7 +2396,11 @@ test('reflect only after the report, once per role; invalid notes cannot modify 
     [worker.id],
   )
   assert.equal(h.org().books[worker.id].methods.length, 0)
-  assert.ok(j.steps.every((x) => (x.actor === worker.id ? !x.practice : x.practice?.lesson === 'observed')))
+  assert.ok(
+    j.steps.every((x) =>
+      x.actor === worker.id || x.phase === 'criteria' ? !x.practice : x.practice?.lesson === 'observed',
+    ),
+  )
 })
 test('cancellation during reflection discards all notes, including finished ones', async (t) => {
   const h = harness(t)
@@ -3206,3 +3239,43 @@ test('only the assigned work turn gets proactive research guidance within its ac
     assert.ok(specs.filter((s) => s.phase !== 'work').every((s) => !s.prompt.includes('按需查权威原文')))
   }
 })
+
+for (const scenario of ['recover', 'exhaust', 'environment', 'routine', 'new lesson']) {
+  test('independent acceptance before edits and after every correction: ' + scenario, async (t) => {
+    const h = harness(t)
+    const p = h.project({ write: true })
+    let n = 0
+    h.start(async (spec) => {
+      if (spec.phase === 'work') {
+        assert.equal(h.state().jobs[0].steps[0].phase, 'criteria')
+        assert.doesNotMatch(spec.prompt, /验证 integration/)
+        return { ...done, evidence: { source: 'snapshot', verified: 'unit ok', gaps: '' } }
+      }
+      if (spec.phase === 'review') {
+        n++
+        assert.match(spec.prompt, /验证 integration/)
+        if (scenario === 'environment')
+          return { ...done, blockedBy: 'environment', coverage: {}, returnForCorrection: true }
+        if (scenario === 'exhaust' || (scenario === 'recover' && n === 1))
+          return {
+            ...done,
+            coverage: {
+              entry: { status: 'pass', evidence: 'unit passes' },
+              integration: { status: 'na', evidence: 'skipped' },
+            },
+          }
+        return { ...done, lessonSignal: scenario === 'new lesson' ? 'new failure mode' : '' }
+      }
+      return done
+    })
+    h.enqueue(p)
+    await h.drain()
+    const j = h.state().jobs[0]
+    assert.equal(j.steps.filter((x) => x.phase === 'criteria').length, 1)
+    assert.equal(n, scenario === 'exhaust' ? 3 : scenario === 'recover' ? 2 : 1)
+    assert.equal(j.status, ['exhaust', 'environment'].includes(scenario) ? 'blocked' : 'done')
+    assert.equal(j.steps.filter((x) => x.phase === 'work').length, n)
+    if (scenario === 'routine') assert.ok(j.reflections.length && j.reflections.every((x) => x.local))
+    else assert.ok(j.reflections.some((x) => !x.local))
+  })
+}

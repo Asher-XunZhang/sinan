@@ -5,6 +5,7 @@ import {
   cooperationOutcome,
   followThrough,
 } from '../plugins/codex-council/lib/efficiency.mjs'
+import { dimensions, reviewOutcome, feedbackKinds } from '../plugins/codex-council/lib/acceptance.mjs'
 import { phases } from './common'
 import './usage.css'
 
@@ -44,12 +45,14 @@ function Cooperation({ job, jobs }) {
   const reused = job.steps.reduce((n, x) => n + (x.contextReuse?.chars || 0), 0)
   const metered = job.steps.filter((x) => !x.advisory && x.usage)
   const sum = (k) => number(metered.reduce((n, x) => n + x.usage[k], 0))
-  const corrected = (x) => ['route', 'miss', 'unnecessary'].includes(x.routingFeedback?.kind)
+  const corrected = (x) =>
+    ['route', 'miss', 'unnecessary', 'duplicate', 'mistaken'].includes(x.routingFeedback?.kind)
   return (
     <details className="local-usage cooperation">
       <summary>
         协作记录 · {c.delivered.length} 项交付{c.delivered.some((d) => d.joint) ? ' · 同轮验收' : ''}
       </summary>
+      {job.routingFeedback && <div>任务反馈 · {feedbackKinds[job.routingFeedback.kind]}</div>}
       {c.delivered.map((d) => (
         <section key={d.branch}>
           <b>
@@ -68,6 +71,21 @@ function Cooperation({ job, jobs }) {
             {d.providers.length ? ' · 其他参与者 ' + d.providers.map((id) => names.get(id)).join('、') : ''}
           </div>
           {job.steps
+            .filter((x) => x.phase === 'criteria' && x.branch === d.branch)
+            .map((x, i) => (
+              <details key={i}>
+                <summary>
+                  事前独立验收 · {x.role}
+                  {x.tokens ? ' · ' + number(x.tokens) + ' tokens' : ''}
+                </summary>
+                {Object.entries(x.criteria || {}).map(([k, v]) => (
+                  <div key={k}>
+                    {dimensions[k]} · {v.required ? '必验' : '不适用'} · {v.test}
+                  </div>
+                ))}
+              </details>
+            ))}
+          {job.steps
             .filter((x) => x.branch === d.branch && x.phase === 'work' && x.evidence)
             .map((x, i) => (
               <div key={i}>
@@ -77,16 +95,28 @@ function Cooperation({ job, jobs }) {
               </div>
             ))}
           {job.steps
-            .filter((x) => x.branch === d.branch && x.phase === 'review' && x.checks)
+            .filter((x) => x.branch === d.branch && x.phase === 'review' && (x.checks || x.coverage))
             .map((x, i) => (
               <div key={i}>
                 <b>
-                  {scopes[x.checks.mode] || '核验'} · {x.role}
-                  {x.returnForCorrection ? ' · 退回' : x.status === 'blocked' ? ' · 受阻' : ''}
+                  {scopes[x.checks?.mode] || '核验'} · {x.role}· {reviewOutcome(x, job.steps)}
+                  {x.tokens ? ' · ' + number(x.tokens) + ' tokens' : ''}
                 </b>{' '}
-                {x.checks.method}
-                {x.checks.verified && <div>依据 · {x.checks.verified}</div>}
-                {x.checks.gaps && <div>未覆盖 · {x.checks.gaps}</div>}
+                {x.checks?.method || '缺少复核方法'}
+                {x.coverage && (
+                  <details>
+                    <summary>逐项验收依据 · {x.depth?.reason}</summary>
+                    {Object.entries(x.coverage).map(([k, v]) => (
+                      <div key={k}>
+                        {dimensions[k]} ·{' '}
+                        {{ pass: '通过', fail: '未通过', unknown: '未验证', na: '不适用' }[v.status]} ·{' '}
+                        {v.evidence}
+                      </div>
+                    ))}
+                  </details>
+                )}
+                {x.checks?.verified && <div>依据 · {x.checks.verified}</div>}
+                {x.checks?.gaps && <div>未覆盖 · {x.checks.gaps}</div>}
                 {x.acceptedTogether && <div>同轮验收 · {x.acceptedTogether}</div>}
               </div>
             ))}

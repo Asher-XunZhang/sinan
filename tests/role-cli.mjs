@@ -18,16 +18,25 @@ if (process.argv.includes('exec') && process.argv.includes('shell_tool')) {
     资料: '列为待验证',
     摘要: '修复完成，8 项通过，生产未验证',
   }
-  const result = schema.properties.A
-    ? { A: fixture, B: fixture }
-    : {
-        context: ['task1'],
-        summary: ['result0', 'evidence1', 'gaps1'],
-        dispatch: ['criteria1', 'focus1', 'split1'],
-        review: ['verify1', 'method1'],
-        report: ['facts1', 'next1'],
-        reason: '精简摘要，并保留证据和遗留问题。',
+  const result = schema.properties.criteria
+    ? {
+        criteria: Object.fromEntries(
+          Object.keys(schema.properties.criteria.properties).map((k) => [
+            k,
+            { test: '验收' + k, required: true },
+          ]),
+        ),
       }
+    : schema.properties.A
+      ? { A: fixture, B: fixture }
+      : {
+          context: ['task1'],
+          summary: ['result0', 'evidence1', 'gaps1'],
+          dispatch: ['criteria1', 'focus1', 'split1'],
+          review: ['verify1', 'method1'],
+          report: ['facts1', 'next1'],
+          reason: '精简摘要，并保留证据和遗留问题。',
+        }
   writeFileSync(process.argv[process.argv.indexOf('-o') + 1], JSON.stringify(result))
   process.exit(0)
 }
@@ -253,6 +262,17 @@ for await (const line of createInterface({ input: process.stdin })) {
         entries: [],
         ...(p.outputSchema.properties.evidence?.type === 'object'
           ? { evidence: { source: '本次文档', verified: '逐项核对', gaps: '' } }
+          : {}),
+        ...(p.outputSchema.properties.coverage
+          ? {
+              lessonSignal: '',
+              coverage: Object.fromEntries(
+                Object.keys(p.outputSchema.properties.coverage.properties).map((k) => [
+                  k,
+                  { status: 'pass', evidence: '已验证' + k },
+                ]),
+              ),
+            }
           : {}),
         ...(p.outputSchema.properties.checks
           ? { checks: { mode: 'targeted', method: '核对变更与原件', verified: '文件内容一致', gaps: '' } }

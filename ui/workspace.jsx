@@ -54,6 +54,7 @@ function status(job, pending) {
     return (
       {
         work: '执行中',
+        criteria: '制定验收条件',
         review: '复核中',
         accept: '验收中',
         report: '汇报中',

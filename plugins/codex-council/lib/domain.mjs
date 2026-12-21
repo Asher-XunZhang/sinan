@@ -1,3 +1,4 @@
+import { feedbackKinds } from './acceptance.mjs'
 import { binding, validSource } from './agents.mjs'
 import { assignEditor, officeAction } from './prompt-office.mjs'
 import { activePlan } from './prompt-sections.mjs'
@@ -494,7 +495,7 @@ export function change(s, a, models) {
       check((job.routingFeedback?.id || '') === a.previous, '反馈已更新，请重新打开。')
       const note = str(a.note, 320, true)
       const kind = a.kind ?? 'note'
-      check(['note', 'route', 'miss', 'unnecessary', 'verified'].includes(kind), '反馈类型无效。')
+      check(typeof kind === 'string' && Object.hasOwn(feedbackKinds, kind), '反馈类型无效。')
       if (note) job.routingFeedback = { id: uid(), note, kind, at: Date.now() }
       else delete job.routingFeedback
       return true
@@ -946,6 +947,25 @@ export function schedule(s, now) {
     p.next = now + p.interval * 60000
   }
 }
+function workConflict(j, busy) {
+  if (busy.some((b) => b.id === j.replaces)) return '等待原任务停止'
+  if (busy.some((b) => overlap(b.directory, j.directory))) return '等待同一工作目录释放'
+  if (
+    busy.some(
+      (b) => b.org === j.org && (b.kind === 'audit' || j.kind === 'audit' || b.status === 'interrupted'),
+    )
+  )
+    return '等待组织内任务结束'
+}
+export function queueReason(s, j) {
+  if (j.status !== 'queued') return
+  const dependency = waitingFor(s, j)
+  if (dependency) return dependency
+  const busy = s.jobs.filter((b) => ['running', 'stopping', 'interrupted'].includes(b.status))
+  const reason = workConflict(j, busy)
+  if (reason) return reason
+  if (busy.filter((b) => b.status !== 'interrupted').length >= 2) return '等待空闲执行名额'
+}
 export function nextJob(s, now = Date.now()) {
   const busy = s.jobs.filter((j) => ['running', 'stopping', 'interrupted'].includes(j.status))
   if (busy.filter((x) => x.status !== 'interrupted').length >= 2) return
@@ -959,15 +979,7 @@ export function nextJob(s, now = Date.now()) {
       barriers.add(j.org)
       if (candidates.some((x) => x.org === j.org)) continue
     }
-    if (
-      !busy.some(
-        (b) =>
-          b.id === j.replaces ||
-          overlap(b.directory, j.directory) ||
-          (b.org === j.org && (j.kind === 'audit' || b.kind === 'audit' || b.status === 'interrupted')),
-      )
-    )
-      candidates.push(j)
+    if (!workConflict(j, busy)) candidates.push(j)
   }
   return candidates.sort(
     (a, b) => Number(!!b.replaces) - Number(!!a.replaces) || score(b, now) - score(a, now),

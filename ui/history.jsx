@@ -5,7 +5,8 @@ import { Search, Trash2, X, ChevronLeft, ChevronRight, ChevronDown, Check } from
 import { createPortal } from 'react-dom'
 import { fmt, statuses } from './common'
 import { request, headers } from './request'
-import { findRecord } from './history.mjs'
+import { ProjectScope } from './project-threads'
+import { projectBuckets, findRecord } from './history.mjs'
 import './history.css'
 
 // Only the current selection and records actually seen in the list need backfilling.
@@ -204,6 +205,8 @@ export function HistoryBrowser({
   automatic,
   showAuto,
   toggleAuto,
+  projects,
+  requests,
 }) {
   const [filter, setFilter] = useState('全部'),
     [q, setQ] = useState(''),
@@ -217,8 +220,13 @@ export function HistoryBrowser({
     input.current.focus()
     return () => el.close()
   }, [])
+  const [project, chooseProject] = useState('')
+  const groups = projectBuckets(rows, projects, requests)
+  const selected = groups.find((g) => g.id === project)
+  const scoped = new Map(selected?.entries.map((e) => [e.row.id, e]))
   const results = []
   for (const row of rows) {
+    if (selected && !scoped.has(row.id)) continue
     if (filter !== '全部' && !!row.job !== (filter === '任务')) continue
     const hit = findRecord(row, q)
     if (hit) results.push({ row, hit })
@@ -228,10 +236,10 @@ export function HistoryBrowser({
   useEffect(() => {
     list.current.scrollTop = 0
     to(current)
-  }, [current, filter, q])
+  }, [current, filter, q, project])
   function open({ row, hit }) {
     close()
-    select(hit.scope || row.id, hit.actor, hit.entry)
+    select(hit.scope || scoped.get(row.id)?.target?.id || row.id, hit.actor, hit.entry)
   }
   return createPortal(
     <dialog
@@ -276,6 +284,14 @@ export function HistoryBrowser({
           }}
         />
       </div>
+      <ProjectScope
+        groups={groups}
+        value={selected?.id || ''}
+        onChange={(id) => {
+          chooseProject(id)
+          to(1)
+        }}
+      />
       <div className="between history-controls">
         <div role="group" aria-label="筛选记录">
           {['全部', '任务', '对话'].map((f) => (

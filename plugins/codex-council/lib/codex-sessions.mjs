@@ -160,7 +160,7 @@ function connect(cwd) {
     else current.receive(m)
   })
   const ready = rpc('initialize', {
-    clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.9.0' },
+    clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.9.1' },
     capabilities: { experimentalApi: true },
   }).then(() => send({ method: 'initialized', params: {} }))
   async function turn(params, signal, onStart, onUpdate, onDelta, onRequest, onActivity) {

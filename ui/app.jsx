@@ -5,6 +5,7 @@ import { AgentCatalog } from './agent-picker'
 import { Prompts } from './prompts'
 import { OfficeComposer } from './office'
 import { ruleOutcome } from './permissions'
+import { ProjectOverview, ProjectThreads, projectOverview } from './project-threads'
 import { DeleteRecord } from './history'
 import { Restart } from './restart'
 import { Picker } from './picker'
@@ -481,6 +482,7 @@ function LearningSummary({ org, jobs, filtered }) {
   )
 }
 function Pages({
+  pendingRequests,
   inbox,
   officeDrafts,
   sendKey,
@@ -509,6 +511,7 @@ function Pages({
       }
   const trail = roots.has(task) ? decisionTrail({ jobs, events }, o, roots.get(task)) : null
   const filter = selectedProjects.filter((id) => projects.some((p) => p.id === id))
+  const projectGroups = decisions ? [] : projectOverview(o, jobs, projects, pendingRequests)
   const list = office
     ? jobs.filter((j) => !filter.length || filter.includes(j.project))
     : decisions
@@ -579,6 +582,12 @@ function Pages({
             key={o.id}
             drafts={officeDrafts}
             {...{ o, projects, open, online, act, talk, sendKey }}
+          />
+        )}
+        {office && (
+          <ProjectOverview
+            groups={projectGroups.filter((g) => !filter.length || filter.includes(g.id))}
+            talk={talk}
           />
         )}
         {office && <LearningSummary jobs={list} org={o.id} filtered={filter.length > 0} />}
@@ -696,6 +705,7 @@ function Pages({
                 </small>
               </div>
               <p>{p.goal}</p>
+              <ProjectThreads group={projectGroups.find((g) => g.id === p.id)} talk={talk} />
               {jobs
                 .filter((j) => j.project === p.id && ['queued', 'running', 'stopping'].includes(j.status))
                 .map((j) => (
@@ -974,6 +984,7 @@ function App() {
     nav('chat')
   }
   const props = {
+    pendingRequests: inbox.groups.flatMap((g) => g.items),
     network: state.settings?.network,
     o,
     jobs,

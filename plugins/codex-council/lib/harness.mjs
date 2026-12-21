@@ -1,3 +1,4 @@
+import { verifyCoverage, readCriteria } from './acceptance.mjs'
 import { related } from './relations.mjs'
 import { reviewCandidates } from './review-routing.mjs'
 import { executionSteps } from './resumption.mjs'
@@ -50,6 +51,23 @@ export function deliveryIssue(j) {
         !reviewCandidates(j, role).some((r) => r.id === work.reviewPlan.reviewer))
     )
       return role.title + '的最终交付缺少有效的独立复核安排。'
+    const criteria = steps
+      .slice(0, index)
+      .find(
+        (x) =>
+          x.phase === 'criteria' &&
+          x.status === 'done' &&
+          x.subject === work.actor &&
+          x.branch === work.branch &&
+          x.actor === reviews[0],
+      )
+    if (work.independent) {
+      try {
+        readCriteria(criteria?.criteria)
+      } catch {
+        return role.title + '缺少事前独立验收条件。'
+      }
+    }
     for (const [phase, required, label] of [
       ['review', reviews, '技术复核'],
       ['inspect', auditors, '监督审计'],
@@ -67,6 +85,9 @@ export function deliveryIssue(j) {
           )
         if (
           actor === work.actor ||
+          (work.independent &&
+            phase === 'review' &&
+            (!entry?.checks || verifyCoverage(criteria.criteria, entry.coverage).failures.length > 0)) ||
           entry?.status !== 'done' ||
           !entry.summary?.trim() ||
           (j.review === 'adaptive' && phase === 'review' && !entry.checks) ||

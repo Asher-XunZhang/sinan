@@ -4,6 +4,7 @@ import { LayerBar, Relationships, RelationEdge } from './matrix'
 import { ActivityPanel, WorkBadge, workLabel } from './activity'
 import { timingNames } from '../plugins/codex-council/lib/cadence.mjs'
 import { AuditNow } from './audit'
+import { ProjectOverview, projectOverview } from './project-threads'
 import { workByRole } from './work'
 import {
   types as relationTypes,
@@ -142,7 +143,18 @@ function Branch({ id, sourceX: x, sourceY: y, targetX: tx, targetY: ty, style })
 }
 const edgeTypes = { branch: Branch, relation: RelationEdge }
 const fitOptions = { padding: '3.5%', maxZoom: 1.13 }
-export default function Graph({ o, jobs, events, projects, act, open, online, nav, talk }) {
+export default function Graph({
+  o,
+  jobs,
+  pendingRequests,
+  events,
+  projects,
+  act,
+  open,
+  online,
+  nav,
+  talk,
+}) {
   const [layer, setLayer] = useState(''),
     [dept, setDept] = useState(''),
     [project, setProject] = useState('')
@@ -207,6 +219,8 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
   const key = JSON.stringify(o.roles)
   const tree = useMemo(() => layout(o.roles, fold, compact), [key, fold, compact])
   const work = workByRole(o.roles, jobs, p?.id)
+  const roleJob = (id) => work.get(id)?.[0]?.job || ''
+  const threads = projectOverview(o, jobs, projects, pendingRequests).filter((g) => !p || g.id === p.id)
   const toggle = (id) =>
     setFold((old) => {
       const n = new Set(old)
@@ -474,15 +488,7 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
               onContextMenu={(e) => e.preventDefault()}
             >
               <strong>{contextRole.title}</strong>
-              <button
-                autoFocus
-                onClick={() =>
-                  talk(
-                    jobs.find((j) => j.live?.some((x) => x.actor === contextRole.id))?.id || '',
-                    contextRole.id,
-                  )
-                }
-              >
+              <button autoFocus onClick={() => talk(roleJob(contextRole.id), contextRole.id)}>
                 <MessagesSquare />
                 与角色对话
               </button>
@@ -598,7 +604,10 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
           </div>
           {!online && <p className="offline-notice">连接已断开，显示上次同步的状态。</p>}
           {overview ? (
-            <ActivityPanel roles={o.roles} groups={groups} select={select} online={online} />
+            <>
+              <ProjectOverview groups={threads} talk={talk} />
+              <ActivityPanel roles={o.roles} groups={groups} select={select} online={online} />
+            </>
           ) : (
             <>
               <div className="identity">
@@ -613,14 +622,9 @@ export default function Graph({ o, jobs, events, projects, act, open, online, na
                   <Pencil />
                 </IconBtn>
               </div>
-              <ActivityPanel groups={groups} selected={chosen.id} online={online} />
+              <ActivityPanel groups={groups} selected={chosen.id} online={online} talk={talk} />
               <p className="duty">{chosen.duty}</p>
-              <button
-                className="textlink"
-                onClick={() =>
-                  talk(jobs.find((j) => j.live?.some((x) => x.actor === chosen.id))?.id || '', chosen.id)
-                }
-              >
+              <button className="textlink" onClick={() => talk(roleJob(chosen.id), chosen.id)}>
                 <MessagesSquare />
                 与角色对话
               </button>

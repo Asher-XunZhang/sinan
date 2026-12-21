@@ -43,7 +43,7 @@ export async function studyRoles(store, job, stage, records, references, signal)
         '区分用户纠正和未经证实的推测。summary 简述学到什么或为何不适用。methods 最多两条，' +
         '每条填适用阶段 phase、条件 when、不适用情形 avoid、做法 how、核验 verify、来源轮次 key 填 source。' +
         '修订本人方法时 revise 填同阶段原方法 ID，否则留空。已有相同方法、没有相关证据则返回空数组。' +
-        '省略客户、账号、路径、凭据和项目专属信息。禁止调用其他工具，需要更多依据时只可用 sinan_search_history。' +
+        '省略客户、账号、路径、凭据和项目专属信息。禁止调用其他工具，只可用 sinan_search_history。节选不是全文。按关注点自主选材，若截断、缺上下文或结论冲突，先读相应原文再引用。query 传 @index 可列全部轮次，传 @read T1、@read D1 或 @read R1 按编号读完整文字，offset 从 0 开始按 next 续读。未读部分不可声称已核实。' +
         JSON.stringify({ 关注点: job.goal, 可用阶段: phases, 已有方法: previous }) +
         '\n对话节选 ' +
         material

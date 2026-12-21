@@ -25,3 +25,13 @@ test('keep a saved tab inside the current work area after removing a monitor or 
     assert.ok(b.x >= area.x && b.y >= area.y)
   }
 })
+
+test('no dead strip when the transparent host hits the menu bar before the dial', () => {
+  const area = { x: 1440, y: 30, width: 1920, height: 1050 }
+  for (const zoom of [0.8, 1, 1.25, 1.5, 2]) {
+    const point = { x: 2009, y: area.y + Math.ceil(64 * zoom) }
+    assert.equal(dropEdge(area, point, { ...point, y: point.y + 20 }, zoom), 'top')
+    assert.equal(dropEdge(area, { ...point, y: point.y + 6 }, point, zoom), null)
+    assert.equal(miniBounds(area, point, zoom, 'top').y, area.y)
+  }
+})

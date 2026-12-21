@@ -319,6 +319,7 @@ function followUp(s, j, step) {
 // A withdrawn negotiation or a delivery replaced by a correction must not
 // be counted as a second independent adoption of the same method.
 function eligibleStep(j, step) {
+  if (step.phase === 'criteria') return false
   if (
     ['negotiate', 'respond', 'arbitrate'].includes(step.phase) &&
     j.conflicts?.some((c) => c.id === step.conflictId && c.status === 'canceled')
@@ -385,14 +386,16 @@ export function reflectionGroups(s, j, status) {
   return groups
 }
 
-// Record the verified outcome locally only for a routine repeat. A new signal
-// anywhere in the task restores a full reflection for everyone.
+// A routine repeat or a complete independent pass can be recorded locally.
+// Failures, new findings and handoffs still need reflection.
 export function routineReflections(s, j, status) {
   const eligible = new Set()
   if (
     status !== 'done' ||
     j.kind !== 'work' ||
     j.routingFeedback ||
+    j.restart ||
+    j.resumeOf ||
     j.replaces ||
     j.addedTo ||
     j.conflicts?.length ||
@@ -420,9 +423,28 @@ export function routineReflections(s, j, status) {
     )
   )
     return eligible
+  const complete =
+    work.every(
+      (w) =>
+        w.evidence?.verified &&
+        w.evidence.source &&
+        j.steps.some(
+          (x) =>
+            x.phase === 'review' && x.subject === w.actor && x.branch === w.branch && x.checks?.verified,
+        ),
+    ) && j.steps.every((x) => !x.routine && !x.lessonSignal && !x.reviewPlan?.gap)
+  // Only an explicit absence of new lessons qualifies. Missing metadata in earlier runs does not.
+  const routinePass =
+    complete &&
+    work.every((w) => w.independent) &&
+    j.steps.filter((x) => x.phase === 'review').every((x) => x.coverage && x.lessonSignal === '')
   for (const r of j.snapshot) {
-    const steps = j.steps.filter((x) => x.actor === r.id)
-    if (steps.length !== 1) continue
+    const steps = j.steps.filter((x) => x.actor === r.id && x.phase !== 'criteria')
+    if (steps.length !== 1 || j.steps.some((x) => x.lessonSignal)) continue
+    if (!steps[0].usedMethod && routinePass && ['work', 'review', 'report'].includes(steps[0].phase)) {
+      eligible.add(r.id)
+      continue
+    }
     const [step] = steps
     if (!['work', 'review', 'report'].includes(step.phase) || !step.usedMethod) continue
     const book = bookFor(o, r)

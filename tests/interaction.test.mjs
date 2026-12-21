@@ -17,7 +17,7 @@ import {
   decisionTrail,
 } from '../plugins/codex-council/lib/decision-trail.mjs'
 import { requestGroups } from '../plugins/codex-council/lib/request-groups.mjs'
-import { timeline } from '../ui/history.mjs'
+import { projectBuckets, timeline } from '../ui/history.mjs'
 import { questions } from '../plugins/codex-council/lib/dialogue.mjs'
 import { applyRoleReply, roleRequest } from '../plugins/codex-council/lib/intent.mjs'
 import { readHistory, historyAccess } from '../plugins/codex-council/lib/history.mjs'
@@ -1657,4 +1657,108 @@ test('an annotated rule request reaches the normal supervisor approval with the 
   assert.equal(result.authorization.decision, 'once')
   assert.equal(h.org().rulebook.source.message, result.id)
   assert.equal(h.org().roles.find((r) => r.id === h.worker.id).canManageRules, false)
+})
+
+test('study directory expands any selected turn, even beyond 48 or interrupted, keeping token redaction and source scope', async () => {
+  const threads = [
+    { id: randomUUID(), title: 'A' },
+    { id: randomUUID(), title: 'B' },
+  ]
+  const open = (fn) =>
+    fn(async (_, { threadId, cursor }) => ({
+      data: Array.from({ length: 15 }, (_, i) => ({
+        id: threadId + '-' + (i + (cursor ? 15 : 0)),
+        status: i === 14 ? 'interrupted' : 'completed',
+        items: [
+          { type: 'userMessage', content: [{ type: 'text', text: '同一问题' }] },
+          { type: 'agentMessage', phase: 'commentary', text: '可见进度' },
+          { type: 'commandExecution', text: 'private-log' },
+          {
+            type: 'agentMessage',
+            text: threadId + '甲'.repeat(5900) + '🧭'.repeat(3400) + ' token=secret-value 末尾证据',
+          },
+        ],
+      })),
+      nextCursor: cursor ? null : 'second',
+    }))
+  const read = (args, signal) => readHistory(args, signal, open)
+  const records = await read({ threads, studyText: true })
+  assert.equal(records.length, 48)
+  assert.equal(records.scanned, 60)
+  assert.doesNotMatch(JSON.stringify(records), /末尾证据|private-log|secret-value/)
+  const access = historyAccess({}, 'org', { threads }, read)
+  access.attach(records)
+  async function call(query, offset = 0, ok = true) {
+    const r = await access.call({ tool: access.tool.name, arguments: { query, offset } })
+    assert.equal(r.success, ok)
+    return JSON.parse(r.contentItems[0].text)
+  }
+  const keys = []
+  let offset = 0
+  do {
+    const page = await call('@index', offset)
+    keys.push(...page.entries)
+    offset = page.next
+  } while (offset !== null)
+  assert.equal(keys.length, 60)
+  const last = keys.at(-1)
+  assert.equal(last.status, 'interrupted')
+  assert.ok(!records.some((r) => r.turn === last.turn))
+  let text = ''
+  offset = 0
+  do {
+    const page = await call('@read ' + last.key, offset)
+    text += page.text
+    offset = page.next
+  } while (offset !== null)
+  assert.ok(text.includes(threads[1].id) && !text.includes(threads[0].id))
+  assert.equal(text.length, last.length)
+  assert.match(text, /可见进度.*\n回复 .*末尾证据/u)
+  assert.doesNotMatch(text, /private-log|secret-value/)
+  assert.equal(access.stats().expanded, 1)
+  await call('@read D999', 0, false)
+  const first = await call('@read T1')
+  assert.equal(first.turn, records[0].turn)
+  const match = (await call('末尾证据')).matches[0]
+  assert.equal((await call('@read ' + match.key)).turn, match.turn)
+})
+
+test('projects group by stable ID and show the runnable conversation, never the number of retries or roles', () => {
+  const org = { id: 'org', dialogue: [] }
+  const root = {
+    id: 'root',
+    kind: 'work',
+    org: 'org',
+    goal: '验收交付',
+    project: 'one',
+    status: 'blocked',
+    directory: '/one',
+    steps: [],
+    created: 1,
+  }
+  const jobs = [
+    root,
+    { ...root, id: 'update', status: 'running', conversationRoot: root.id, created: 2 },
+    { ...root, id: 'second', status: 'queued' },
+    { ...root, id: 'third', project: 'two', status: 'done' },
+    { ...root, id: 'stranger', org: 'elsewhere' },
+  ]
+  const rows = timeline(org, jobs)
+  const groups = projectBuckets(
+    rows,
+    [
+      { id: 'one', name: '同名' },
+      { id: 'two', name: '同名' },
+    ],
+    [{ job: 'update' }, { job: 'update' }],
+  )
+  assert.equal(groups.length, 2)
+  const first = groups.find((g) => g.id === 'one')
+  assert.equal(first.entries.length, 2)
+  assert.equal(first.waiting, 1)
+  assert.equal(first.decision, 1)
+  assert.equal(first.blocked, 0)
+  assert.equal(first.entries[0].target.id, 'update')
+  assert.equal(first.entries[0].row.executions.length, 2)
+  assert.equal(groups.find((g) => g.id === 'two').entries.length, 1)
 })

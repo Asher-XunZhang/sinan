@@ -61,9 +61,9 @@ function policy(spec) {
     'tool-goal',
     'tool-subagent-list-agents',
   ]
-  if (!spec.networkAccess || !spec.phase || ['present', 'optimize'].includes(spec.phase))
+  if (!spec.networkAccess || !spec.phase || ['present', 'optimize', 'criteria'].includes(spec.phase))
     disabled.push('tool-web')
-  if (!spec.phase || ['present', 'optimize'].includes(spec.phase))
+  if (!spec.phase || ['present', 'optimize', 'criteria'].includes(spec.phase))
     disabled.push(
       'tool-bash',
       'tool-pwsh',

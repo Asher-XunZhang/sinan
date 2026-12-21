@@ -162,6 +162,15 @@ try {
   assert.deepEqual(partial.skipped, [first.threadId])
   assert.equal(partial.scanned, 2)
   const access = historyAccess(null, 'org', { threads: both })
+  const chapters = await readHistory({ threads: both, studyText: true })
+  access.attach(chapters)
+  const source = chapters.find((x) => x.agent === 'dsh' && x.text.includes('marker-76135'))
+  const full = await access.call({
+    tool: access.tool.name,
+    arguments: { query: '@read ' + source.key, offset: 0 },
+  })
+  assert.ok(full.success)
+  assert.match(full.contentItems[0].text, /marker-76135/)
   action = 'history'
   await run({ prompt: 'read-only material', access })
   assert.ok(access.references.size, 'MCP search must actually be called')

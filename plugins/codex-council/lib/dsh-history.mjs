@@ -76,7 +76,7 @@ function text(parts) {
         .join('\n')
     : ''
 }
-async function transcript(id, signal, home = dshHome(), files) {
+async function transcript(id, signal, home = dshHome(), files, studyText = false) {
   const path = (await (files || index(home, signal))).get(id)
   if (!path) throw Error('未找到对应的 DeepSeek Harness 会话。')
   const stat = await lstat(path)
@@ -91,7 +91,13 @@ async function transcript(id, signal, home = dshHome(), files) {
       throw Error('会话格式或编号不匹配。')
     if (type === 'turn/start') {
       tip = null
-      current = { number: data.turn, startedAt: Math.floor(time / 1000), input: [], answer: '' }
+      current = {
+        number: data.turn,
+        startedAt: Math.floor(time / 1000),
+        input: [],
+        answer: '',
+        progress: [],
+      }
     }
     if (!current) continue
     if (type === 'user/message') {
@@ -99,19 +105,24 @@ async function transcript(id, signal, home = dshHome(), files) {
       tip = current.input[0].match(/^\[sinan:([\da-f-]{36})\]\n/)?.[1]
     }
     if (data?.turn !== current.number) continue
-    if (type === 'assistant/message' && data.message?.role === 'assistant')
+    if (type === 'assistant/message' && data.message?.role === 'assistant') {
+      if (studyText && current.answer)
+        current.progress.push({ type: 'agentMessage', phase: 'commentary', text: current.answer })
       current.answer = text(data.message.content)
+    }
     if (type !== 'turn/end') continue
     const input = current.input.join('\n')
-    if (data.reason?.kind === 'completed' && input && current.answer) {
+    const completed = data.reason?.kind === 'completed'
+    if (input && ((completed && current.answer) || studyText)) {
       const owner = input.match(/^\[sinan:([\da-f-]{36})\]\n/)
       turns.push({
         id: owner?.[1] || String(current.number),
-        status: 'completed',
+        status: completed ? 'completed' : 'interrupted',
         startedAt: current.startedAt,
         items: [
           { type: 'userMessage', content: [{ type: 'text', text: input.slice(owner?.[0].length || 0) }] },
-          { type: 'agentMessage', text: current.answer },
+          ...current.progress,
+          ...(current.answer ? [{ type: 'agentMessage', text: current.answer }] : []),
         ],
       })
     }
@@ -134,11 +145,12 @@ export async function currentDshTip(session, signal) {
 export function dshReader(consume, signal) {
   let files
   const home = dshHome()
-  const read = async (id) => (await transcript(id, signal, home, (files ??= index(home, signal)))).turns
+  const read = async (id, studyText) =>
+    (await transcript(id, signal, home, (files ??= index(home, signal)), studyText)).turns
   return consume({
-    async page(id) {
+    async page(id, cursor, studyText) {
       if (!validSource(id) || !id.startsWith('dsh:')) throw Error('无效的会话来源。')
-      return { data: await read(id.slice(4)) }
+      return { data: await read(id.slice(4), studyText) }
     },
     async owned(session, cursor) {
       if (!session.turnIds?.length) throw Error('该执行没有可核对的轮次。')

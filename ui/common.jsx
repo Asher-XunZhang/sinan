@@ -30,6 +30,7 @@ export const phases = {
   delegate: '任务委派',
   accept: '项目验收',
   work: '执行',
+  criteria: '制定独立验收条件',
   review: '技术复核',
   reviewPlan: '安排复核',
   report: 'CEO 汇报',

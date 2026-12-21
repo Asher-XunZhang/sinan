@@ -121,8 +121,19 @@ export function StudyResult({ j, e, o, projects }) {
       <div className="inline">
         {decision && <b>方案{decision}</b>}
         <span>
-          已选 {j.study.threads.length} 条对话{j.study.turns ? ' · 读取 ' + j.study.turns + ' 轮' : ''}
+          已选 {j.study.threads.length} 条对话{j.study.turns ? ' · 扫描 ' + j.study.turns + ' 轮' : ''}
           {!!j.study.excerpts && ' · 选取 ' + j.study.excerpts + ' 轮'}
+          {j.study.scannedChars
+            ? ' · 首轮材料 ' +
+              j.study.excerptChars.toLocaleString() +
+              ' / ' +
+              j.study.scannedChars.toLocaleString() +
+              ' 字符（脱敏文字）'
+            : j.study.excerpts
+              ? ' · 按相关性节选'
+              : ''}
+          {j.study.reads &&
+            ' · 另展开 ' + j.study.reads.expanded + ' 轮，共 ' + j.study.reads.pages + ' 页'}
           {!!j.study.skipped && ' · ' + j.study.skipped + ' 条未完整读取'}
         </span>
         <span>{scope}</span>

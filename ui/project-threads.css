@@ -1,0 +1,162 @@
+.project-overview {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+  min-width: 0;
+}
+.project-overview h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.project-threads {
+  font-size: 13px;
+  min-width: 0;
+  margin: 4px 0;
+}
+.project-threads summary,
+.project-threads button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+  padding: 8px 4px;
+  color: var(--ink);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.project-threads summary {
+  list-style: none;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.project-threads summary::-webkit-details-marker {
+  display: none;
+}
+.project-threads summary > strong {
+  flex: 1 1 90px;
+}
+.project-threads summary svg {
+  color: var(--accent);
+  flex: none;
+}
+.project-threads[open] summary svg:last-child {
+  transform: rotate(90deg);
+}
+.project-threads > div {
+  max-height: min(42vh, 340px);
+  overflow: auto;
+}
+.project-threads button span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.project-threads button small,
+.project-scope small {
+  display: block;
+  margin-top: 3px;
+}
+.project-threads small,
+.project-scope small {
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 400;
+}
+.thread-state {
+  color: var(--fg);
+  font-size: 12px;
+  max-width: 40%;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: #f3f6f7;
+}
+.thread-state[data-state='active'] {
+  color: var(--accent);
+  background: #e1f4ee;
+}
+.thread-state:is([data-state='decision'], [data-state='blocked']) {
+  color: #914700;
+  background: #fff3df;
+}
+.project-threads summary:hover,
+.project-threads button:hover,
+.project-scope button:hover {
+  background: #f0f6f5;
+}
+.project-scope {
+  display: flex;
+  gap: 6px;
+  overflow: auto;
+  padding: 3px;
+  flex: none;
+  align-items: stretch;
+  scrollbar-width: thin;
+}
+.project-scope button {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--fg);
+  font-size: 13px;
+  background: #f4f7f8;
+  border: 1px solid transparent;
+}
+.project-scope strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+.project-scope button[aria-pressed='true'] {
+  background: #e3f4ef;
+  color: var(--accent);
+  border-color: currentColor;
+}
+.project-scope button:focus-visible,
+.project-threads :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.chat-progress {
+  flex: none;
+  background: #f1f8f6;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #136656;
+  padding: 7px 18px;
+  overflow: auto;
+  max-height: 16dvh;
+  overflow-wrap: anywhere;
+}
+.project-threads button > svg {
+  flex: none;
+  color: var(--fg);
+}
+.project-threads button {
+  padding-left: 22px;
+}
+.project-threads summary > svg:first-child {
+  flex-shrink: 0;
+}
+.project-threads button:hover .thread-state {
+  box-shadow: 0 0 0 1px var(--line);
+}
+.inspector .project-overview {
+  padding: 0;
+  border: 0;
+  margin: 14px 0;
+}
+.inspector .project-threads button {
+  padding-left: 6px;
+}
+.inspector .project-threads summary {
+  font-size: 13px;
+}
+.history-browser .project-scope {
+  min-width: 0;
+  max-width: 100%;
+}

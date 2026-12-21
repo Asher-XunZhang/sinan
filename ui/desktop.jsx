@@ -14,7 +14,8 @@ import {
 } from 'lucide-react'
 import { DeleteRecord, recordLabel } from './history'
 import { MiniCompass } from './mini-compass'
-import { findRecord } from './history.mjs'
+import { ProjectScope } from './project-threads'
+import { projectBuckets, findRecord } from './history.mjs'
 import { Face, IconBtn, statuses } from './common'
 import './desktop.css'
 export const desktop = window.sinanDesktop
@@ -226,10 +227,26 @@ function members(row, o) {
     return { ...r, depth }
   })
 }
-export function Recent({ rows, o, groupId, select, observe, act, done, status, current }) {
+export function Recent({
+  rows,
+  o,
+  projects,
+  requests,
+  groupId,
+  select,
+  observe,
+  act,
+  done,
+  status,
+  current,
+}) {
   const [query, search] = useState('')
   const [expanded, toggle] = useState(groupId)
-  const matches = rows.filter((row) => findRecord(row, query))
+  const [scope, filter] = useState('')
+  const groups = projectBuckets(rows, projects, requests)
+  const selected = groups.find((g) => g.id === scope)
+  const targetByRow = new Map(selected?.entries.map((e) => [e.row.id, e.target?.id]))
+  const matches = (selected?.entries.map((e) => e.row) || rows).filter((row) => findRecord(row, query))
   return (
     <>
       <label className="desk-search">
@@ -241,10 +258,11 @@ export function Recent({ rows, o, groupId, select, observe, act, done, status, c
           onChange={(e) => search(e.target.value)}
         />
       </label>
+      <ProjectScope groups={groups} value={selected?.id || ''} onChange={filter} />
       <section className="desk-recent" aria-label="最近对话">
         {matches.map((row) => {
           const chosen = groupId === row.id
-          const id = row.job?.id || row.id
+          const id = targetByRow.get(row.id) || row.job?.id || row.id
           const list = members(row, o)
           const show = expanded === row.id && !!list.length
           return (

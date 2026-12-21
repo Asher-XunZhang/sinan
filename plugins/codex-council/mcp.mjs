@@ -4,10 +4,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 const url = 'http://127.0.0.1:' + (process.env.COUNCIL_PORT || 47831)
-const uri = 'ui://sinan/council-0.9.0.html'
+const uri = 'ui://sinan/council-0.9.1.html'
 const mimeType = 'text/html;profile=mcp-app'
 const headers = { 'x-council': '1' }
-const version = '0.9.0'
+const version = '0.9.1'
 const resource = { uri, name: '司南 · 组织控制台', mimeType }
 const ro = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const tools = [

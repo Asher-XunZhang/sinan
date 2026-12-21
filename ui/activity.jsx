@@ -25,7 +25,7 @@ function elapsed(ms) {
   return parts.map((n) => String(n).padStart(2, '0')).join(':')
 }
 
-function WorkItems({ items, detail, now }) {
+function WorkItems({ items, detail, now, talk }) {
   return items.map((item) => (
     <div className="work-item" key={item.key}>
       <div className="work-meta">
@@ -39,12 +39,17 @@ function WorkItems({ items, detail, now }) {
         )}
       </div>
       <p>{item.task}</p>
+      {talk && (
+        <button className="textlink" onClick={() => talk(item.job, item.actor)}>
+          打开本组对话
+        </button>
+      )}
       {detail && !!item.route?.length && <small>派工路径　{item.route.join(' → ')}</small>}
     </div>
   ))
 }
 
-export function ActivityPanel({ roles, groups, select, online, selected }) {
+export function ActivityPanel({ roles, groups, select, online, selected, talk }) {
   const [now, setNow] = useState(Date.now)
   const items = selected ? groups.get(selected) : [...groups.values()].flat()
   const timed = online && items?.some((x) => x.since && x.state !== 'stopping')
@@ -58,7 +63,7 @@ export function ActivityPanel({ roles, groups, select, online, selected }) {
   if (selected)
     return (
       <div className="role-work">
-        <WorkItems items={items} detail now={online && now} />
+        <WorkItems items={items} talk={talk} detail now={online && now} />
       </div>
     )
   if (!items.length)

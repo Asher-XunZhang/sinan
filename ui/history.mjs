@@ -110,3 +110,55 @@ export function findRecord(row, query) {
   if (contains(job?.assignment?.fromTitle))
     return { actor: job.assignment.from, clip: job.assignment.fromTitle }
 }
+
+// Preserve the original conversation and its full deletion receipt. A project's
+// view can point at a particular execution without splitting that conversation.
+export function projectBuckets(rows, projects = [], requests = []) {
+  const names = new Map(projects.map((p) => [p.id, p.name]))
+  const pending = new Set(requests.map((r) => r.job || r.conversation).filter(Boolean))
+  const groups = new Map()
+  for (const row of rows) {
+    const ids = new Set(row.executions.map((j) => j.project || j.study?.project).filter(Boolean))
+    if (!ids.size) for (const m of row.chat) if (m.project) ids.add(m.project)
+    if (!ids.size) ids.add(row.job ? '@organization' : '@chat')
+    for (const id of ids) {
+      const jobs = row.executions.filter((j) => (j.project || j.study?.project || '@organization') === id)
+      const approval = jobs.find(
+        (j) => pending.has(j.id) || j.dialogue?.some((m) => m.status === 'confirming'),
+      )
+      const running = jobs.find((j) => ['running', 'stopping'].includes(j.status))
+      const waiting = jobs.find((j) => j.status === 'queued')
+      const target = approval || running || waiting || jobs.at(-1)
+      const needsAnswer = approval || pending.has(row.id) || row.chat.some((m) => m.status === 'confirming')
+      const state = needsAnswer
+        ? 'decision'
+        : running
+          ? 'active'
+          : waiting
+            ? 'waiting'
+            : ['blocked', 'failed', 'interrupted'].includes(target?.status)
+              ? 'blocked'
+              : 'idle'
+      if (!groups.has(id))
+        groups.set(id, {
+          id,
+          name:
+            names.get(id) ||
+            target?.projectName ||
+            (id === '@chat' ? '独立对话' : id === '@organization' ? '组织讨论' : '已移除项目'),
+          entries: [],
+          active: 0,
+          waiting: 0,
+          decision: 0,
+          blocked: 0,
+          idle: 0,
+        })
+      const group = groups.get(id)
+      group.entries.push({ row, state, target })
+      group[state]++
+    }
+  }
+  const order = { decision: 0, active: 1, waiting: 2, blocked: 3, idle: 4 }
+  for (const g of groups.values()) g.entries.sort((a, b) => order[a.state] - order[b.state])
+  return [...groups.values()]
+}

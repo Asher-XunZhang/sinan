@@ -14,6 +14,7 @@ export function workByRole(roles, jobs, project) {
       items.push({
         ...x,
         actor: role.id,
+        job: job.id,
         key: job.id + '/' + (x.key ?? role.id),
         state,
         projectName: job.projectName || (job.study ? '对话复盘' : '组织讨论'),

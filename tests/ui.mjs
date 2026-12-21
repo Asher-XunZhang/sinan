@@ -773,6 +773,7 @@ try {
   const reviews = {
     ...negotiated,
     id: 'run-check',
+    project: sample.projects[0].id,
     status: 'running',
     steps: [],
     created: Date.now(),
@@ -794,13 +795,30 @@ try {
       },
     ],
   }
-  sample.jobs.unshift(reviews, {
-    ...office,
-    id: 'hidden',
-    source: '自动复盘 · 分工',
-    automatic: true,
-    shortTitle: '系统分工复盘',
-  })
+  sample.projects.push({ ...sample.projects[0], id: 'unrelated-2', name: '第二项目' })
+  const other = {
+    ...reviews,
+    id: 'another-run',
+    project: 'unrelated-2',
+    projectName: '第二项目',
+    status: 'queued',
+    goal: '校验旧版文件',
+    waitingReason: '等待同一工作目录释放',
+    live: [],
+    dialogue: [],
+  }
+  sample.jobs.unshift(
+    reviews,
+    other,
+    { ...other, id: 'another-root', goal: '导出旧版文件', status: 'done', waitingReason: undefined },
+    {
+      ...office,
+      id: 'hidden',
+      source: '自动复盘 · 分工',
+      automatic: true,
+      shortTitle: '系统分工复盘',
+    },
+  )
   sample.requests = [
     {
       id: 'q',
@@ -837,12 +855,35 @@ try {
   assert.equal(await scan.evaluate((el) => el.getAnimations().length), 0)
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await btn('查看全部').click()
+  const scope = page.getByRole('navigation', { name: '按项目查看会话' })
+  await scope.getByRole('button', { name: /第二项目.*2 组/ }).click()
+  assert.equal(await page.locator('.history-browser .history-result').count(), 2)
+  await scope.getByRole('button', { name: '全部项目' }).click()
   const auto = page.getByLabel(/显示自动会话/)
   assert.equal(await auto.isChecked(), false)
   await auto.check()
   assert.equal(await auto.isChecked(), true)
   await auto.uncheck()
   await page.keyboard.press('Escape')
+  await page
+    .locator('.chat-progress')
+    .getByText(/待你确认/)
+    .waitFor()
+  await btn('CEO 办公室').click()
+  const overview = page.locator('.project-overview')
+  await overview.locator('summary').filter({ hasText: '第二项目' }).click()
+  await overview.getByText('等待同一工作目录释放').waitFor()
+  await overview.screenshot({ path: output + '/overview.png' })
+  await btn('组织架构').click()
+  await overview.locator('summary').filter({ hasText: '第二项目' }).click()
+  await overview.getByText('等待同一工作目录释放').click()
+  await page
+    .locator('.chat-progress')
+    .getByText(/等待同一工作目录释放/)
+    .waitFor()
+  await btn('项目').click()
+  await page.locator('.project-threads summary').filter({ hasText: '第二项目' }).click()
+  await page.locator('.project-threads').getByText('等待同一工作目录释放').waitFor()
   await btn('组织决议').click()
   await page.getByLabel('按任务查看决议').waitFor()
   await choose(page.getByLabel('按任务查看决议'), 'run-check')
@@ -1350,6 +1391,11 @@ try {
   )
   await find.fill('')
   await page.setViewportSize({ width: 320, height: 620 })
+  const projectStrip = library.locator('.project-scope')
+  if (await projectStrip.count())
+    assert.ok(
+      (await projectStrip.boundingBox()).y < (await library.locator('.history-results').boundingBox()).y,
+    )
   await library.screenshot({ path: output + '/library.png' })
   assert.ok(await library.evaluate((el) => el.scrollWidth <= el.clientWidth))
   await page.keyboard.press('Escape')

@@ -106,7 +106,8 @@ export function Study({ projects, act, close, navigate, o, initial, authorize, s
           <>
             <p>
               全员学习 · {o.roles.length}{' '}
-              个岗位各自调用模型，依据所选会话改进本人方法。新方法直接试用，验证通过前保留旧版。
+              个岗位各自调用模型，依据所选会话改进本人方法。新方法直接试用，验证通过前保留旧版。扫描所选会话已结束轮次的文字，包含进度和中断记录。首轮最多节选
+              48 轮，每轮 1,100 字符。岗位可查目录，按需展开全文。不读图片、附件和工具日志。
             </p>
             <div className="study-tabs">
               <button aria-pressed={!reviewed} onClick={() => showReviewed(false)}>

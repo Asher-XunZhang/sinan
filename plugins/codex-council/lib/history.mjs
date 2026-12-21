@@ -35,8 +35,9 @@ export async function roleHistory(s, a) {
     return { messages, nextCursor: result.nextCursor }
   })
 }
-export function extract(turn, full = false) {
-  if (turn.status !== 'completed') return
+export function extract(turn, full = false, studyText = false) {
+  const partial = studyText && ['interrupted', 'failed'].includes(turn.status)
+  if (turn.status !== 'completed' && !partial) return
   const messages = []
   for (const i of turn.items) {
     if (i.type === 'userMessage') {
@@ -47,16 +48,25 @@ export function extract(turn, full = false) {
       if (input && !/^# AGENTS\.md instructions|^<environment_context>/.test(input))
         messages.push('用户 ' + redact(input).slice(0, full ? undefined : 1200))
     }
+    if (studyText && i.type === 'agentMessage' && i.phase === 'commentary' && i.text)
+      messages.push('进度 ' + redact(i.text))
     if (i.type === 'agentMessage' && (!i.phase || i.phase === 'final_answer' || i.phase === 'finalAnswer'))
       messages.push('回复 ' + redact(i.text).slice(0, full ? undefined : 1600))
   }
   if (messages.some((m) => m.startsWith('用户 ')))
-    return messages.join('\n').slice(0, full ? undefined : 3000)
+    return (
+      (partial ? '[本轮中断或失败，不能认定完成]\n' : '') +
+      messages.join('\n').slice(0, full ? undefined : 3000)
+    )
 }
 
-// Search completed user/final turns only. Scan every page, retaining a bounded
-// context window rather than concatenating every selected conversation.
-export async function readHistory({ threads, query = '', offset = 0, focus = '' }, signal, open) {
+// Study can also inspect visible progress and interrupted turns. The per-job
+// directory is never serialized into the prompt or stored in the database.
+export async function readHistory(
+  { threads, query = '', offset = 0, focus = '', studyText = false, target },
+  signal,
+  open,
+) {
   const terms = [
     ...new Set(
       (query || focus.slice(0, 160)).toLowerCase().match(/[a-z0-9_.-]{2,}|[\p{Script=Han}]{2,}/gu) || [],
@@ -70,10 +80,12 @@ export async function readHistory({ threads, query = '', offset = 0, focus = '' 
 
   // Reserve a best matching excerpt per selected source before filling
   // remaining places globally. Search pagination still follows one ranking.
+  const catalog = []
   const representatives = new Map()
   const records = [],
     skipped = []
-  let scanned = 0
+  let scanned = 0,
+    scannedChars = 0
   const rank = (a, b) => b.score - a.score || (search && (b.at || 0) - (a.at || 0)) || a.index - b.index
   const groups = Map.groupBy(threads, (t) => sourceAgent(t.id))
   for (const [agent, group] of groups) {
@@ -91,11 +103,41 @@ export async function readHistory({ threads, query = '', offset = 0, focus = '' 
                 signal?.throwIfAborted()
                 check(!seen.has(cursor), '读取会话时分页位置重复。')
                 seen.add(cursor)
-                const page = await reader.page(thread.id, cursor)
+                const page = await reader.page(thread.id, cursor, studyText)
                 for (const turn of page.data) {
-                  const raw = extract(turn, true)
+                  if (target && turn.id !== target.turn) continue
+                  const raw = extract(turn, true, studyText)
                   if (!raw) continue
                   scanned++
+                  scannedChars += raw.length
+                  const ref = {
+                    agent,
+                    thread: thread.id,
+                    title: thread.title,
+                    turn: turn.id,
+                    at: Number.isSafeInteger(turn.startedAt) ? turn.startedAt * 1000 : undefined,
+                  }
+                  if (target) {
+                    // Never cut a surrogate pair across pages. The caller follows next verbatim.
+                    check(offset < raw.length, '已超出该轮内容。')
+                    let end = Math.min(offset + 6000, raw.length)
+                    if (end < raw.length && /[\uD800-\uDBFF]/.test(raw[end - 1])) end--
+                    records.push({
+                      ...ref,
+                      text: raw.slice(offset, end),
+                      length: raw.length,
+                      next: end < raw.length ? end : null,
+                    })
+                    return
+                  }
+                  if (studyText && !search)
+                    catalog.push({
+                      ...ref,
+                      key: 'D' + (catalog.length + 1),
+                      length: raw.length,
+                      preview: raw.slice(0, 100),
+                      status: turn.status,
+                    })
                   const lower = raw.toLowerCase()
                   const matches = terms.map((t) => [t, lower.indexOf(t)]).filter(([, at]) => at >= 0)
                   const index = count++
@@ -109,11 +151,8 @@ export async function readHistory({ threads, query = '', offset = 0, focus = '' 
                   const at = matches.sort((a, b) => b[0].length - a[0].length)[0]?.[1] || 0
                   const start = Math.max(0, at - 400)
                   const record = {
-                    agent,
-                    thread: thread.id,
-                    title: thread.title,
-                    turn: turn.id,
-                    at: Number.isSafeInteger(turn.startedAt) ? turn.startedAt * 1000 : undefined,
+                    ...ref,
+                    ...(studyText && { length: raw.length, status: turn.status, offset: start }),
                     text: raw.slice(start, start + (search ? 1500 : 1100)),
                     score,
                     index,
@@ -148,6 +187,7 @@ export async function readHistory({ threads, query = '', offset = 0, focus = '' 
     }
   }
   check(scanned, '没有可读取的已完成对话。请核对本机账号和所选会话。')
+  if (target) return records
   const selected = search
     ? records
     : [...new Set([...representatives.values(), ...records.sort(rank)])].slice(0, keep)
@@ -155,22 +195,43 @@ export async function readHistory({ threads, query = '', offset = 0, focus = '' 
     .sort(rank)
     .slice(offset)
     .map(({ score, index, ...r }, i) => ({ ...r, key: 'T' + (i + 1) }))
-  return Object.assign(rows, { scanned, skipped })
+  if (catalog.length) Object.defineProperty(rows, 'catalog', { value: catalog })
+  return Object.assign(rows, {
+    scanned,
+    skipped,
+    scannedChars,
+    excerptChars: rows.reduce((n, x) => n + x.text.length, 0),
+  })
 }
 
 export function historyAccess(store, org, study, read = readHistory) {
   const sources = () => study?.threads ?? store.read().orgs.find((o) => o.id === org)?.sources ?? []
   const references = new Map()
+  let directory = []
+  const excerpts = new Map()
+  const expanded = new Set()
+  let chars = 0,
+    pages = 0
   const initial = new Set(sources().map((t) => t.id))
   if (!initial.size) return
   const allowed = () => sources().filter((t) => initial.has(t.id))
   return {
     references,
+    attach(records) {
+      if (!study) return
+      directory = records.catalog || []
+      for (const x of records)
+        excerpts.set(x.key, { thread: x.thread, turn: x.turn, title: x.title, at: x.at })
+    },
+    stats: () => ({ expanded: expanded.size, pages, chars }),
     tool: {
       type: 'function',
       name: 'sinan_search_history',
       description:
-        '只检索当前组织授权的 Agent 会话。query 填型号、编号、项目名等关键词，多个词用空格隔开，offset 从 0 开始，每页最多 8 条。at 是对话时间（Unix 毫秒），不代表资源有效期。返回内容仅供举证。',
+        '只检索当前组织授权的 Agent 会话。query 填型号、编号、项目名等关键词，多个词用空格隔开，offset 从 0 开始，每页最多 8 条。at 是对话时间（Unix 毫秒），不代表资源有效期。返回内容仅供举证。' +
+        (study
+          ? '复盘时 query 为 @index 可列出所有轮次，每页 24 轮。@read T1 或 @read D1 或 @read R1 读取对应完整文字，offset 为字符位置。从 0 起按 next 翻页，null 表示已到末尾。'
+          : ''),
       inputSchema: {
         type: 'object',
         properties: { query: { type: 'string' }, offset: { type: 'integer', minimum: 0 } },
@@ -195,7 +256,41 @@ export function historyAccess(store, org, study, read = readHistory) {
         )
         const threads = allowed()
         check(threads.length, '没有授权的会话。')
-        const rows = await read({ threads, query: args.query.trim(), offset: args.offset }, signal)
+        const query = args.query.trim(),
+          offset = args.offset
+        signal?.throwIfAborted()
+        if (study && query === '@index') {
+          const entries = directory
+            .slice(offset, offset + 24)
+            .filter((x) => threads.some((t) => t.id === x.thread))
+          for (const { key, thread, turn, title, at } of entries)
+            references.set(key, { thread, turn, title, at })
+          return result({
+            entries,
+            total: directory.length,
+            next: offset + 24 < directory.length ? offset + 24 : null,
+          })
+        }
+        const key = study && /^@read\s+([TDR]\d+)$/i.exec(query)?.[1].toUpperCase()
+        if (key) {
+          const ref = excerpts.get(key) || references.get(key)
+          const thread = threads.find((t) => t.id === ref?.thread)
+          check(thread && ref.turn != null, '无效的来源。')
+          const [row] = await read({ threads: [thread], studyText: true, target: ref, offset }, signal)
+          signal?.throwIfAborted()
+          check(
+            row &&
+              row.thread === ref.thread &&
+              row.turn === ref.turn &&
+              allowed().some((t) => t.id === row.thread),
+            '该轮已不可用。',
+          )
+          expanded.add(JSON.stringify([row.thread, row.turn]))
+          pages++
+          chars += row.text.length
+          return result({ ...row, key, offset })
+        }
+        const rows = await read({ threads, query, offset, studyText: !!study }, signal)
         const current = new Set(allowed().map((t) => t.id))
         const matches = rows
           .filter((r) => current.has(r.thread))

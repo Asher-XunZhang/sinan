@@ -1,3 +1,4 @@
+import { feedbackKinds } from './acceptance.mjs'
 import { related } from './relations.mjs'
 
 // An adaptive assignment cannot widen the project roster or remove a required check.
@@ -26,7 +27,7 @@ export function reviewCandidates(j, worker) {
 export function reviewOptions(j, worker, jobs, cache = new Map()) {
   return reviewCandidates(j, worker).map((r) => {
     if (cache.has(r.id)) return cache.get(r.id)
-    const recent = jobs
+    const peers = jobs
       .filter(
         (p) =>
           p.id !== j.id &&
@@ -37,6 +38,9 @@ export function reviewOptions(j, worker, jobs, cache = new Map()) {
           p.contextKey === j.contextKey &&
           p.contextKey,
       )
+      .filter((p) => p.steps.some((x) => x.phase === 'review' && x.actor === r.id))
+      .slice(0, 6)
+    const recent = peers
       .flatMap((p) => p.steps.filter((x) => x.phase === 'review' && x.actor === r.id && x.checks?.verified))
       .slice(0, 6)
     const tokens = recent.map((x) => x.tokens).filter((n) => Number.isFinite(n) && n > 0)
@@ -46,6 +50,8 @@ export function reviewOptions(j, worker, jobs, cache = new Map()) {
       职责: r.duty?.slice(0, 100),
       忙碌: jobs.some((x) => x.status === 'running' && x.live?.some((y) => y.actor === r.id)),
       近期核验: recent.length,
+      参与任务的反馈: peers.map((p) => feedbackKinds[p.routingFeedback?.kind]).filter(Boolean),
+      退回后通过: peers.filter((p) => p.cooperation?.rework && p.status === 'done').length,
       发现需返工: recent.filter((x) => x.returnForCorrection).length,
       平均已记录tokens: tokens.length
         ? Math.round(tokens.reduce((a, b) => a + b, 0) / tokens.length)
@@ -71,7 +77,7 @@ export function dispatchRoster(options) {
 }
 
 export const guidance =
-  '每项选择一位独立复核人 reviewer（该执行人可选复核中的 id），reviewReason 写任务风险和选人依据，reviewGap 仅在现有岗位确有能力或负载缺口时写明具体依据，否则留空。若交下级继续拆分，三项留空，由实际派工人决定。不得自审、互审或选同批执行人。固定复核和审计仍须执行。按职责和既有证据优先让合适的专业岗位承担常规验收，上级提供技术指导和最终把关。优先选能达标且有较低实际用量的岗位落实明确方案，不能仅按模型名推断费用或因节省而省略验证。'
+  '按风险和同项目历史选择岗位，参考实际拦截、漏检、误退和复核成本。任务级反馈不能直接归责个人。每项选择一位独立复核人 reviewer（该执行人可选复核中的 id），reviewReason 写任务风险和选人依据，reviewGap 仅在现有岗位确有能力或负载缺口时写明具体依据，否则留空。若交下级继续拆分，三项留空，由实际派工人决定。不得自审、互审或选同批执行人。固定复核和审计仍须执行。按职责和既有证据优先让合适的专业岗位承担常规验收，上级提供技术指导和最终把关。优先选能达标且有较低实际用量的岗位落实明确方案，不能仅按模型名推断费用或因节省而省略验证。'
 
 export async function selectReview(j, worker, task, meta, steps, jobs, stage) {
   const previous = steps.find(

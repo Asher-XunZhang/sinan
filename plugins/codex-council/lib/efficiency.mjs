@@ -192,7 +192,7 @@ export function cooperationOutcome(j) {
   const c = j.cooperation
   if (c.missed || c.external) return 'unknown'
   const kind = j.routingFeedback?.kind
-  if (['miss', 'unnecessary', 'route'].includes(kind)) return 'corrected'
+  if (['miss', 'unnecessary', 'route', 'mistaken', 'duplicate'].includes(kind)) return 'corrected'
   if (c.rework) return 'rework'
   if (j.status !== 'done') return 'blocked'
   if (j.routingFeedback && kind !== 'verified') return 'unknown'
