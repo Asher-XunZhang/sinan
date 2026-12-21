@@ -108,7 +108,18 @@ export function recall(o, r, j, phase) {
   const history = (book?.history || []).filter((x) => x.phase === phase && x.project === project)
   preferEfficient(list, history, r)
   const recent = history[0]
-  const negative = history.slice(1).find((x) => x.outcome === 'blocked' || x.rework)
+  const needsEvidence = (x) =>
+    x.outcome === 'blocked' || x.rework || x.grade === 'failed' || x.taskStatus === 'blocked'
+  const negative = history.slice(1).find(needsEvidence)
+  // Keep methods and lessons. Do not replay the full answer to another
+  // successful task as background on each new delivery or independent review.
+  const routine = (x) =>
+    ['work', 'review', 'report'].includes(phase) &&
+    x?.outcome === 'done' &&
+    x.taskStatus === 'done' &&
+    !needsEvidence(x) &&
+    ['observe', 'reuse'].includes(x.economy?.strategy) &&
+    (x.lesson || x.next || x.economy.next)
   const compact = !!(
     recent?.economy?.strategy === 'reuse' &&
     recent.model === r.model &&
@@ -122,13 +133,13 @@ export function recall(o, r, j, phase) {
   const memory = { methods: [], feedback: [] }
   for (const h of [
     recent,
-    (recent && !recent.rework && recent.outcome !== 'blocked' && negative) || (!compact && history[1]),
+    (recent && !needsEvidence(recent) && negative) || (!compact && !routine(history[1]) && history[1]),
   ]) {
     if (!h) continue
     const { outcome, lesson, next, seconds, rework } = h
     memory.feedback.push({
       outcome,
-      feedback: text(h.feedback, compact && h === recent ? 200 : 540),
+      feedback: routine(h) ? undefined : text(h.feedback, 540),
       economy: h === recent ? h.economy?.next : undefined,
       blockedBy: h.blockedBy,
       lesson,

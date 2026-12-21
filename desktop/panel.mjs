@@ -2,10 +2,13 @@ import { BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from 'electro
 import { join } from 'node:path'
 
 const mac = process.platform === 'darwin'
-const icon = (count) =>
-  nativeImage.createFromPath(
+function icon(count) {
+  const image = nativeImage.createFromPath(
     join(import.meta.dirname, mac ? 'tray-' + Math.min(count, 10) + '@2x.png' : 'tray.png'),
   )
+  if (mac) image.setTemplateImage(true)
+  return image
+}
 
 // The menu panel receives only the current organization's display rows. Resolve
 // clicks against the latest snapshot, even if a decision has just been handled.

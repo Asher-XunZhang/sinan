@@ -98,6 +98,7 @@ test('one idle optimization compares outcomes, protects private work and binds n
       },
     ]
   })
+  act({ type: 'optimizePrompts' })
   await Promise.all([engine.tick(), engine.tick()])
   assert.equal(specs.length, 2)
   assert.ok(specs.every((x) => !x.write && x.cwd === 'empty' && !/private|confidential/.test(x.prompt)))
@@ -263,7 +264,14 @@ test('automatic diagnosis distinguishes repeated handoffs from unrelated returns
     })
     await h.engine.tick()
     const { last } = h.office()
-    assert.equal(h.office().active, active)
+    // This candidate only shortens the summary. The signal earns a test,
+    // not automatic promotion for tying the original on quality.
+    assert.equal(h.office().active, 0)
+    if (active) {
+      assert.equal(h.office().trials[0].accepted, false)
+      assert.equal(last.metrics.delivery.reworked, 2)
+      assert.equal(last.metrics.delivery.metered, 0)
+    }
     assert.equal(last.metrics.handoffs.pairs, pairs)
     assert.equal(last.metrics.handoffs.uncertain, uncertain)
     assert.equal(last.metrics.handoffs.recovered, 2 - uncertain)
@@ -340,4 +348,43 @@ test('proactive handoff advice stays within comparable tasks and expires with cl
   assert.equal(hint([{ ...other, project: 'other' }]), undefined)
   assert.equal(hint([{ ...clean, ended: 8 }, past]), undefined)
   assert.equal(hint(deliveries('org', { missing: true })), undefined)
+})
+
+test('automatic exact de-duplication spends only the evaluation turn and counts all delivery costs', async () => {
+  for (const ok of [true, false]) {
+    const calls = []
+    const h = setup(async (spec) => {
+      calls.push(spec)
+      const failed = { ...pass, 复核: 'done' }
+      return ok ? checks : { A: failed, B: failed, tokens: 45 }
+    })
+    h.assign()
+    h.db.update((s) => {
+      const o = s.orgs[0]
+      o.count = 3
+      const goal = 'private goal '.repeat(100)
+      s.jobs = ['done', 'done', 'blocked'].map((status, i) => ({
+        id: String(i),
+        org: o.id,
+        kind: 'work',
+        status,
+        goal,
+        steps: [
+          { phase: 'work', task: goal, tokens: 120, status },
+          { phase: 'review', tokens: 80, status },
+        ],
+        reflections: [{ tokens: 45 }, { local: true }],
+        learning: { tokens: 245 },
+      }))
+    })
+    await h.engine.tick()
+    const { last, active, versions } = h.office()
+    assert.equal(calls.length, 1)
+    assert.doesNotMatch(calls[0].prompt, /private goal/)
+    assert.ok(calls[0].outputSchema.properties.A)
+    assert.equal(last.tokens, 45)
+    assert.deepEqual(last.metrics.delivery, { done: 2, reworked: 0, metered: 3, tokens: 735 })
+    assert.equal(active, ok ? 1 : 0)
+    if (ok) assert.deepEqual(versions[0].plan, { ...defaults, context: ['task1'] })
+  }
 })

@@ -49,10 +49,15 @@ export async function comparePrompts(spec, base, candidate, call) {
     cases.filter(([key, , options]) => answers?.[key] !== options[0]).map(([key]) => key)
   const rejected = misses(order ? result.A : result.B)
   const baseline = misses(order ? result.B : result.A)
+  // Both variants share a model turn, so its receipt cannot tell us the
+  // cost of either variant. A tie can enable exact task de-duplication,
+  // never a claim of savings based on a shorter string.
+  const deduplicate = base.context[0] === 'task0' && candidate.plan.context[0] === 'task1'
   return {
+    deduplicate,
     total: cases.length,
     rejected,
     baseline,
-    pass: !rejected.length && (baseline.length > 0 || candidate.after < candidate.before),
+    pass: !rejected.length && (baseline.length > 0 || deduplicate),
   }
 }

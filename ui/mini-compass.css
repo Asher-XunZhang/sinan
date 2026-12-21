@@ -4,7 +4,8 @@
 .mini-anchor {
   --surface: linear-gradient(165deg, #fffffffa, #f0f7f5f5);
   --rim: #ffffff;
-  --needle: #078473;
+  --needle: #00796b;
+  --south: #f0ad3f;
   --diameter: 60px;
   --length: var(--diameter);
   --depth: var(--diameter);
@@ -40,7 +41,7 @@
   --length: 82px;
 }
 .mini-anchor[data-tab][data-active] {
-  --length: 104px;
+  --length: 112px;
 }
 .mini-anchor[data-tab][data-long] {
   --length: 124px;
@@ -93,13 +94,18 @@
 }
 .mini-content .mini-dial {
   transform: rotate(calc(-1 * var(--angle)));
-  width: 54px;
-  height: 54px;
+  width: 40px;
+  height: 40px;
   pointer-events: none;
 }
-.mini-anchor[data-tab] .mini-dial {
-  width: 24px;
-  height: 24px;
+.mini-anchor[data-active]:not([data-side]) .mini-dial {
+  width: 36px;
+  height: 36px;
+  transform: rotate(90deg) translateX(-2.5px);
+}
+.mini-anchor[data-tab] .mini-content .mini-dial {
+  width: 22px;
+  height: 22px;
 }
 .mini-summary > span {
   position: absolute;
@@ -141,7 +147,15 @@
 .mini-off {
   background: #526575;
 }
-.mini-anchor[data-tab][data-active] .mini-dial,
+.mini-anchor[data-tab] .mini-summary .mini-dial {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--needle);
+}
+.mini-anchor[data-tab] .mini-summary:has(.mini-busy) .mini-pending {
+  order: -1;
+}
 .mini-anchor[data-tab] .mini-busy svg {
   display: none;
 }
@@ -151,12 +165,13 @@
   top: 50%;
   transform: translate(-50%, -50%) rotate(calc(-1 * var(--angle)));
   display: flex;
-  gap: 5px;
+  align-items: center;
+  gap: 3px;
   pointer-events: auto;
 }
 .mini-anchor[data-tab]:is([data-side='left'], [data-side='right']) .mini-summary {
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 .mini-anchor[data-tab] .mini-summary > span {
   position: static;
@@ -189,7 +204,8 @@
   .mini-anchor {
     --surface: linear-gradient(155deg, #324244f7, #162325f7);
     --rim: #263332;
-    --needle: #64e3ce;
+    --needle: #78ebcb;
+    --south: #ffca55;
     --tab-ink: #f0f7f5;
     --dot: #ffa960;
   }

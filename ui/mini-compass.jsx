@@ -4,17 +4,11 @@ import './mini-compass.css'
 
 function Compass() {
   return (
-    <svg className="mini-dial" viewBox="0 0 56 56" aria-hidden="true">
-      <circle cx="28" cy="28" r="26.5" fill="none" stroke="currentColor" strokeOpacity=".16" />
-      <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity=".62">
-        <path d="M28 5v3M28 48v3M5 28h3M48 28h3" />
-      </g>
-      <g transform="translate(28 28) rotate(38)">
-        <path d="M-6 0 -1.2 -20Q0 -23 1.2 -20L6 0Z" fill="currentColor" />
-        <path d="M-6 0 -1.2 20Q0 23 1.2 20L6 0Z" fill="#E79A33" />
-        <path d="M0 -21.5 6 0 0 21.5Z" fill="#102e28" opacity=".15" />
-        <circle r="4.1" fill="#fff" />
-        <circle r="2.4" fill="#175E53" />
+    <svg className="mini-dial" viewBox="0 0 52 52" aria-hidden="true">
+      <g transform="translate(26 26) rotate(39)">
+        <path fill="currentColor" d="M-10.3 0-2.1-22Q0-27 2.1-22L10.3 0Z" />
+        <path fill="var(--south)" d="M-10.3 0-2.1 22Q0 27 2.1 22L10.3 0Z" />
+        <circle r="4.4" fill="var(--rim)" />
       </g>
     </svg>
   )
@@ -130,10 +124,11 @@ export function MiniCompass({ desktop, edge, online, count, running }) {
         }}
       >
         <span className="mini-content" style={{ clipPath: 'url(#' + outline + ')' }} aria-hidden="true">
-          <Compass />
+          {!(tab && active) && <Compass />}
         </span>
         {active && (
           <span className="mini-summary" aria-hidden="true">
+            {tab && <Compass />}
             {!online ? (
               <span className="mini-off">
                 <WifiOff />

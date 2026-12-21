@@ -1,10 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
   <title>司南 · Sinan</title>
-  <rect rx="30" width="128" height="128" fill="#007567"/>
-  <g transform="translate(64 64) rotate(40)">
-    <path fill="#80E4CC" d="M-24-36a43.27 43.27 0 0 0 0 72 5 5 0 0 0 5.55-8.32 33.27 33.27 0 0 1 0-55.36A5 5 0 0 0-24-36ZM24 36a43.27 43.27 0 0 0 0-72 5 5 0 0 0-5.55 8.32 33.27 33.27 0 0 1 0 55.36A5 5 0 0 0 24 36Z"/>
-    <path fill="#FFFFFF" d="M-17 0Q-17-3-15-8L-3-47Q0-55 3-47L15-8Q17-3 17 0V1H-17Z"/>
-    <path fill="#FFCA56" d="M17 0Q17 3 15 8L3 47Q0 55-3 47L-15 8Q-17 3-17 0Z"/>
-    <circle r="7.5" fill="#007567"/>
+  <rect rx="30" width="128" height="128" fill="#00786A"/>
+  <g transform="translate(64 64) rotate(39) scale(2)">
+    <path fill="#fff" d="M-10.3 0-2.1-22Q0-27 2.1-22L10.3 0Z"/>
+    <path fill="#FFCA55" d="M-10.3 0-2.1 22Q0 27 2.1 22L10.3 0Z"/>
+    <circle r="4.4" fill="#00786A"/>
   </g>
 </svg>

@@ -42,7 +42,7 @@ node tests/live-study.mjs
 
 ## 图标
 
-[方形原稿](ui/sinan.svg)保留完整背景和居中的双向指针。参考 [Apple 的应用图标指南](https://developer.apple.com/design/human-interface-guidelines/app-icons/)，把系统裁切与图形设计分开。构建时为插件和网页生成圆角版本。桌面端可用[无圆角的 1024 像素 PNG](docs/media/app-icon.png)。下图从左到右为 160、64、32、24 和 16 像素。
+[方形原稿](ui/sinan.svg)保留完整背景和居中的双色磁针。磁针相对竖直方向顺时针偏转 39°。修改时同步核对悬浮窗的双色版本和 macOS 菜单栏的单色轮廓。参考 [Apple 的应用图标指南](https://developer.apple.com/design/human-interface-guidelines/app-icons/)，把系统裁切与图形设计分开。构建时为插件和网页生成圆角版本。桌面端可用[无圆角的 1024 像素 PNG](docs/media/app-icon.png)。下图从左到右为 160、64、32、24 和 16 像素。
 
 ![浅色和深色背景中的司南图标](docs/media/sizes.png)
 

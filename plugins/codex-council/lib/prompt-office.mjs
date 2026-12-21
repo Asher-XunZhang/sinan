@@ -1,3 +1,4 @@
+import { stageUsage } from './efficiency.mjs'
 import { binding, supports } from './agents.mjs'
 import { observations, diagnosis, history, trackTrial } from './prompt-feedback.mjs'
 import { comparePrompts } from './prompt-checks.mjs'
@@ -97,6 +98,19 @@ function sample(s, o) {
     .sort((a, b) => (b.ended || 0) - (a.ended || 0))
     .slice(0, interval)
   const { handoffs, excluded } = observations(jobs)
+  // Count the entire sampled window, even when a missing receipt excludes
+  // a job from diagnosis. A failed delivery still consumed its recorded turns.
+  const delivery = { done: 0, reworked: 0, metered: 0, tokens: 0 }
+  for (const j of jobs) {
+    if (j.status === 'done') delivery.done++
+    if (j.steps.some((x) => x.returnForCorrection || (x.phase === 'work' && x.attempt > 1)))
+      delivery.reworked++
+    const usage = stageUsage(j)
+    if (usage.complete && j.learning?.tokens === usage.total) {
+      delivery.metered++
+      delivery.tokens += usage.total
+    }
+  }
   const phases = {}
   let duplicateChars = 0
   const affected = new Map()
@@ -132,7 +146,15 @@ function sample(s, o) {
     }
   }
   const repeated = [...affected].filter(([, ids]) => ids.size >= 2).map(([phase]) => phase)
-  return { version: o.promptOffice.active, jobs: jobs.length, phases, duplicateChars, repeated, handoffs }
+  return {
+    version: o.promptOffice.active,
+    jobs: jobs.length,
+    phases,
+    duplicateChars,
+    repeated,
+    handoffs,
+    delivery,
+  }
 }
 
 function request(o, cwd, metrics, limited) {
@@ -168,7 +190,7 @@ function request(o, cwd, metrics, limited) {
           (metrics.duplicateChars >= 1200 ? '也可合并重复目标 context，' : '') +
           '其余段落和顺序必须保持原样。'
         : '') +
-      '你负责优化司南各岗位共享的系统提示词，无需访问任何工具。先看 handoffs，区分交付缺口、交接遗漏和复核失误。退回可能是正确拦截，不能据此削弱独立复核。uncertain 表示送达存疑，已排除。recurring 表示同一配置、执行人和复核人跨任务重复退回，优先改进摘要的交付依据。对照 history 的短语组合、模拟成绩和未通过项，保留互补优点，避免重复失败。模拟通过不代表实际收益。样本不足时只精简明确冗余，不推断因果。调整信息顺序并精简冗余，保持语义、可读性和核验要求。每组按输出顺序选取短语编号；每个词根只选 0 或 1 一种，每个词根都要保留。summary 用顿号连接，其余直接拼接。每组不得变长。duplicateChars 为相同目标可能重复的字符数，有重复时优先用 task1。没有改进时原样保留。reason 用简体中文简述依据及取舍，限 160 字。tokens 为整阶段实测总量，可能仅覆盖部分调用，不能据此声称已节省 token。\n' +
+      '你负责优化司南各岗位共享的系统提示词，无需访问任何工具。先看 handoffs，区分交付缺口、交接遗漏和复核失误。退回可能是正确拦截，不能据此削弱独立复核。uncertain 表示送达存疑，已排除。recurring 表示同一配置、执行人和复核人跨任务重复退回，优先改进摘要的交付依据。对照 history 的短语组合、模拟成绩和未通过项，保留互补优点，避免重复失败。目标是降低每项合格交付的实际总 token，计入返工、复盘和优化调用。delivery 为本组完整计量的任务合计，done 为完成数，reworked 为返工任务数。不同任务难度、漏记或样本不足时不推断节省。保留独立核验和必要交接。仅措辞变短不算改进。模拟题同分时只允许新增同轮重复目标合并能力。每组按输出顺序选取短语编号；每个词根只选 0 或 1 一种，每个词根都要保留。summary 用顿号连接，其余直接拼接。每组不得变长。duplicateChars 为相同目标可能重复的字符数，有重复时优先用 task1。没有改进时原样保留。reason 用简体中文简述依据及取舍，限 160 字。tokens 为整阶段实测总量，可能仅覆盖部分调用，不能据此声称已节省 token。\n' +
       JSON.stringify({
         options,
         current: activePlan(o.promptOffice),
@@ -282,14 +304,27 @@ export function optimizer(db, cwd, invoke, log) {
         if (!matches(db.read())) throw Error('权限变化。')
         calls++
         const response = await invoke(input, controller.signal, () => {})
-        if (Number.isSafeInteger(response.tokens)) {
+        if (Number.isSafeInteger(response.tokens) && response.tokens > 0) {
           tokens += response.tokens
           metered++
         }
         return response
       }
       try {
-        const answer = await call(spec)
+        // If repetition is the only signal the exact transform is known.
+        // Still require the independent, randomized regression check.
+        const mergeOnly =
+          !p.run?.manual &&
+          !metrics.repeated.length &&
+          !metrics.handoffs.recurring &&
+          metrics.duplicateChars >= 1200
+        const answer = mergeOnly
+          ? {
+              ...activePlan(p),
+              context: ['task1'],
+              reason: '仅合并同一轮逐字相同的目标与分工，保留一份原文。',
+            }
+          : await call(spec)
         try {
           candidate = evaluate(p, answer, limited, metrics)
         } catch (e) {
@@ -301,7 +336,7 @@ export function optimizer(db, cwd, invoke, log) {
           else if (!checks.pass)
             error = checks.rejected.length
               ? '未通过模拟测试（' + checks.rejected.join('、') + '）。'
-              : '对照表现相同，文本未缩短。'
+              : '模拟题同分，未新增重复目标合并能力。'
         }
       } catch {
         error = '模型调用未完成，请检查登录和模型设置后重试。'

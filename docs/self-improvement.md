@@ -16,7 +16,25 @@
 
 执行人提供来源、核验结果和缺口。复核人按风险、历史遗漏和证据时效选择全面复算、针对变更核验或其他独立检查。无论选择哪种，都要核实关键结论和必查项。项目指定的复核人、审计、项目经理验收和最高负责人汇报仍须保留。单人组织可以积累经验，不能把自查算作独立复核。
 
-如果同一负责人对同一成员的上一次同类交付已完成独立复核和验收，并且有通过依据，这次就可以考虑在同一轮完成两项判断。复核人需另写验收结论，也可留空，随后单独验收。发生返工、存在多分支、额外复核或审计、项目经理、协调冲突、任务内新消息或未覆盖项时，保留单独验收。模型不能借此免除核验。
+在固定复核的逐级派工中，如果同一负责人对同一成员的上一次同类交付已完成独立复核和验收，并且有通过依据，这次就可以考虑在同一轮完成两项判断。复核人需另写验收结论，也可留空，随后单独验收。发生返工、存在多分支、额外复核或审计、项目经理、协调冲突、任务内新消息或未覆盖项时，保留单独验收。模型不能借此免除核验。
+
+### 每一级汇报解决什么问题
+
+一份交付向上走一层，应该多回答一个问题。以发版为例，工程师能证明补丁修复了登录，测试人员能证明清空缓存后仍能登录。项目负责人还要判断旧客户端能否配合新接口上线。三份结论不同，即使都写着“通过”，也各有用处。
+
+| 环节 | 需要保留的判断 | 可以省下的工作 |
+| --- | --- | --- |
+| 执行人交付 | 改动范围、具体版本、复现步骤和未覆盖项 | 多个部门向同一人索取同一份材料时，共用一次调查 |
+| 独立复核与指定审计 | 复现关键路径、找反例、检查修正后的最新版本。审计按授权另作判断 | 已有可靠记录时按变化和风险选取检查范围，避免照抄执行人的结论 |
+| 直属负责人验收 | 多分支接口是否一致，失败是否影响其他交付，谁能解决分歧 | 符合上节条件的单项交付，可以由同一人同轮作出复核和验收两项判断 |
+| 项目负责人验收 | 业务目标是否全部满足，依赖是否齐全，能否放行下游 | 直接引用技术证据，常规测试不必从头再跑 |
+| 最高负责人汇报 | 能交付什么，哪些事项还受阻，需要用户做什么决定 | 交付路径与剩余风险说清楚即可，完整经过留在协作记录 |
+
+**当前实现。** [直接指派](../plugins/codex-council/lib/execution.mjs)和[逐级派工](../plugins/codex-council/lib/hierarchy.mjs)走不同路径。指定项目负责人时仍须项目验收。按任务安排复核时，总监可依据测试人员的证据判断风险，目前仍单独验收。[同轮验收条件](../plugins/codex-council/lib/collaboration.mjs)只适用于部分固定复核任务。没有自动跳过所有中间层。[最终检查](../plugins/codex-council/lib/harness.mjs)逐项核对最后一次交付后的必审记录，上级摘要不能补齐缺失的核验。
+
+**怎样判断多花的 token 是否值得。** 让不同角色先独立查证，只有结论冲突或证据不足时再围绕分歧讨论。把正确拦截、误退和放行后才发现的缺陷分开统计。漏检应按已知缺陷或后续实际发现来核对，不能从零返工反推零漏检。比较方案时，使用同一批带有已知问题和正常样本的任务，固定验收标准，统计从第一次执行到最终合格的全部用量，另看严重缺陷、等待时间和后续修复成本。不能为了测算开销而在真实交付中撤掉必审。
+
+[多角色讨论研究](https://arxiv.org/abs/2305.14325)在部分推理任务上观察到改进。[区分独立投票和讨论的对照实验](https://arxiv.org/abs/2508.17536)发现，多数收益也可能来自独立作答。[多 Agent 协作研究](https://arxiv.org/abs/2512.08296)显示，任务能否并行拆分会影响结果。这些研究支持按任务选择协作方式，不能用来估算司南的漏检率。司南使用[分工、核验与迭代反馈](https://www.anthropic.com/research/building-effective-agents)，日常复核属于执行时的协作。岗位手册和提示词会更新，当前没有用奖励训练决策策略。
 
 ### 用后续结果检验经验
 
@@ -118,9 +136,11 @@
 | 借鉴的机制 | 司南如何采用 | 边界与验收 |
 | --- | --- | --- |
 | [MAPRO 第 3 节](https://aclanthology.org/2026.findings-eacl.233.pdf)区分岗位表现和交接效果。[MAS-PromptBench 适配说明](https://github.com/juyangbai/MAS-PromptBench/blob/ca336b14bed6d8be963914f36495ad309f332eb0/optimizers/mapro/regime.py#L80-L100)记录了工程简化 | 以项目、配置、执行人和复核人分组，在同一分支和轮次匹配实际交付。记录退回后是否有再次交付及独立核验。保留已验证的复核要求 | 只定位交接信号，不推断责任，不跑全组织组合搜索。用不同岗位、不同配置、送达存疑和返工后通过的样本核对 |
-| [OPRO](https://github.com/google-deepmind/opro/blob/a76bdce2cbf6d4a0d1e570a6fcfe17be9c2abdd7/opro/optimization/opt_utils.py#L49-L86)保留候选与评分，[GEPA](https://github.com/gepa-ai/gepa/blob/a1c0d0339aaac1b547448c3b7f0aa7eab63ecc47/src/gepa/core/adapter.py#L16-L34)利用逐例反馈 | 保留最近 24 次有效对照。按维护人 Agent 类型、模型、推理档位与题集过滤，按渲染后的内容去重，优先选最近一次未采纳和高分短方案，最多四组 | 只回传题目类别，不带答案、项目对话或自由评价。检查历史上限、切换 Agent 和撤权。模拟成绩不能证明真实用量下降 |
+| [OPRO](https://github.com/google-deepmind/opro/blob/a76bdce2cbf6d4a0d1e570a6fcfe17be9c2abdd7/opro/optimization/opt_utils.py#L49-L86)保留候选与评分，[GEPA](https://github.com/gepa-ai/gepa/blob/a1c0d0339aaac1b547448c3b7f0aa7eab63ecc47/src/gepa/core/adapter.py#L16-L34)利用逐例反馈 | 保留最近 24 次有效对照。按维护人 Agent 类型、模型、推理档位与题集过滤，按渲染后的内容去重，优先选最近一次未采纳的方案和高分方案，同分优先近期记录，最多四组 | 只回传题目类别，不带答案、项目对话或自由评价。检查历史上限、切换 Agent 和撤权。模拟成绩不能证明真实用量下降 |
 | [Self-RAG](https://arxiv.org/abs/2310.11511)按需取证，[Apple 机器学习指南](https://developer.apple.com/design/human-interface-guidelines/machine-learning)提醒主动建议需降低误报 | 同类任务最近一次交付退回时提醒执行人先核对证据。缺口影响决策才按当前授权查原始资料。未确认送达时提示先查回执 | 沿用执行轮次和原权限，不增设后台联网或独立会话。检查已授权和离线任务、正常交付后停止提醒 |
-| [prompt_evolution 的洞见手册](https://github.com/Skyseezhang321/prompt_evolution/blob/cef14468d6d03c1b2bbc5035a51f6f37addcde54/docs/insight_handbook_20260609.md#L9-L18)将外部依据与本地验证分开，[Promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/)用程序断言检查结果 | 派工、复核、等待、汇报、放行和摘要之外，增加版本交接、未知回执、资料尚未本地验证三项。任一版缺答或超出选项都不采纳 | 仍用同一批次处理随机标为 A、B 的版本，节省调用但作答可能互相影响。两版都满分时只采纳更短者。固定案例不能替代真实项目验收 |
+| [prompt_evolution 的洞见手册](https://github.com/Skyseezhang321/prompt_evolution/blob/cef14468d6d03c1b2bbc5035a51f6f37addcde54/docs/insight_handbook_20260609.md#L9-L18)将外部依据与本地验证分开，[Promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/)用程序断言检查结果 | 派工、复核、等待、汇报、放行和摘要之外，增加版本交接、未知回执、资料尚未本地验证三项。任一版缺答或超出选项都不采纳 | 仍用同一批次处理随机标为 A、B 的版本，节省调用但作答可能互相影响。两版都满分时，只有新增逐字重复目标合并能力才采纳。固定案例不能替代真实项目验收 |
+
+[上下文工程实践](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)建议选择与本次决策相关的信息。司南在执行、复核和汇报时只传递项目统计得出的建议。普通成功任务已有可用经验时，保留方法和经验，省去旧答复正文。遇到受阻、返工或方法失效时，仍提供相关依据。原记录仍可追溯。[减少请求的做法](https://developers.openai.com/api/docs/guides/latency-optimization)用于自动检查中的确定性去重，只有目标重复时由本地程序生成候选，模型负责回归评测。按 [Apple 的反馈指引](https://developer.apple.com/design/human-interface-guidelines/feedback)，实际用量放在版本依据旁。模拟成绩和真实交付成本分开展示，缺少计量时不估算。
 
 复现入口为 `tests/prompts.test.mjs`、`tests/council.test.mjs` 和 `tests/ui.mjs`。界面复用原有系统提示词窗口，在评测记录里查看基线、候选分数、错项和采用结果。已采用版本仍从原入口回滚。
 

@@ -380,3 +380,18 @@ test('every template breaks ties by comparable results only, keeping checks, fai
     assert.equal(choice(), 'recent')
   }
 })
+
+test('clean task answers stay in the book, while transferable guidance and negative evidence reach the next worker', () => {
+  const { run, book, memory } = fixture()
+  run({ tokens: 800 })
+  const row = book().history[0]
+  row.feedback = 'earlier passing artifact'
+  row.lesson = 'verify the release manifest'
+  assert.equal(memory().feedback[0].lesson, row.lesson)
+  assert.equal(memory().feedback[0].feedback, undefined)
+  assert.equal(row.feedback, 'earlier passing artifact')
+  row.grade = 'failed'
+  assert.equal(memory().feedback[0].feedback, row.feedback)
+  run({ tokens: 790 })
+  assert.ok(memory().feedback.some((x) => x.feedback === row.feedback))
+})

@@ -58,11 +58,16 @@ try {
   const compass = read('plugins/codex-council/assets/compass.svg')
   writeFileSync(join(stage, 'tray.png'), png(32, compass))
   for (let count = 0; count <= 10; count++) {
-    const width = count ? 42 : 20
-    const badge = count
-      ? `<circle cx="32" cy="10" r="9" fill="#ad5105"/><text x="32" y="14" text-anchor="middle" font-family="Helvetica" font-weight="bold" font-size="11" fill="#fff">${count === 10 ? '9+' : count}</text>`
+    // macOS tints a template by its alpha channel. Cut the axle and
+    // pending count out of the silhouette so both survive a dark menu bar.
+    const width = count ? 40 : 20
+    const badge = count ? `<circle cx="30" cy="10" r="9"/>` : ''
+    const label = count
+      ? `<text x="30" y="14" text-anchor="middle" font-family="Helvetica Neue, Helvetica, sans-serif" font-weight="bold" font-size="${count === 10 ? 10 : 12}">${count === 10 ? '9+' : count}</text>`
       : ''
-    const art = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20">${compass.replaceAll('1024', '20')}${badge}</svg>`
+    const art = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20">
+      <mask id="cut"><rect width="100%" height="100%" fill="white"/><circle cx="10" cy="10" r="1.8"/>${label}</mask>
+      <g mask="url(#cut)"><path transform="translate(10 10) rotate(39) scale(.38)" d="M-10.3 0-2.1-22Q0-27 2.1-22L10.3 0 2.1 22Q0 27-2.1 22Z"/>${badge}</g></svg>`
     writeFileSync(join(stage, 'tray-' + count + '@2x.png'), png(width * 2, art))
   }
   for (const platform of process.argv.length > 2 ? process.argv.slice(2) : [process.platform]) {

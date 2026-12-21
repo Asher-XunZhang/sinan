@@ -15,6 +15,8 @@ import {
 function Metrics({ record }) {
   const { checks, metrics, tokens, calls, metered } = record
   if (!metrics) return null
+  const { delivery } = metrics
+  const complete = delivery?.metered === metrics.jobs && (!calls || (calls === metered && tokens > 0))
   return (
     <>
       {calls > 0 && (
@@ -33,7 +35,17 @@ function Metrics({ record }) {
         <details>
           <summary>查看 v{metrics.version} 的执行依据</summary>
           <p>
-            本组 {metrics.jobs} 次执行，可能重复的目标共 {metrics.duplicateChars} 字。
+            本组 {metrics.jobs} 次执行。
+            {delivery && (
+              <>
+                完成 {delivery.done} 项，返工 {delivery.reworked} 项。
+                {complete && delivery.done
+                  ? '计入受阻任务、岗位复盘和本轮优化，平均每项完成用量 ' +
+                    Math.round((delivery.tokens + (tokens || 0)) / delivery.done).toLocaleString() +
+                    ' tokens。'
+                  : '缺少完整计量或已完成的任务，未计算平均用量。'}
+              </>
+            )}
           </p>
           {Object.entries(metrics.phases).map(([key, x]) => (
             <p key={key}>
@@ -43,7 +55,7 @@ function Metrics({ record }) {
                 : '用量未知'}
             </p>
           ))}
-          <p>阶段用量含实际工作，不能据此单独判断提示词节省了多少 token。</p>
+          <p>不同批次的任务难度可能不同。请同时核对验收结果、返工和总用量。</p>
         </details>
       )}
     </>
@@ -249,7 +261,7 @@ export function Prompts({ o, models, act, close }) {
               </button>
             </div>
             <p>
-              可合并同一轮的重复目标，精简或重排分工、摘要、技术复核和汇报的用语。权限、工具与验收要求固定。按需调用模型
+              可合并同一轮的重复目标，精简或重排分工、摘要、技术复核和汇报的用语。权限、工具与验收要求固定。仅有重复目标时自动生成候选，仍需模型评测。每轮调用模型
               1 至 2 次，通过后自动用于新任务。
             </p>
             {who && (
@@ -288,7 +300,7 @@ export function Prompts({ o, models, act, close }) {
             {!!p.trials?.length && (
               <details>
                 <summary>候选评测记录 · 最近 {p.trials.length} 次</summary>
-                <p>每条记录比较同一组模拟题。通过模拟题不代表实际交付已改善。</p>
+                <p>同分时仅在新增重复目标合并能力时采用。实际用量见各版本的执行依据。</p>
                 {p.trials.toReversed().map((t, i) => (
                   <p key={i}>
                     {t.at && fmt(t.at) + ' · '}
@@ -299,7 +311,7 @@ export function Prompts({ o, models, act, close }) {
                     {t.misses.length
                       ? '，未通过' + t.misses.join('、')
                       : !t.accepted
-                        ? '，同分且未缩短'
+                        ? '，同分，保留原版'
                         : ''}
                     。
                   </p>

@@ -34,7 +34,7 @@ Codex 通过官方页面登录，退出会影响共享账号的本机客户端�
 
 按住罗盘拖动，靠近屏幕工作区四边松手即可吸附。移开指针后罗盘收成弧形侧签，悬停恢复罗盘，点按展开输入框。把侧签拖回屏幕中间就能解除吸附。聚焦罗盘后可按 Shift 加方向键贴边，按回车展开。客户端单独保存窗口位置，重开后按当前屏幕的可用范围恢复。
 
-罗盘右上角的橙色数字表示待决策数，右下角的波形和数字表示执行中的对话数。贴边后只保留橙色、青色圆点和数量。待决策数沿用 CEO 办公室的统计，执行数沿用菜单栏的分组。同一对话有待决策事项时，优先显示在待决策中。超过 99 显示 99+，悬停可看完整数字。服务离线时改为断线提示。
+罗盘右上角的橙色数字表示待决策数，右下角的波形和数字表示执行中的对话数。贴边后仍显示磁针，橙点旁是待决策数，青点旁是执行数。待决策数沿用 CEO 办公室的统计，执行数沿用菜单栏的分组。同一对话有待决策事项时，优先显示在待决策中。超过 99 显示 99+，悬停可看完整数字。服务离线时改为断线提示。
 
 ## 调度和执行分别管什么
 
@@ -52,6 +52,7 @@ Codex 通过官方页面登录，退出会影响共享账号的本机客户端�
 ## 设计依据和验证
 
 - [Apple 列表](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)、[搜索栏](https://developer.apple.com/design/human-interface-guidelines/search-fields)和 [VS Code 扩展管理](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace)把查找条目与管理详情分开。司南只列本机服务声明的 Agent，保留各自的登录方式。用 22 项模拟清单检查窄窗口、长名称、搜索、空结果和键盘返回，另用测试账号检查两个已有接入。
+- 按 [Apple 图标指南](https://developer.apple.com/design/human-interface-guidelines/icons)简化小尺寸轮廓，折叠和贴边时均保留磁针与轴心，去掉刻度。macOS 菜单栏使用 [Electron 模板图像](https://www.electronjs.org/docs/latest/api/native-image#imagesettemplateimageoption)，镂空轴心和数字，让系统按背景着色。验收时核对四边吸附、带角标的磁针和待决策入口。
 - 参考 [codex-usage 的定位逻辑](https://github.com/Asher-XunZhang/codex-usage/blob/17454ed5fb80443e3008069245ad8a39630b4957/src/macos/Features/Floating/CapsulePlacement.swift)和 [Electron 自定义窗口交互](https://www.electronjs.org/docs/latest/tutorial/custom-window-interactions)。系统拖动区会吞掉点击事件，罗盘改用指针捕获，松手才根据指针所在屏幕判断吸附。测试分别检查桌面窗口拖动、悬停、展开和多屏坐标计算。
 - [Apple 通知角标](https://developer.apple.com/design/human-interface-guidelines/notifications)、[表盘小组件](https://developer.apple.com/design/human-interface-guidelines/complications)和[动效](https://developer.apple.com/design/human-interface-guidelines/motion)提供了在有限空间里提示状态的做法。司南在浮窗内显示计数，零值隐藏，不改系统应用图标。窗口形变响应系统的减少动态效果设置。
 

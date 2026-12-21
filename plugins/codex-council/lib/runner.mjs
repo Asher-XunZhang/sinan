@@ -754,6 +754,7 @@ export function scheduler(
           // Older role notes may describe a superseded verdict. Put this vote last.
           if (meta.ballot) spec.prompt = label(role) + coachingText + '\n' + prompt
           else if (project && contracts[phase] !== ballot) {
+            const projectTips = guidance(store.read().jobs, o.id, project.id)
             const stable = {
               rules: rulesContext(o) || '本轮无生效的组织规则。\n',
               approach: approachContext(o, role) || '本轮无生效的个人方法论。\n',
@@ -763,7 +764,11 @@ export function scheduler(
                 JSON.stringify({
                   项目: project.name,
                   维护目标: project.goal,
-                  本项目复盘: guidance(store.read().jobs, o.id, project.id),
+                  本项目复盘: ['work', 'review', 'report'].includes(phase)
+                    ? projectTips?.建议.length
+                      ? projectTips.建议
+                      : undefined
+                    : projectTips,
                 }) +
                 '\n',
               ['memory/' + phase]: coachingText + '\n',

@@ -90,6 +90,7 @@ export function trackTrial(office, editor, candidate, checks) {
     baseline: checks.total - checks.baseline.length,
     misses: checks.rejected,
     accepted: checks.pass,
+    deduplicate: checks.deduplicate,
   }
   office.trials = [...(office.trials || []).slice(-23), trial]
 }
@@ -99,15 +100,14 @@ export function history(office, editor) {
     const key = JSON.stringify(renderSections(t.plan))
     if (!distinct.has(key)) distinct.set(key, t)
   }
-  const ranked = [...distinct.values()].sort((a, b) => b.score - a.score || a.chars - b.chars)
+  const ranked = [...distinct.values()].sort((a, b) => b.score - a.score)
   const miss = [...distinct.values()].find((t) => !t.accepted)
   return [...new Set([miss, ...ranked].filter(Boolean))]
     .slice(0, 4)
     .reverse()
-    .map(({ from, plan, chars, score, total, baseline, misses, accepted }) => ({
+    .map(({ from, plan, score, total, baseline, misses, accepted }) => ({
       from,
       plan,
-      chars,
       score,
       total,
       baseline,
