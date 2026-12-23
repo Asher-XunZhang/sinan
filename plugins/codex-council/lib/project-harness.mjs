@@ -1,0 +1,71 @@
+import { createHash } from 'node:crypto'
+import { openSync, closeSync, readSync, fstatSync, constants, lstatSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
+import { dimensions } from './acceptance.mjs'
+
+// An optional repository contract is data. It can only add obligations.
+// Freeze it before any implementation, including before a role opens a thread.
+export function projectHarness(directory) {
+  if (!directory) return
+  const path = join(directory, 'sinan.harness.json')
+  let fd
+  try {
+    if (realpathSync(directory) !== directory) throw Error()
+    if (!lstatSync(path).isFile()) throw Error()
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0))
+    const stat = fstatSync(fd)
+    if (!stat.isFile() || stat.size > 16384 || stat.nlink !== 1) throw Error()
+    const data = Buffer.alloc(stat.size)
+    if (readSync(fd, data) !== data.length) throw Error()
+    const doc = JSON.parse(data)
+    if (
+      doc.version !== 1 ||
+      Object.keys(doc).some((k) => !['version', 'checks'].includes(k)) ||
+      !doc.checks ||
+      typeof doc.checks !== 'object' ||
+      !Object.keys(doc.checks).length
+    )
+      throw Error()
+    for (const [key, test] of Object.entries(doc.checks)) {
+      if (
+        !Object.hasOwn(dimensions, key) ||
+        typeof test !== 'string' ||
+        !test.trim() ||
+        test.length > 180 ||
+        /[\p{Cc}\p{Cf}]/u.test(test)
+      )
+        throw Error()
+    }
+    return { digest: createHash('sha256').update(data).digest('hex'), checks: doc.checks }
+  } catch (e) {
+    if (e.code === 'ENOENT' && realDirectory(directory)) return
+    return { error: '无法读取项目根目录的 sinan.harness.json，请核对文件类型、格式和检查项。' }
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+function realDirectory(directory) {
+  try {
+    return realpathSync(directory) === directory
+  } catch {
+    return false
+  }
+}
+
+export function bindChecks(criteria, contract) {
+  for (const [key, text] of Object.entries(contract?.checks || {})) {
+    criteria[key] = {
+      required: true,
+      test: ('项目必验「' + text + '」。' + criteria[key].test).slice(0, 450),
+    }
+  }
+  return criteria
+}
+
+export function contractIssue(j, criteria) {
+  if (j.harness?.error) return j.harness.error
+  for (const [key, text] of Object.entries(j.harness?.checks || {})) {
+    if (!criteria?.[key]?.required || !criteria[key].test?.startsWith('项目必验「' + text + '」。'))
+      return '项目验收缺少必验项 · ' + dimensions[key]
+  }
+}

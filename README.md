@@ -4,10 +4,10 @@
 <h1 align="center">司南 · Sinan</h1>
 <p align="center"><strong>一个人，也能带一支会分工、会验收、会复盘的 AI 团队。</strong></p>
 <p align="center">
-  <a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.1/Sinan-0.9.1-macOS-arm64.zip"><strong>下载 macOS 版</strong></a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.1/Sinan-0.9.1-Windows-x64.zip"><strong>下载 Windows 版</strong></a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.1/sinan-0.9.1.zip"><strong>Codex 插件与源码</strong></a>
+  <a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/Sinan-0.9.2-macOS-arm64.zip"><strong>下载 macOS 版</strong></a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/Sinan-0.9.2-Windows-x64.zip"><strong>下载 Windows 版</strong></a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/sinan-0.9.2.zip"><strong>Codex 插件与源码</strong></a>
 </p>
 <p align="center">
-  <a href="#快速开始">快速开始</a>　·　<a href="docs/guide.md">使用指南</a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/tag/v0.9.1">v0.9.1 发布说明</a>　·　<a href="LICENSE">MIT</a>
+  <a href="#快速开始">快速开始</a>　·　<a href="docs/guide.md">使用指南</a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/tag/v0.9.2">v0.9.2 发布说明</a>　·　<a href="LICENSE">MIT</a>
 </p>
 
 做一个项目，你要在几个 AI 对话里来回复制需求、代码和测试结果？用司南，可以在同一条对话里把活交给整个团队。
@@ -62,18 +62,18 @@
 
 | 系统 | 下载与启动 |
 | --- | --- |
-| macOS · Apple 芯片 | 解压 [macOS arm64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.1/Sinan-0.9.1-macOS-arm64.zip)，把「司南.app」拖到「应用程序」后打开。 |
-| Windows · x64 | 完整解压 [Windows x64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.1/Sinan-0.9.1-Windows-x64.zip)，保留整个文件夹，运行「司南.exe」。 |
+| macOS · Apple 芯片 | 解压 [macOS arm64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/Sinan-0.9.2-macOS-arm64.zip)，把「司南.app」拖到「应用程序」后打开。 |
+| Windows · x64 | 完整解压 [Windows x64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/Sinan-0.9.2-Windows-x64.zip)，保留整个文件夹，运行「司南.exe」。 |
 
 桌面版自带司南后台，需另行安装所用 Agent 的命令行工具。打开「司南设置 → Agent 接入」检查命令和账号。已有岗位默认使用 Codex。要切换，在「角色对话」选中岗位，点标题栏的岗位名称，修改「接入的 Agent」。
 
 桌面版默认沿用插件的本机服务、组织和任务。升级前请等任务结束。若仍在使用只支持 Codex 的旧后台，请先查看[服务切换与独立试用](docs/desktop.md#先选用哪份数据)。
 
-> v0.9.1 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.1/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
+> v0.9.2 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
 
 ### Codex 插件
 
-先安装并登录支持插件和 App Server 的 Codex。Windows 用户可直接下载 [插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.1/sinan-0.9.1.zip)，完整解压，双击 `Install-Sinan.cmd`。安装成功后会打开本机控制台。详见 [Windows 安装与升级](docs/guide.md#windows-安装)。
+先安装并登录支持插件和 App Server 的 Codex。Windows 用户可直接下载 [插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/sinan-0.9.2.zip)，完整解压，双击 `Install-Sinan.cmd`。安装成功后会打开本机控制台。详见 [Windows 安装与升级](docs/guide.md#windows-安装)。
 
 ### 命令行安装
 

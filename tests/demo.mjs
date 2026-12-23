@@ -299,6 +299,7 @@ export async function record(ctx, url, example) {
   await page.locator('.toast').waitFor({ state: 'hidden', timeout: 6500 })
   await frame(850)
   await click(page.getByRole('button', { name: 'CEO 办公室', exact: true }), 1850)
+  await click(page.locator('.report-open[data-id="demo"]'), 650)
   await click(page.getByText('查看各方的安排和理由'), 2400)
   save('coordination')
   await page.getByText('查看各方的安排和理由').click()

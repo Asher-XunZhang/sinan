@@ -74,22 +74,19 @@ export function VoteResult({ e }) {
     </div>
   )
 }
-export function StudyResult({ j, e, o, projects }) {
+export function studyConclusion(j, e, o) {
   const count = e?.plan?.methods?.length || 0
-  const scope = j.study.project
-    ? projects.find((p) => p.id === j.study.project)?.name || '原项目已移除'
-    : '未绑定项目'
   const active = ['running', 'queued'].includes(j.status)
   const decision = e && decisionState(e, o)
   const applied = decision === '已执行'
   const only = methodsOnly(e)
-  const message = j.learned
+  return j.learned
     ? j.learned.participants +
-      ' 个岗位参与学习，' +
-      j.learned.added +
-      ' 条方法已加入试用。' +
-      (j.learned.failed ? j.learned.failed + ' 个岗位学习失败。' : '') +
-      (j.study.structure ? e?.message || (active ? '正在审议组织调整。' : '组织审议未完成。') : '')
+        ' 个岗位参与学习，' +
+        j.learned.added +
+        ' 条方法已加入试用。' +
+        (j.learned.failed ? j.learned.failed + ' 个岗位学习失败。' : '') +
+        (j.study.structure ? e?.message || (active ? '正在审议组织调整。' : '组织审议未完成。') : '')
     : j.study.structure !== undefined
       ? active
         ? '各岗位正在独立学习所选对话。'
@@ -115,6 +112,13 @@ export function StudyResult({ j, e, o, projects }) {
                       : j.status === 'done'
                         ? '暂无对应决议记录。'
                         : '复盘未完成，没有应用方案。'
+}
+export function StudyResult({ j, e, o, projects }) {
+  const scope = j.study.project
+    ? projects.find((p) => p.id === j.study.project)?.name || '原项目已移除'
+    : '未绑定项目'
+  const decision = e && decisionState(e, o)
+  const message = studyConclusion(j, e, o)
   return (
     <div className="study-result">
       <VoteResult e={e} />

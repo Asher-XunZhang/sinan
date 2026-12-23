@@ -1,3 +1,4 @@
+import { mergeable } from '../plugins/codex-council/lib/request-groups.mjs'
 import { fmt } from './common'
 import { Picker } from './picker'
 import { createPortal } from 'react-dom'
@@ -14,18 +15,22 @@ const titles = {
   input: '需要你补充信息',
   clarify: '请选择',
 }
-function Card({ entry: x, act, projects, close, inline, count, drafts, office }) {
+function Card({ entry: x, next, act, projects, close, inline, count, drafts, office }) {
   const [values, set] = useState(drafts.get(x.id)?.values || (x.suggestion ? [x.suggestion] : [])),
     [project, pick] = useState(drafts.get(x.id)?.project || x.projectId || ''),
+    [name, rename] = useState(drafts.get(x.id)?.name ?? x.topic?.slice(0, 60) ?? ''),
+    [note, changeNote] = useState(drafts.get(x.id)?.note || ''),
     [busy, wait] = useState(false)
+  const fresh = x.canCreate && project === 'new'
+  const combine = mergeable(x, next)
   useEffect(() => {
-    drafts.set(x.id, { values, project })
-  }, [x.id, values, project, drafts])
+    drafts.set(x.id, { values, project, name, note })
+  }, [x.id, values, project, name, note, drafts])
   const business = x.kind === 'business'
   const clarification = x.kind === 'clarify'
   const input = business || x.kind === 'input' || clarification
   const ok =
-    (!business || x.active || projects.some((p) => p.id === project)) &&
+    (!business || x.active || (fresh ? !!name.trim() : projects.some((p) => p.id === project))) &&
     !x.questions?.some((q, i) => !values[i]?.trim())
   async function submit(allow) {
     wait(true)
@@ -38,7 +43,11 @@ function Card({ entry: x, act, projects, close, inline, count, drafts, office })
         id: x.id,
         allow,
         values,
-        project,
+        project: fresh ? undefined : project,
+        newProject: fresh && allow ? name.trim() : undefined,
+        editVersion: x.editVersion,
+        supplement:
+          business && note.trim() ? [x.supplement, note.trim()].filter(Boolean).join('\n') : undefined,
       },
       allow ? '已提交' : clarification ? '已取消' : '已拒绝',
     )
@@ -146,19 +155,89 @@ function Card({ entry: x, act, projects, close, inline, count, drafts, office })
           </fieldset>
         )
       })}
+      {business && x.supplement && <p className="confirmation-extra">已补充 · {x.supplement}</p>}
+      {combine && (
+        <div className="confirmation-merge">
+          <small>同一对话还有一条待确认</small>
+          <p>{next.goal}</p>
+          <button
+            type="button"
+            className="textlink"
+            disabled={busy}
+            onClick={async () => {
+              wait(true)
+              await act(
+                {
+                  type: 'confirmMessage',
+                  org: x.org,
+                  rev: x.rev,
+                  id: x.id,
+                  allow: true,
+                  editVersion: x.editVersion,
+                  merge: next.id,
+                  mergeVersion: next.editVersion,
+                },
+                '已合并，请核对后确认',
+              )
+              wait(false)
+            }}
+          >
+            作为补充合并到本任务
+          </button>
+        </div>
+      )}
       {business && !x.active && (
-        <label>
-          {!projects.length || (x.projectId && !projects.some((p) => p.id === x.projectId))
+        <div className="confirmation-picker">
+          {(!x.canCreate && !projects.length) ||
+          (x.projectId && !projects.some((p) => p.id === x.projectId))
             ? '暂无获授权的项目，请核对分工或取消。'
             : '执行项目'}
+          {x.canCreate && !fresh && (
+            <button className="textlink project-new" type="button" onClick={() => pick('new')}>
+              ＋ 新建空白项目
+            </button>
+          )}
           <Picker
             label="执行项目"
             value={project}
             onChange={pick}
             disabled={!!x.projectId}
-            options={[['', '选择项目'], ...projects.map((p) => [p.id, p.name, p.write ? '可写' : '只读'])]}
+            options={[
+              ['', '选择项目'],
+              ...(x.canCreate ? [['new', '新建空白项目', '创建空白目录，可写']] : []),
+              ...projects.map((p) => [p.id, p.name, p.write ? '可写' : '只读']),
+            ]}
+          />
+        </div>
+      )}
+      {fresh && (
+        <label>
+          新项目名称
+          <input
+            aria-label="新项目名称"
+            value={name}
+            maxLength={80}
+            onChange={(e) => rename(e.target.value)}
+            placeholder="自定义项目名称"
+          />
+          <small>确认后在个人主目录的 Sinan Projects 下新建独立可写目录，由组织按任务安排复核。</small>
+        </label>
+      )}
+      {business && (
+        <label>
+          补充要求（选填）
+          <textarea
+            rows={2}
+            maxLength={Math.max(0, 2000 - (x.supplement?.length || 0) - (x.supplement ? 1 : 0))}
+            aria-label="补充要求"
+            value={note}
+            onChange={(e) => changeNote(e.target.value)}
+            placeholder="例如，由团队自选题目，交付可运行的示例"
           />
         </label>
+      )}
+      {business && !x.active && !project && x.canCreate && (
+        <small>请选择执行项目，或新建空白项目后确认。</small>
       )}
       {!input && (
         <p>
@@ -173,7 +252,9 @@ function Card({ entry: x, act, projects, close, inline, count, drafts, office })
           {business
             ? x.active
               ? '确认并下发'
-              : '确认并创建任务'
+              : fresh
+                ? '新建空白项目并执行'
+                : '确认并创建任务'
             : input
               ? '提交答案'
               : x.kind === 'permissions'
@@ -297,6 +378,7 @@ function QueueCard({ group, o, projects, ...rest }) {
   return (
     <Card
       projects={eligible}
+      next={group.items[1]}
       entry={{ ...x, orgName: o.name, rev: o.rev }}
       count={group.items.length}
       {...rest}

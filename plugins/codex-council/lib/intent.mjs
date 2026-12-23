@@ -17,8 +17,7 @@ function candidates(s, o, m) {
       s.projects.find((p) => p.id === m.project),
     )
   // A confirmation may collect the project later. Show only runnable projects for the chosen role.
-  const allowed = new Set(s.projects.flatMap((p) => executors(o, p).map((r) => r.id)))
-  return allowed.size ? o.roles.filter((r) => allowed.has(r.id)) : o.roles
+  return o.roles
 }
 
 export function intakeMemory(s, o, m) {
@@ -42,7 +41,7 @@ function teamOptions(s, o, project, actor) {
   if (project) return teamCandidates(o, project, actor).map((r) => r.id)
   return [
     ...new Set(
-      s.projects
+      [...s.projects, { org: o.id, review: 'adaptive' }]
         .filter((p) => executors(o, p).some((r) => r.id === actor))
         .flatMap((p) => teamCandidates(o, p, actor).map((r) => r.id)),
     ),
@@ -232,9 +231,7 @@ export function roleRequest(s, o, j, m, context, memory = intakeMemory(s, o, m))
       'route 默认 answer。咨询、讨论、假设、否定、意图不清时，直接回答或追问，绝不能执行。answer 写简明答复，不声称已改变任何内容。普通答复不会安排后台写入。查询规则进展时，依据当前生效条文和历史 route=rule 回执。',
       ...(!j && !project
         ? [
-            s.projects.some((p) => executors(o, p).length)
-              ? '未选项目。用户明确要求做项目工作时选 confirm，系统会在原对话弹出项目选择，请勿重复询问项目名。未确认前不能执行。'
-              : '没有可执行的项目。如需项目工作，请用 answer 提示用户先添加项目。',
+            '未选项目。用户明确要求做项目工作时选 confirm。确认卡可新建空白项目，也可选择已授权项目。用户要求自选题目时在 answer 写清选题、目标与交付要求，勿重复询问项目名。未确认前不能执行。',
           ]
         : []),
       ...(history && o.sources?.length
@@ -412,10 +409,35 @@ export function applyRoleReply(s, a, id, output, memory = { methods: [] }, refer
       : []
     if (route !== 'confirm' && !questions.length) questions.push('请补充必要信息并确认具体要求。')
     if (!m.active) m.assignment = assignment(s, o, m, output, memory)
-    if (!questions.length && m.annotations?.some((x) => x.annotation.trim()) && answer?.trim()) {
+    const assent =
+      !j &&
+      !m.project &&
+      /^(?:好的?|同意|可以|确认|继续|就这样|开始|执行|按这个|按上面|按计划|吧|了|请|现在|立即|[\s，,。!！])+$/u.test(
+        m.text,
+      )
+    if (
+      !questions.length &&
+      (assent || m.annotations?.some((x) => x.annotation.trim())) &&
+      answer?.trim()
+    ) {
       // Only the user's reviewed form value can become part of an instruction.
       questions.push('请核对或修改执行要求')
-      m.suggestion = answer.trim().slice(0, 1000)
+      const prior =
+        assent && m.conversation
+          ? o.dialogue
+              .filter(
+                (t) =>
+                  t.conversation === m.conversation &&
+                  t.actor === m.actor &&
+                  t.sequence < m.sequence &&
+                  t.kind === 'message' &&
+                  t.status === 'answered' &&
+                  !t.next &&
+                  !t.mergedInto,
+              )
+              .at(-1)
+          : null
+      m.suggestion = [prior?.text, answer.trim()].filter(Boolean).join('\n').slice(0, 1000)
     }
     Object.assign(m, {
       status: 'confirming',
@@ -513,13 +535,15 @@ export function applyRoleReply(s, a, id, output, memory = { methods: [] }, refer
   return { next }
 }
 
+import { mergeable, requestGroups } from './request-groups.mjs'
 // The user approves this stored request, never an action supplied by the model.
-export function confirmMessage(s, o, a) {
+export function confirmMessage(s, o, a, createProject) {
   const j = a.job ? item(s.jobs, a.job) : null
   check(!j || j.org === o.id, '任务不属于当前组织。')
   const m = item((j || o).dialogue, a.id)
   m.updated = Date.now()
   check(m.status === 'confirming' && typeof a.allow === 'boolean', '这条请求已处理。')
+  check(m.editVersion === a.editVersion, '待确认内容已更新，请核对后重试。')
   if (!a.allow) {
     m.status = 'canceled'
     return
@@ -543,17 +567,57 @@ export function confirmMessage(s, o, a) {
     item((j || o).dialogue, id).responseTo = m.id
     return { reply, id }
   }
+  const canCreate = !j && !m.project && !m.active && !m.followUp && !m.group && !m.targets
+  if (a.append !== undefined || a.merge) {
+    check(canCreate && m.route === 'confirm' && !a.newProject && !a.project, '请选择原对话中的待确认任务。')
+    let addition = a.append
+    let next
+    if (a.merge) {
+      const group = requestGroups(s).find((g) => g.first.id === m.id)
+      check(
+        group?.items[1]?.id === a.merge && mergeable(group.first, group.items[1]),
+        '只能合并同一对话内相邻的补充。',
+      )
+      next = item(o.dialogue, a.merge)
+      check(
+        next.rev === o.rev &&
+          next.editVersion === a.mergeVersion &&
+          !next.files?.length &&
+          !next.annotations?.length &&
+          !next.schedule,
+        '这条请求含有独立设置，请分别处理。',
+      )
+      addition = [next.text, next.supplement].filter(Boolean).join('\n')
+    }
+    check(typeof addition === 'string' && addition.trim(), '请填写补充要求。')
+    const more = [m.supplement, addition.trim()].filter(Boolean).join('\n')
+    check(more.length <= 2000 && more.length + m.text.length <= 3900, '补充要求过长，请精简。')
+    if (next)
+      Object.assign(next, {
+        status: 'answered',
+        mergedInto: m.id,
+        reply: next.reply + '\n已合并至前一条待确认任务。',
+      })
+    Object.assign(m, { supplement: more, editVersion: (m.editVersion || 0) + 1 })
+    return
+  }
   const replies = m.questions.map((q, i) => {
     const value = a.values?.[i]
     check(typeof value === 'string' && value.trim() && value.length <= 1000, '请填写必要信息。')
     return q + ' ' + value.trim()
   })
+  const extra = a.supplement ?? m.supplement ?? ''
+  check(typeof extra === 'string' && extra.length <= 2000, '请精简补充要求。')
+  if (extra.trim()) replies.push('补充要求：' + extra.trim())
   const text =
     m.text +
-    '\n用户已明确确认以上请求。' +
-    (m.suggestion ? '\n执行要求：' + a.values[0].trim() : replies.join('\n'))
+    '\n用户已明确确认以上请求。\n' +
+    (m.suggestion
+      ? '\n执行要求：' + a.values[0].trim() + (extra.trim() ? '\n补充要求：' + extra.trim() : '')
+      : replies.join('\n'))
   check(text.length <= 4000, '确认内容过长，请精简。')
   const role = item(o.roles, m.actor)
+  if (a.newProject) check(canCreate && !a.project && createProject, '请核对新项目与原请求。')
   if (m.active) {
     check(available(s, o, j, m).includes('direct'), '原任务已结束。')
     const live = j.live?.find((x) => x.actor === m.actor)
@@ -576,7 +640,9 @@ export function confirmMessage(s, o, a) {
     toTitle: role.title,
     reason: '',
   }
-  const result = assign(s, o, m, m.project || a.project, text, choice)
+  const project = a.newProject ? createProject(a.newProject, text) : m.project || a.project
+  const result = assign(s, o, m, project, text, choice)
+  m.supplement = extra.trim()
   m.responses = replies
   return result
 }

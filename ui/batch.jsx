@@ -181,7 +181,8 @@ export function Batch({ o, projects, jobs, events, act, close, data }) {
         jobs
           .filter(
             (j) =>
-              (!data.projectIds?.length || data.projectIds.includes(j.project)) &&
+              (!data.projectIds?.length ||
+                data.projectIds.includes(j.project || j.study?.project || '@organization')) &&
               ['running', 'queued'].includes(j.status),
           )
           .map((j) => ({

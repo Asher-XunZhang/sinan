@@ -1,0 +1,317 @@
+.office-reports,
+.report-detail {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  margin-bottom: 14px;
+  min-width: 0;
+  container: reports / inline-size;
+}
+.report-head,
+.report-filters,
+.report-bottom,
+.report-tools,
+.report-turn,
+.report-item,
+.report-search,
+.report-head label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.report-head,
+.report-bottom,
+.report-tools {
+  justify-content: space-between;
+  padding: 14px 18px;
+  flex-wrap: wrap;
+}
+.report-head h2 {
+  font-size: 16px;
+  letter-spacing: 0.01em;
+  margin-right: auto;
+}
+.report-head .report-search {
+  flex: 0 1 264px;
+  border: 1px solid var(--line);
+  background: #f7f9fa;
+  padding: 0 8px 0 11px;
+  border-radius: 9px;
+  height: 34px;
+  color: var(--fg);
+  min-width: 0;
+}
+.report-search > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.report-search:focus-within {
+  background: #fff;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #08796712;
+}
+.report-search input {
+  background: none;
+  border: 0;
+  padding: 0;
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  min-height: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.report-search input:focus {
+  box-shadow: none;
+}
+.report-search button.icon {
+  width: 26px;
+  height: 26px;
+}
+.report-filters {
+  padding: 0 16px 11px;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.report-filters button {
+  min-height: 32px;
+  padding: 5px 10px;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--fg);
+}
+.report-filters button span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.report-filters button[aria-pressed='true'] {
+  color: #026657;
+  background: #e2f4ee;
+  font-weight: 600;
+}
+.report-item {
+  padding: 0 12px 0 0;
+  border-top: 1px solid #edf1f3;
+  gap: 3px;
+}
+.report-item:last-child {
+  border-radius: 0 0 14px 14px;
+}
+.report-item:hover,
+.report-item:focus-within {
+  background: #f5faf9;
+}
+.report-open {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 86px minmax(0, 1fr) minmax(84px, 16%) 108px;
+  grid-template-areas: 'state title project time' 'state note note note';
+  text-align: left;
+  gap: 5px 12px;
+  padding: 13px 4px 13px 20px;
+  line-height: 1.45;
+  justify-items: start;
+}
+button.report-open:not(:disabled):hover {
+  background: transparent;
+  color: var(--accent);
+}
+.report-state {
+  grid-area: state;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  font-weight: 500;
+}
+.report-state::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.report-state[data-state='done']::before {
+  background: #53ad98;
+}
+.report-state[data-state='blocked'] {
+  color: #ac422d;
+}
+.report-state[data-state='decision'] {
+  color: #a75105;
+}
+.report-state[data-state='active'] {
+  color: #1264aa;
+}
+.report-state[data-state='waiting'] {
+  color: #735495;
+}
+.report-topic,
+.report-project,
+.report-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+.report-topic {
+  grid-area: title;
+  font-weight: 600;
+  font-size: 14px;
+}
+.report-open time {
+  grid-area: time;
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+.report-project {
+  grid-area: project;
+  font-size: 12px;
+  text-align: right;
+}
+.report-note {
+  grid-area: note;
+  font-size: 13px;
+  font-weight: 400;
+}
+.report-project,
+.report-note,
+.report-open time,
+.report-bottom,
+.report-none,
+.report-item > button.icon {
+  color: var(--fg);
+}
+.report-none {
+  text-align: center;
+  padding: 24px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.report-bottom {
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  padding: 9px 13px 9px 20px;
+}
+.report-head label {
+  cursor: pointer;
+  min-height: 32px;
+  gap: 5px;
+  flex-direction: row;
+  font-size: 12px;
+  color: var(--fg);
+}
+.report-head input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.report-turn {
+  margin-left: auto;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.report-tools {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: white;
+  border-radius: 14px 14px 0 0;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 14px;
+}
+.report-tools .picker {
+  width: auto;
+  min-width: 0;
+  max-width: 48%;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.report-tools .report-back {
+  margin-right: auto;
+  padding: 4px 6px;
+}
+.report-detail > .entry {
+  box-shadow: none;
+  border: 0;
+  margin: 0;
+}
+.office-reports button:focus-visible,
+.report-tools button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@container reports (max-width: 620px) {
+  .report-open {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    grid-template-areas: 'state project time' 'title title title' 'note note note';
+    gap: 4px 10px;
+    padding: 11px 2px 11px 14px;
+  }
+  .report-project {
+    text-align: left;
+  }
+  .report-filters {
+    padding: 0 8px 9px;
+  }
+  .report-filters button {
+    padding: 4px 7px;
+  }
+  .report-item {
+    padding-right: 6px;
+  }
+  .report-head {
+    padding: 14px 14px 10px;
+  }
+  .report-head .report-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .report-head {
+    gap: 7px;
+  }
+  .report-bottom {
+    padding: 8px 9px;
+  }
+}
+@container reports (max-width: 420px) {
+  .report-tools {
+    padding: 6px 10px;
+  }
+  .report-bottom {
+    font-size: 11px;
+  }
+  .report-filters button {
+    gap: 4px;
+    padding: 4px 6px;
+  }
+  .report-tools .picker {
+    order: 3;
+    max-width: 100%;
+    width: 100%;
+  }
+}
+@container reports (max-width: 304px) {
+  .report-item {
+    position: relative;
+    padding-right: 0;
+  }
+  .report-open {
+    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-areas: 'state project' 'title title' 'note note' 'time time';
+    padding-right: 12px;
+  }
+  .report-open time {
+    justify-self: start;
+  }
+  .report-item > button.icon {
+    position: absolute;
+    bottom: 3px;
+    right: 6px;
+  }
+}

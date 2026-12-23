@@ -59,7 +59,7 @@ export function AuditNow({ o, jobs, act, nav, online }) {
               : '请先设置至少两位决策者'}
       </span>
       {current ? (
-        <button className="btn" aria-describedby="audit-hint" onClick={() => nav('office')}>
+        <button className="btn" aria-describedby="audit-hint" onClick={() => nav('office', current.id)}>
           查看任务
           <ArrowUpRight />
         </button>

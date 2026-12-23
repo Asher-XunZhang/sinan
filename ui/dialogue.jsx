@@ -32,7 +32,7 @@ import {
 } from 'lucide-react'
 import { Face, phases, statuses, fmt } from './common'
 import { rosterRows } from './roster'
-import { RoleStatus } from './role-status'
+import { RoleStatus, awaitingReport } from './role-status'
 import { Restart } from './restart'
 import { request, headers } from './request'
 import { Picker } from './picker'
@@ -445,10 +445,44 @@ function Conversation({
     (!text.trim() && !notes.length && (!uploads.files.length || all)) ||
     (all && !canDirect) ||
     (group && (!group.length || group.some((id) => !canReceive(current, id))))
+  const firstPending =
+    !job &&
+    !all &&
+    conversation &&
+    dialogue.find((m) => m.conversation === conversation && m.status === 'confirming')
+  const pendingTask =
+    firstPending?.actor === actor &&
+    firstPending.route === 'confirm' &&
+    !firstPending.group &&
+    !firstPending.targets &&
+    !firstPending.project &&
+    !firstPending.active &&
+    !firstPending.followUp
+      ? firstPending
+      : null
+  const [separate, sendSeparately] = useState(null)
+  const adding = pendingTask && separate !== pendingTask.id && !notes.length && !uploads.files.length
   async function send(e, immediate = false) {
     e.preventDefault()
     if (disabled) return
     wait(true)
+    if (adding && !immediate) {
+      const ok = await act(
+        {
+          type: 'confirmMessage',
+          org: o.id,
+          rev: o.rev,
+          id: pendingTask.id,
+          editVersion: pendingTask.editVersion,
+          allow: true,
+          append: text,
+        },
+        '已补充到原任务，请选项目并确认执行',
+      )
+      if (ok) write('')
+      wait(false)
+      return
+    }
     const attachments = await uploads.encode()
     if (attachments === false) {
       wait(false)
@@ -513,9 +547,11 @@ function Conversation({
   const overlay = !!panel && (compact || panel.big)
   const roleState = live
     ? stage(live)
-    : canDirect
-      ? '可接收指令'
-      : current?.projectName || (current ? '组织复盘' : '对话')
+    : awaitingReport(current, actor)
+      ? '等待团队汇报' + (canDirect ? ' · 可接收指令' : '')
+      : canDirect
+        ? '可接收指令'
+        : current?.projectName || (current ? '组织复盘' : '对话')
   const writer = (
     <textarea
       ref={composer}
@@ -523,11 +559,13 @@ function Conversation({
       maxLength={4000}
       aria-label="消息内容"
       placeholder={
-        group
-          ? '向所选成员提问或说明要求…'
-          : all
-            ? '向' + chief.title + '说明你的要求、问题或最新决定…'
-            : (floating ? '发给' : '发消息给') + role.title + '…'
+        adding
+          ? '补充当前待确认任务的要求…'
+          : group
+            ? '向所选成员提问或说明要求…'
+            : all
+              ? '向' + chief.title + '说明你的要求、问题或最新决定…'
+              : (floating ? '发给' : '发消息给') + role.title + '…'
       }
       value={text}
       disabled={busy || (all && !canDirect)}
@@ -746,6 +784,7 @@ function Conversation({
                   <FileChips files={m.files} />
                   <Annotations notes={m.annotations} />
                   <p>{m.command || m.text}</p>
+                  {m.supplement && <p>补充要求 · {m.supplement}</p>}
                   <small>
                     {m.kind === 'team' && m.status === 'thinking' ? m.role + '正在研判…' : labels[m.status]}
                     {m.phase && ' · ' + phases[m.phase]}
@@ -831,7 +870,7 @@ function Conversation({
                   </details>
                 )}
                 {m.reply && (
-                  <article>
+                  <article className="role-reply">
                     <b>
                       {m.kind === 'team' && m.topic
                         ? m.role + ' · ' + m.topic + ' · ' + results[m.decision]
@@ -941,6 +980,7 @@ function Conversation({
               </React.Fragment>
             ) : (
               <article
+                className="role-reply stage-reply"
                 data-match={
                   !!hit &&
                   !hit.kind &&
@@ -1003,6 +1043,18 @@ function Conversation({
         <div className="chat-width question-dock" ref={dock} />
         {!floating && (
           <form className="chat-width" onSubmit={send} {...uploads.handlers}>
+            {pendingTask && !notes.length && !uploads.files.length && (
+              <div className="between confirmation-mode">
+                <small>{adding ? '补充当前任务，确认后执行' : '单独发送给' + role.title}</small>
+                <button
+                  type="button"
+                  className="textlink"
+                  onClick={() => sendSeparately(adding ? pendingTask.id : null)}
+                >
+                  {adding ? '单独发送' : '改为补充要求'}
+                </button>
+              </div>
+            )}
             {uploads.chips}
             {drafts}
             {writer}
@@ -1027,13 +1079,15 @@ function Conversation({
                   )}
                 <button className="btn primary" disabled={disabled}>
                   <Send />
-                  {group
-                    ? '发送给 ' + group.length + ' 人'
-                    : all
-                      ? thinking
-                        ? '正在研判…'
-                        : '发给' + chief.title
-                      : '发送'}
+                  {adding
+                    ? '补充要求'
+                    : group
+                      ? '发送给 ' + group.length + ' 人'
+                      : all
+                        ? thinking
+                          ? '正在研判…'
+                          : '发给' + chief.title
+                        : '发送'}
                 </button>
               </div>
             </div>
@@ -1135,6 +1189,14 @@ export function Dialogue({
     ),
     [query, search] = useState('')
   const [show, expand] = useState(() => innerWidth > 720)
+  const wideSide = useRef(true)
+  useLayoutEffect(() => {
+    const compact = window.matchMedia('(max-width: 720px)')
+    if (!compact.matches) wideSide.current = show
+    const resize = (e) => expand(!e.matches && wideSide.current)
+    compact.addEventListener('change', resize)
+    return () => compact.removeEventListener('change', resize)
+  }, [show])
   const selectedJob = jobs.find((x) => x.id === scope)
   const [browser, browse] = useState(false)
   const [hit, locate] = useState(null)
@@ -1214,7 +1276,9 @@ export function Dialogue({
         job={j}
         actor={id}
         step={j?.steps.findLast(
-          (x) => x.actor === id && ['work', 'review', 'accept', 'report'].includes(x.phase),
+          (x) =>
+            x.actor === id &&
+            ['dispatch', 'delegate', 'work', 'review', 'accept', 'report'].includes(x.phase),
         )}
         pending={
           requests.some((x) => x.org === o.id && x.actor === id && path.some((t) => t.id === x.job)) ||
@@ -1328,27 +1392,6 @@ export function Dialogue({
                 {...{ scope, selected, observe, act, done, select }}
               />
             </div>
-          )}
-          {browser && (
-            <HistoryBrowser
-              projects={projects}
-              requests={requests}
-              scope={groupId}
-              {...{ select, act, done }}
-              org={o.id}
-              rows={records.filter(shown)}
-              automatic={records.filter((r) => r.automatic).length}
-              showAuto={showAuto}
-              toggleAuto={(value) => {
-                setAuto(value)
-                try {
-                  localStorage.setItem(autoKey, value ? '1' : '0')
-                } catch {}
-                if (!value && selected?.automatic) clearScope()
-              }}
-              observe={observe}
-              close={() => browse(false)}
-            />
           )}
           {recent ? (
             <Recent
@@ -1477,6 +1520,27 @@ export function Dialogue({
             </div>
           )}
         </aside>
+      )}
+      {browser && (
+        <HistoryBrowser
+          projects={projects}
+          requests={requests}
+          scope={groupId}
+          {...{ select, act, done }}
+          org={o.id}
+          rows={records.filter(shown)}
+          automatic={records.filter((r) => r.automatic).length}
+          showAuto={showAuto}
+          toggleAuto={(value) => {
+            setAuto(value)
+            try {
+              localStorage.setItem(autoKey, value ? '1' : '0')
+            } catch {}
+            if (!value && selected?.automatic) clearScope()
+          }}
+          observe={observe}
+          close={() => browse(false)}
+        />
       )}
       <AttachmentScope org={o.id} job={j?.id}>
         <Conversation

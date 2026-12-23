@@ -397,7 +397,7 @@ export function Forms({
       const result = await act(action, type === 'send' ? '已提交' : '已保存')
       if (!result) return
       if (type === 'project') navigate('projects')
-      if (type === 'send') navigate('office')
+      if (type === 'send') navigate('office', result)
       close()
     } finally {
       setBusy(false)

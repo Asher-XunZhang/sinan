@@ -183,6 +183,34 @@
   color: var(--muted);
   font-size: 13px;
 }
+.chat-feed :is(.role-reply, .live-step) {
+  width: fit-content;
+  max-width: 90%;
+  min-width: 0;
+  margin-right: auto;
+  padding: 12px 16px;
+  border-radius: 15px 15px 15px 3px;
+  background: #f2f5f7;
+}
+.chat-feed :is(.role-reply, .live-step) > small {
+  color: var(--fg);
+}
+.chat-feed :is(.role-reply, .live-step) .reply-markdown:last-child {
+  margin-bottom: 0;
+}
+.chat-feed :is(.role-reply, .live-step) :is(pre, .reply-table) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.chat-feed :is(.role-reply, .live-step) pre {
+  background: #e6ecef;
+}
+@media (max-width: 600px) {
+  .chat-feed :is(.role-reply, .live-step) {
+    max-width: 96%;
+    padding: 10px 12px;
+  }
+}
 .chat-feed .mine {
   width: fit-content;
   max-width: 88%;
@@ -483,7 +511,8 @@
   border-radius: 16px;
   background: white;
   box-shadow: 0 6px 28px #152c3c17;
-  max-height: min(52dvh, 480px);
+  max-height: min(60dvh, 560px);
+  scroll-padding-bottom: 62px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -532,7 +561,47 @@
   margin-top: 5px;
   width: 100%;
 }
+.confirmation-picker {
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.confirmation-picker .project-new {
+  float: right;
+  margin: 0 0 5px;
+}
+.confirmation-picker > .picker {
+  display: flex;
+  clear: both;
+  width: 100%;
+  margin-top: 6px;
+}
+.confirmation-mode {
+  margin: 0 4px 6px;
+  gap: 8px;
+}
+.ask-panel :is(.confirmation-extra, .confirmation-merge) {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #ecf6f3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask-panel label small {
+  font-weight: 400;
+  line-height: 1.5;
+}
+.ask-panel label textarea {
+  min-width: 0;
+  width: 100%;
+  resize: vertical;
+}
 .question-dock .ask-panel .actions {
+  position: sticky;
+  bottom: -14px;
+  background: white;
+  padding: 9px 0;
+  flex-wrap: wrap;
   margin-top: 10px;
 }
 .question-dock .ask-panel p {
@@ -567,7 +636,7 @@
   max-width: 47%;
   overflow: visible;
 }
-.chat-row .role-status {
+:is(.chat-row, .desk-member) .role-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -586,26 +655,26 @@
   height: 15px;
   stroke-width: 2;
 }
-.chat-row [data-state='idle'].role-status {
+:is(.chat-row, .desk-member) [data-state='idle'].role-status {
   background: transparent;
 }
-.chat-row .role-status:is([data-state='running'], [data-state='assigned']) {
+:is(.chat-row, .desk-member) .role-status:is([data-state='running'], [data-state='assigned']) {
   color: #105ba6;
   background: #e2eeff;
 }
-.chat-row .role-status[data-state='review'] {
+:is(.chat-row, .desk-member) .role-status[data-state='review'] {
   color: #6741b3;
   background: #eee8ff;
 }
-.chat-row .role-status:is([data-state='pending'], [data-state='waiting']) {
+:is(.chat-row, .desk-member) .role-status:is([data-state='pending'], [data-state='waiting']) {
   color: #934b01;
   background: #ffefd5;
 }
-.chat-row .role-status[data-state='blocked'] {
+:is(.chat-row, .desk-member) .role-status[data-state='blocked'] {
   color: #af2e2f;
   background: #ffe6e5;
 }
-.chat-row .role-status:is([data-state='answered'], [data-state='done']) {
+:is(.chat-row, .desk-member) .role-status:is([data-state='answered'], [data-state='done']) {
   color: #076557;
   background: #dcf2eb;
 }

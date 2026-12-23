@@ -2,6 +2,7 @@
 // configuration and actor IDs are local grouping keys, never model inputs.
 import { lostOrders, returnedDelivery } from './collaboration.mjs'
 import { agentOf } from './agents.mjs'
+import { scopeKey } from './prompt-scope.mjs'
 import { renderSections } from './prompt-sections.mjs'
 
 export function observations(jobs) {
@@ -65,7 +66,7 @@ export function diagnosis({ handoffs: h }) {
 
 // A hypothesis is not a verdict. Keep the test key, project text and
 // model-generated explanations out of subsequent optimization requests.
-const suite = 2
+const suite = 3
 function trialsFor(office, editor) {
   return (office.trials || []).filter(
     (t) =>
@@ -75,7 +76,7 @@ function trialsFor(office, editor) {
       t.effort === editor.effort,
   )
 }
-export function trackTrial(office, editor, candidate, checks) {
+export function trackTrial(office, editor, candidate, checks, adopted) {
   const trial = {
     at: Date.now(),
     suite,
@@ -89,29 +90,61 @@ export function trackTrial(office, editor, candidate, checks) {
     score: checks.total - checks.rejected.length,
     baseline: checks.total - checks.baseline.length,
     misses: checks.rejected,
-    accepted: checks.pass,
+    accepted: adopted,
+    scope: candidate.scope,
+    instruction: candidate.instruction,
+    strategy: candidate.strategy,
+    baseUsage: checks.baseUsage,
+    candidateUsage: checks.candidateUsage,
+    replays: checks.replays,
+    regressions: checks.regressions,
+    replayRequired: checks.replayRequired,
+    gain: checks.gain,
     deduplicate: checks.deduplicate,
   }
   office.trials = [...(office.trials || []).slice(-23), trial]
 }
-export function history(office, editor) {
+export function history(office, editor, scope) {
   const distinct = new Map()
   for (const t of trialsFor(office, editor).toReversed()) {
-    const key = JSON.stringify(renderSections(t.plan))
+    if (scopeKey(t.scope) !== scopeKey(scope)) continue
+    const key = JSON.stringify([renderSections(t.plan), t.instruction, t.strategy])
     if (!distinct.has(key)) distinct.set(key, t)
   }
-  const ranked = [...distinct.values()].sort((a, b) => b.score - a.score)
+  const ranked = [...distinct.values()].sort((a, b) => b.score / b.total - a.score / a.total)
   const miss = [...distinct.values()].find((t) => !t.accepted)
   return [...new Set([miss, ...ranked].filter(Boolean))]
     .slice(0, 4)
     .reverse()
-    .map(({ from, plan, score, total, baseline, misses, accepted }) => ({
-      from,
-      plan,
-      score,
-      total,
-      baseline,
-      misses,
-      accepted,
-    }))
+    .map(
+      ({
+        from,
+        plan,
+        score,
+        total,
+        baseline,
+        misses,
+        accepted,
+        instruction,
+        strategy,
+        replays,
+        candidateUsage,
+        baseUsage,
+      }) => ({
+        instruction,
+        strategy,
+        replays,
+        measured:
+          candidateUsage?.metered === candidateUsage?.calls && baseUsage?.metered === baseUsage?.calls
+            ? [baseUsage?.tokens, candidateUsage?.tokens]
+            : undefined,
+        from,
+        plan,
+        score,
+        total,
+        baseline,
+        misses,
+        accepted,
+      }),
+    )
 }

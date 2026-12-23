@@ -29,6 +29,9 @@ export function requestGroups(state) {
             options: m.options?.map((label) => ({ label })),
           })),
           projectId: m.project,
+          supplement: m.supplement,
+          editVersion: m.editVersion,
+          canCreate: !scope.org && !m.project && !m.active && !m.followUp && !m.group && !m.targets,
         })
       }
   }
@@ -47,6 +50,21 @@ export function requestGroups(state) {
 }
 
 // A second client can still be looking at an older queue.
+export function mergeable(first, next) {
+  return !!(
+    first?.conversation &&
+    next &&
+    first.canCreate &&
+    next.canCreate &&
+    first.kind === 'business' &&
+    next.kind === 'business' &&
+    first.org === next.org &&
+    first.conversation === next.conversation &&
+    first.actor === next.actor &&
+    !first.questions.length &&
+    !next.questions.length
+  )
+}
 export function nextRequest(state, id) {
   return requestGroups(state).some((group) => group.first.id === id)
 }

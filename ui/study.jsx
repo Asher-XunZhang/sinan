@@ -91,7 +91,7 @@ export function Study({ projects, act, close, navigate, o, initial, authorize, s
     )
     if (result) {
       close()
-      if (!only) navigate('office')
+      if (!only) navigate('office', result)
     } else submitBusy(false)
   }
   const enough = o.roles.filter((r) => r.voter && r.parent).length >= 2

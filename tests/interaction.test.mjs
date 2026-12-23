@@ -1762,3 +1762,70 @@ test('projects group by stable ID and show the runnable conversation, never the 
   assert.equal(first.entries[0].row.executions.length, 2)
   assert.equal(groups.find((g) => g.id === 'two').entries.length, 1)
 })
+
+import { withIndependentProject } from '../plugins/codex-council/lib/independent-project.mjs'
+
+test('pending business edits stay on the exact request and an independent project commits only once', async (t) => {
+  const h = setup(),
+    conversation = randomUUID()
+  const home = await mkdtemp(join(tmpdir(), 'sinan-new-project-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const ask = (text, thread = conversation) => {
+    const a = { type: 'roleMessage', org: h.org().id, actor: h.chief.id, text, conversation: thread }
+    const id = h.act(a)
+    h.update((s) =>
+      applyRoleReply(s, a, id, {
+        route: 'confirm',
+        questions: [],
+        answer: '创建投票演示',
+        assignee: h.chief.id,
+        delivery: 'team',
+        reason: '安排独立验证',
+      }),
+    )
+    return id
+  }
+  const id = ask('请做并行协作演示'),
+    second = ask('请自选题目'),
+    other = ask('请核对资料', randomUUID())
+  const original = { type: 'confirmMessage', id, allow: true }
+  assert.throws(() => h.act({ ...original, merge: other }), /同一对话/)
+  h.act({ ...original, merge: second })
+  assert.equal(requestGroups(h.read()).length, 2)
+  assert.equal(h.org().dialogue.find((m) => m.id === second).mergedInto, id)
+  h.act({ ...original, editVersion: 1, append: '保留讨论记录' })
+  assert.throws(() => h.act({ ...original, project: h.project }), /更新/)
+  const submit = (values) => {
+    const action = { ...original, editVersion: 2, newProject: '示例', ...values }
+    return withIndependentProject(action, () => h.act(action), home)
+  }
+  assert.throws(() => submit({ project: h.project }), /原请求/)
+  assert.throws(() => submit({ newProject: '工程' }), /未使用/)
+  assert.equal(h.read().jobs.length, 0)
+  const { next } = submit({})
+  const job = h.read().jobs.find((j) => j.id === next)
+  assert.equal(job.conversationRoot, conversation)
+  assert.match(job.goal, /并行协作演示[^]*自选题目[^]*保留讨论记录/)
+  assert.equal(job.review, 'adaptive')
+  assert.notEqual(job.project, h.project)
+  assert.equal(job.assignment.team, true)
+  assert.equal(requestGroups(h.read())[0].first.id, other)
+  assert.throws(() => submit({}), /已处理/)
+  assert.equal((await readdir(join(home, 'Sinan Projects'))).length, 1)
+  assert.equal(h.read().jobs.length, 1)
+  const fail = ask('新项目演示', randomUUID())
+  const originalCount = (await readdir(join(home, 'Sinan Projects'))).length
+  const bad = { ...original, id: fail, newProject: '失败' }
+  h.update((s) => {
+    s.orgs[0].dialogue.find((m) => m.id === fail).assignment.to = 'missing'
+  })
+  assert.throws(() => withIndependentProject(bad, () => h.act(bad), home), /可以执行/)
+  assert.equal((await readdir(join(home, 'Sinan Projects'))).length, originalCount)
+  assert.equal(h.read().projects.length, 2)
+  const assent = ask('同意，开始吧', randomUUID())
+  const draft = h.org().dialogue.find((m) => m.id === assent)
+  assert.equal(draft.suggestion, '创建投票演示')
+  assert.throws(() => h.act({ ...original, id: assent, project: h.project }), /必要信息/)
+  h.act({ ...original, id: assent, project: h.project, values: ['制作看板并验证回放'] })
+  assert.match(h.read().jobs.find((j) => j.originMessage === assent).goal, /制作看板并验证回放/)
+})

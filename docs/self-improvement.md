@@ -131,16 +131,20 @@
 
 ## 提示词优化与复工的设计依据
 
-执行人和复核人可能各自做对了工作，却在交接时缺少版本或证据。原先同一对岗位连续退回两次、两对岗位各退回一次、另有指令未送达这三组样本会生成相同的优化输入。现在先在本地核对交付和回执，再决定要不要让模型改写。运行中的任务和优化器分开，后者只接收汇总信号、内置短语及受限的评测历史。
+执行人和复核人可能各自做对了工作，却在交接时缺少版本或证据。原先同一对岗位连续退回两次、两对岗位各退回一次、另有指令未送达这三组样本会生成相同的优化输入。现在先在本地核对交付和回执，再决定要不要让模型改写。运行中的任务和优化器分开，生成阶段只接收统计、匿名交付记录、当前方法及受限的评测历史。项目原文片段须单独授权，仅用于本轮评测。
 
 | 借鉴的机制 | 司南如何采用 | 边界与验收 |
 | --- | --- | --- |
 | [MAPRO 第 3 节](https://aclanthology.org/2026.findings-eacl.233.pdf)区分岗位表现和交接效果。[MAS-PromptBench 适配说明](https://github.com/juyangbai/MAS-PromptBench/blob/ca336b14bed6d8be963914f36495ad309f332eb0/optimizers/mapro/regime.py#L80-L100)记录了工程简化 | 以项目、配置、执行人和复核人分组，在同一分支和轮次匹配实际交付。记录退回后是否有再次交付及独立核验。保留已验证的复核要求 | 只定位交接信号，不推断责任，不跑全组织组合搜索。用不同岗位、不同配置、送达存疑和返工后通过的样本核对 |
 | [OPRO](https://github.com/google-deepmind/opro/blob/a76bdce2cbf6d4a0d1e570a6fcfe17be9c2abdd7/opro/optimization/opt_utils.py#L49-L86)保留候选与评分，[GEPA](https://github.com/gepa-ai/gepa/blob/a1c0d0339aaac1b547448c3b7f0aa7eab63ecc47/src/gepa/core/adapter.py#L16-L34)利用逐例反馈 | 保留最近 24 次有效对照。按维护人 Agent 类型、模型、推理档位与题集过滤，按渲染后的内容去重，优先选最近一次未采纳的方案和高分方案，同分优先近期记录，最多四组 | 只回传题目类别，不带答案、项目对话或自由评价。检查历史上限、切换 Agent 和撤权。模拟成绩不能证明真实用量下降 |
 | [Self-RAG](https://arxiv.org/abs/2310.11511)按需取证，[Apple 机器学习指南](https://developer.apple.com/design/human-interface-guidelines/machine-learning)提醒主动建议需降低误报 | 同类任务最近一次交付退回时提醒执行人先核对证据。缺口影响决策才按当前授权查原始资料。未确认送达时提示先查回执 | 沿用执行轮次和原权限，不增设后台联网或独立会话。检查已授权和离线任务、正常交付后停止提醒 |
-| [prompt_evolution 的洞见手册](https://github.com/Skyseezhang321/prompt_evolution/blob/cef14468d6d03c1b2bbc5035a51f6f37addcde54/docs/insight_handbook_20260609.md#L9-L18)将外部依据与本地验证分开，[Promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/)用程序断言检查结果 | 派工、复核、等待、汇报、放行和摘要之外，增加版本交接、未知回执、资料尚未本地验证三项。任一版缺答或超出选项都不采纳 | 仍用同一批次处理随机标为 A、B 的版本，节省调用但作答可能互相影响。两版都满分时，只有新增逐字重复目标合并能力才采纳。固定案例不能替代真实项目验收 |
+| [prompt_evolution 的洞见手册](https://github.com/Skyseezhang321/prompt_evolution/blob/cef14468d6d03c1b2bbc5035a51f6f37addcde54/docs/insight_handbook_20260609.md#L9-L18)将外部依据与本地验证分开，[Promptfoo](https://www.promptfoo.dev/docs/configuration/expected-outputs/)用程序断言检查结果 | 派工、复核、等待、汇报、放行和摘要之外，增加版本交接、未知回执、资料尚未本地验证三项。任一版缺答或超出选项都不采纳 | 原版和候选分开调用，随机安排顺序并独立计量。历史回放和成对回归作为额外检查。评测节省不能推算为整项任务节省 |
 
 [上下文工程实践](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)建议选择与本次决策相关的信息。司南在执行、复核和汇报时只传递项目统计得出的建议。普通成功任务已有可用经验时，保留方法和经验，省去旧答复正文。遇到受阻、返工或方法失效时，仍提供相关依据。原记录仍可追溯。[减少请求的做法](https://developers.openai.com/api/docs/guides/latency-optimization)用于自动检查中的确定性去重，只有目标重复时由本地程序生成候选，模型负责回归评测。按 [Apple 的反馈指引](https://developer.apple.com/design/human-interface-guidelines/feedback)，实际用量放在版本依据旁。模拟成绩和真实交付成本分开展示，缺少计量时不估算。
+
+[Promptbreeder](https://arxiv.org/abs/2309.16797)同时探索指令与产生指令的方法。司南只允许修改分析建议，固定评价器、工具权限与验收底线。新策略要通过它生成的候选来验证。若原策略产生的候选也合格，优先保留原策略。参考 [Anthropic 的评测实践](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)，用独立会话分别计量，保留无法判定的结果。参考 [SWE-bench 的评分实现](https://github.com/SWE-bench/SWE-bench/blob/main/swebench/harness/grading.py)，有分项记录时成对检查误退与漏放。这里重放的是历史交付判断，项目本身的测试仍须在交付时运行。
+
+对话交互参考 Apple 的[输入指南](https://developer.apple.com/design/human-interface-guidelines/entering-data)和[反馈指南](https://developer.apple.com/design/human-interface-guidelines/feedback)。在确认卡直接新建项目，复用原对话中的补充，同时保留独立发送和最终确认。只有实际派出且下游仍在工作的岗位才显示「等汇报」。在宽屏和窄屏验证输入、收起与恢复、唯一任务创建、角色状态和气泡布局。
 
 复现入口为 `tests/prompts.test.mjs`、`tests/council.test.mjs` 和 `tests/ui.mjs`。界面复用原有系统提示词窗口，在评测记录里查看基线、候选分数、错项和采用结果。已采用版本仍从原入口回滚。
 

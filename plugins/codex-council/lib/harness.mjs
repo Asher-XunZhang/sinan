@@ -1,3 +1,4 @@
+import { contractIssue, projectHarness } from './project-harness.mjs'
 import { verifyCoverage, readCriteria } from './acceptance.mjs'
 import { related } from './relations.mjs'
 import { reviewCandidates } from './review-routing.mjs'
@@ -34,12 +35,18 @@ export function requiredChecks(j, actor, plan) {
 // approval never covers a subsequent correction or a sibling delivery.
 export function deliveryIssue(j) {
   if (j.kind !== 'work') return
+  if (j.harness?.error) return j.harness.error
+  if (j.harness && projectHarness(j.directory)?.digest !== j.harness.digest)
+    return '项目验收约定已变化，需按新版本重新验收。'
   const final = new Map()
   const steps = executionSteps(j)
   for (const [index, x] of steps.entries()) {
     if (x.phase === 'work') final.set(JSON.stringify([x.actor, x.branch]), index)
   }
   if (!final.size) return '没有可核验的执行记录。'
+  const report = steps.findLast(
+    (x) => x.phase === 'report' && x.actor === j.snapshot.find((r) => !r.parent)?.id,
+  )
   for (const index of final.values()) {
     const work = steps[index]
     const role = j.snapshot.find((r) => r.id === work.actor)
@@ -61,6 +68,11 @@ export function deliveryIssue(j) {
           x.branch === work.branch &&
           x.actor === reviews[0],
       )
+    if (j.harness) {
+      if (!reviews.length || !work.independent) return '项目必验项缺少独立复核。'
+      const issue = contractIssue(j, criteria?.criteria)
+      if (issue) return issue
+    }
     if (work.independent) {
       try {
         readCriteria(criteria?.criteria)
@@ -83,6 +95,7 @@ export function deliveryIssue(j) {
               x.branch === work.branch &&
               (phase !== 'review' || x.attempt === work.attempt),
           )
+        if (entry?.carry && !report?.summary?.includes(entry.carry)) return '最终汇报遗漏已复核的指定结果。'
         if (
           actor === work.actor ||
           (work.independent &&

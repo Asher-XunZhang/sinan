@@ -1,3 +1,4 @@
+import { officeReports } from './office-reports.mjs'
 import { agentDirectory } from './agent-directory.mjs'
 import { choose } from './picker.mjs'
 import { embedded } from './embedded.mjs'
@@ -134,6 +135,7 @@ try {
   if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
   await agentDirectory(ctx, url, await state(), output)
   await activity(ctx, url, await state())
+  await officeReports(ctx, url, await state(), output)
   await chatSelection(ctx, url, await state())
   await page.goto(url)
   await card('首席执行官').waitFor()
@@ -259,6 +261,8 @@ try {
   await page.locator('.chat-feed').getByText('这周可以先做什么？').waitFor()
   await page.locator('.chat-feed .mine').getByText('已回复', { exact: true }).waitFor()
   assert.equal((await state()).jobs.length, 0)
+  await page.locator('.chat-feed .role-reply').first().waitFor()
+  await page.locator('.chat-feed').screenshot({ path: output + '/dialogue-bubbles.png' })
   await btn('组织架构').click()
   for (const [op, label] of [
     ['lock', '锁定角色'],
@@ -705,6 +709,11 @@ try {
   )
   await page.evaluate(() => localStorage.removeItem('org'))
   await page.goto(url + '/?tab=office')
+  const reports = page.getByRole('region', { name: '任务汇报' })
+  const openReport = (id) => reports.locator('.report-open[data-id="' + id + '"]')
+  await openReport('office').waitFor()
+  assert.equal(await page.locator('.entry .local-usage').count(), 0)
+  await openReport('office').press('Enter')
   await page.getByText('未绑定项目').waitFor()
   await page.getByText('方案已放弃', { exact: true }).waitFor()
   const briefingRequests = []
@@ -754,6 +763,9 @@ try {
   await page.getByText('通过试用的方法', { exact: true }).waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await page.locator('.learning-summary summary').click()
+  await btn('返回列表').click()
+  assert.ok(await openReport('office').evaluate((el) => el === document.activeElement))
+  await openReport('work').click()
   await page.getByText('查看各方的安排和理由').click()
   await page.getByText(/产品总监 · 回应方案/).waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -839,6 +851,20 @@ try {
   await roster.getByText('执行中', { exact: true }).first().waitFor()
   await roster.getByText('待确认', { exact: true }).first().waitFor()
   await roster.getByText('已回复', { exact: true }).first().waitFor()
+  reviews.assignment = { from: head.id, to: front.id, team: true }
+  reviews.steps = [
+    {
+      phase: 'dispatch',
+      status: 'done',
+      actor: front.id,
+      role: front.title,
+      summary: '已安排工程师核验交付。',
+      assignments: [{ role: back.id, task: '执行回归', title: back.title }],
+    },
+  ]
+  sample.seq++
+  await roster.getByText('等汇报', { exact: true }).waitFor()
+  await roster.getByText('执行中', { exact: true }).first().waitFor()
   const radius = await scan.evaluate((svg) => {
     const motion = svg.getAnimations()[0]
     motion.pause()
@@ -870,12 +896,20 @@ try {
     .getByText(/待你确认/)
     .waitFor()
   await btn('CEO 办公室').click()
+  const scopeOffice = async (id) => {
+    await page.getByLabel('筛选项目').click()
+    await page.locator('.picker-list:visible [data-value="' + id + '"]').click()
+    await page.keyboard.press('Escape')
+  }
+  await scopeOffice('unrelated-2')
+  await reports.getByText('等待同一工作目录释放').waitFor()
+  assert.equal(await reports.locator('.report-item').count(), 2)
+  await scopeOffice('')
+  await openReport('run-check').waitFor()
   const overview = page.locator('.project-overview')
-  await overview.locator('summary').filter({ hasText: '第二项目' }).click()
-  await overview.getByText('等待同一工作目录释放').waitFor()
-  await overview.screenshot({ path: output + '/overview.png' })
   await btn('组织架构').click()
   await overview.locator('summary').filter({ hasText: '第二项目' }).click()
+  await overview.screenshot({ path: output + '/overview.png' })
   await overview.getByText('等待同一工作目录释放').click()
   await page
     .locator('.chat-progress')
@@ -974,6 +1008,11 @@ try {
   assert.equal(await reply.locator('a').getAttribute('href'), 'https://example.org/')
   assert.ok((await state()).jobs[0].dialogue[0].reply.includes('**交付质量**'))
   await reply.screenshot({ path: 'output/playwright/reply-preview.png' })
+  assert.ok(await reply.evaluate((e) => !!e.closest('.role-reply')))
+  await page
+    .locator('.chat-feed .role-reply')
+    .filter({ hasText: '交付质量' })
+    .screenshot({ path: output + '/rich-bubble.png' })
   assert.equal(await btn('下达指令').count(), 0)
   const words = reply.locator('li strong').first()
   await words.scrollIntoViewIfNeeded()
@@ -1260,7 +1299,7 @@ try {
     .waitFor({ timeout: 16000 })
   assert.equal((await state()).jobs[0].status, 'canceled')
   await page.setViewportSize({ width: 390, height: 844 })
-  await btn('收起角色列表').click()
+  await page.locator('.chat-side').waitFor({ state: 'hidden' })
   await btn('复工').click()
   const restart = page.getByRole('dialog', { name: '选择复工岗位' })
   assert.ok(await restart.getByRole('radio').first().isChecked())
@@ -1400,8 +1439,9 @@ try {
   assert.ok(await library.evaluate((el) => el.scrollWidth <= el.clientWidth))
   await page.keyboard.press('Escape')
   await library.waitFor({ state: 'hidden' })
+  await trigger.waitFor({ state: 'hidden' })
   await page.setViewportSize({ width: 1180, height: 900 })
-  if (!(await trigger.isVisible())) await page.locator('.chat-head button').first().click()
+  await trigger.waitFor({ state: 'visible' })
   await trigger.click()
   const victim = menu
     .locator('.history-result:not(.selected)')
@@ -1506,6 +1546,42 @@ try {
   await btn('撤销授权').click()
   await promptOffice.getByText('未授权维护人').waitFor()
   assert.equal((await state()).jobs.length, completed.jobs.length)
+  assert.deepEqual(errors, [])
+  await page.keyboard.press('Escape')
+  await btn('角色对话').click()
+  await btn('新对话').click()
+  await composer.fill('自选演示项目，展示并行分工')
+  await btn('发送').click()
+  await ask.getByLabel('执行项目').waitFor()
+  await composer.fill('请自选题目，不用已有项目')
+  await btn('补充要求').click()
+  await ask.getByText(/已补充 · 请自选题目/).waitFor()
+  assert.equal((await state()).orgs[0].dialogue.filter((m) => m.status === 'confirming').length, 1)
+  await page.locator('.toast').waitFor({ state: 'hidden' })
+  await ask.getByLabel('执行项目').click()
+  const blank = page.locator('.picker-list:visible [role="option"]').filter({ hasText: '新建空白项目' })
+  await blank.waitFor()
+  await page.screenshot({ path: output + '/project-options.png' })
+  await blank.click()
+  await ask.getByLabel('新项目名称').fill('并行分工演示')
+  await ask.getByLabel('补充要求').fill('保留讨论记录')
+  await btn('收起问题').click()
+  await page.locator('.question-resume').click()
+  assert.equal(await ask.getByLabel('补充要求').inputValue(), '保留讨论记录')
+  await ask.getByLabel('补充要求').focus()
+  await page.screenshot({ path: output + '/custom-project.png' })
+  await page.setViewportSize({ width: 390, height: 800 })
+  assert.ok(await ask.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.locator('.chat-side').waitFor({ state: 'hidden' })
+  await btn('新建空白项目并执行').click()
+  await ask.waitFor({ state: 'hidden' })
+  const freshState = await state()
+  const independent = freshState.projects.find((p) => p.name === '并行分工演示')
+  assert.ok(independent.write && independent.directory.startsWith(join(home, 'Sinan Projects') + '/'))
+  const queued = freshState.jobs.filter((j) => j.project === independent.id)
+  assert.equal(queued.length, 1)
+  assert.match(queued[0].goal, /请自选题目[^]*保留讨论记录/)
+  assert.equal(freshState.orgs[0].dialogue.filter((m) => m.status === 'confirming').length, 0)
   assert.deepEqual(errors, [])
   console.log('UI passed')
 } catch (err) {

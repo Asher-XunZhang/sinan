@@ -124,7 +124,10 @@ export async function activity(ctx, url, state) {
     state.seq++
     await page.clock.fastForward(4000)
     for (const tab of ['组织决议', 'CEO 办公室']) {
-      if (tab === 'CEO 办公室') await page.getByRole('button', { name: tab }).click()
+      if (tab === 'CEO 办公室') {
+        await page.getByRole('button', { name: tab }).click()
+        await page.locator('.report-open[data-id="' + completed.id + '"]').click()
+      }
       await page.getByText('表决通过（3/3 票赞成）').waitFor()
       await page.getByText('组织架构未变').waitFor()
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

@@ -1,3 +1,5 @@
+import { dimensions } from '../plugins/codex-council/lib/acceptance.mjs'
+import { emptyScope, stages, scopeKey } from '../plugins/codex-council/lib/prompt-scope.mjs'
 import { supports, agentName } from '../plugins/codex-council/lib/agents.mjs'
 import { AgentPicker } from './agent-picker'
 import React, { useState } from 'react'
@@ -12,6 +14,21 @@ import {
   sections,
 } from '../plugins/codex-council/lib/prompt-sections.mjs'
 
+function label(scope, projects, roles) {
+  const { project, role, phase } = scope || {}
+  return (
+    [
+      project && (projects.find((t) => t.id === project)?.name || '历史项目'),
+      role && (roles.find((t) => t.id === role)?.title || '历史岗位'),
+      phases[phase],
+    ]
+      .filter(Boolean)
+      .join(' · ') || '整个组织'
+  )
+}
+function measured(usage) {
+  return usage && usage.calls === usage.metered ? usage.tokens.toLocaleString() + ' tokens' : '用量不完整'
+}
 function Metrics({ record }) {
   const { checks, metrics, tokens, calls, metered } = record
   if (!metrics) return null
@@ -27,8 +44,16 @@ function Metrics({ record }) {
       )}
       {checks && (
         <p>
-          模拟测试共 {checks.total} 项，原版通过 {checks.total - checks.baseline.length} 项，候选通过{' '}
-          {checks.total - checks.rejected.length} 项。
+          通过 {checks.total - checks.rejected.length}/{checks.total} 项 · 原版通过{' '}
+          {checks.total - checks.baseline.length} 项
+          {checks.baseUsage && (
+            <>
+              <br />
+              历史回放 {checks.replays} 项 · 回归 {checks.regressions} 项<br />
+              原版 {measured(checks.baseUsage)} · 候选 {measured(checks.candidateUsage)}（各{' '}
+              {checks.baseUsage.calls} 轮）
+            </>
+          )}
         </p>
       )}
       {metrics.jobs > 0 && (
@@ -47,6 +72,20 @@ function Metrics({ record }) {
               </>
             )}
           </p>
+          {metrics.quality && (
+            <p>
+              可判定 {metrics.quality.assessed} 项，一次委托完成 {metrics.quality.oneShot} 项。
+              {metrics.quality.reviewed} 项有复核记录，用户反馈漏检 {metrics.quality.missed} 项、误退{' '}
+              {metrics.quality.mistaken} 项。排除送达存疑、环境或依赖受阻 {metrics.quality.excluded} 项。
+            </p>
+          )}
+          {metrics.traces?.map((t, i) => (
+            <p key={i}>
+              样本 {t.sample} · {phases[t.phase]} · {t.signal}
+              {t.gaps?.map((k) => ' · ' + dimensions[k])}
+              {t.corrected ? (t.verified ? ' · 修正后通过' : ' · 已返工') : ''}
+            </p>
+          ))}
           {Object.entries(metrics.phases).map(([key, x]) => (
             <p key={key}>
               {phases[key]} · {x.calls} 次 · 受阻 {x.blocked} 次 · 退回 {x.rework} 次 ·{' '}
@@ -139,8 +178,8 @@ function Editor({ o, p, models, save, busy, cancel }) {
         次项目执行后自动检查
       </label>
       <p>
-        读取匿名交接统计、受控短语和历史评测，不读取任务正文。本地筛查不调用模型，手动优化、反复受阻、同组反复退回或目标大量重复时调用模型
-        1 至 2 次。通过后用于新任务，可回滚。
+        自动检查使用匿名阶段记录和验收结果，不发送任务原文。发现重复问题、漏检或大量重复目标时才调用模型。每轮最多
+        8 次，含分开计量的对照评测。通过后用于新任务，可回滚。
       </p>
       <div className="actions">
         <button className="btn" type="button" onClick={cancel}>
@@ -153,7 +192,7 @@ function Editor({ o, p, models, save, busy, cancel }) {
     </form>
   )
 }
-function Versions({ p, save, busy }) {
+function Versions({ p, save, busy, describe }) {
   const [id, select] = useState(p.active || p.versions.at(-1)?.id || 0)
   const versions = [{ id: 0, editor: '内置版本' }, ...p.versions]
   const version = (i) => versions.find((v) => v.id === i)
@@ -180,7 +219,36 @@ function Versions({ p, save, busy }) {
               (v.id === p.active ? ' · 当前使用' : ''),
           ])}
       />
+      {v.scope && <strong>{describe(v.scope)}</strong>}
       {v.reason && <p>{v.reason}</p>}
+      {[
+        ...new Map(
+          [...(version(from).guides || []), ...(v.guides || [])].map((g) => [scopeKey(g), g]),
+        ).values(),
+      ].map((g) => {
+        const prev = version(from).guides?.find((x) => scopeKey(g) === scopeKey(x))
+        const next = v.guides?.find((x) => scopeKey(g) === scopeKey(x))
+        return (
+          <details
+            key={scopeKey(g)}
+            open={prev?.instruction !== next?.instruction || prev?.strategy !== next?.strategy}
+          >
+            <summary>{describe(g)} · 方法与优化策略</summary>
+            {prev && (
+              <p className="original">
+                v{from}　{prev.instruction || '沿用默认方法'}
+                <br />
+                优化策略 · {prev.strategy || '内置'}
+              </p>
+            )}
+            <p>
+              v{id}　{next?.instruction || '沿用默认方法'}
+              <br />
+              优化策略 · {next?.strategy || '内置'}
+            </p>
+          </details>
+        )
+      })}
       {v.at && <Metrics record={v} />}
       {Object.entries(sections).map(([key, { name }]) => (
         <details key={key} open={before[key] !== after[key]}>
@@ -212,7 +280,11 @@ function Versions({ p, save, busy }) {
     </div>
   )
 }
-export function Prompts({ o, models, act, close }) {
+export function Prompts({ o, projects, models, act, close }) {
+  const [scope, setScope] = useState(emptyScope)
+  const [tune, setTune] = useState(false)
+  const [excerpts, setExcerpts] = useState(false)
+  const describe = (s) => label(s, projects, o.roles)
   const p = o.promptOffice || { active: 0, versions: [], generation: 0 }
   const who =
     p.specialist && p.editor === p.specialist.id ? p.specialist : o.roles.find((r) => r.id === p.editor)
@@ -261,9 +333,50 @@ export function Prompts({ o, models, act, close }) {
               </button>
             </div>
             <p>
-              可合并同一轮的重复目标，精简或重排分工、摘要、技术复核和汇报的用语。权限、工具与验收要求固定。仅有重复目标时自动生成候选，仍需模型评测。每轮调用模型
-              1 至 2 次，通过后自动用于新任务。
+              根据返工、复核与交付记录生成方法建议。原版和候选分别评测，通过后用于新任务。权限、工具和必验项保持不变。
             </p>
+            {who && (
+              <details className="prompt-scope">
+                <summary>本次优化范围 · {describe(scope)}</summary>
+                {[
+                  ['project', '项目', '全部项目', projects.map((x) => [x.id, x.name])],
+                  ['role', '岗位', '全部岗位', o.roles.map((x) => [x.id, x.title])],
+                  ['phase', '阶段', '全部阶段', stages.map((k) => [k, phases[k]])],
+                ].map(([key, name, all, options]) => (
+                  <label key={key}>
+                    {name}
+                    <Picker
+                      label={'优化' + name}
+                      value={scope[key]}
+                      options={[['', all], ...options]}
+                      onChange={(v) => {
+                        setScope({ ...scope, [key]: v })
+                        if (key === 'project') setExcerpts(false)
+                      }}
+                    />
+                  </label>
+                ))}
+                <label className="check">
+                  <input type="checkbox" checked={tune} onChange={(e) => setTune(e.target.checked)} />
+                  同时评测优化策略（Meta-Prompt）
+                </label>
+                {scope.project && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={excerpts}
+                      onChange={(e) => setExcerpts(e.target.checked)}
+                    />
+                    本次允许评测模型读取该项目的需求与交付片段
+                  </label>
+                )}
+                <p>
+                  默认只回放匿名核验记录。
+                  {excerpts ? '本次另含最多六份经脱敏的需求、执行摘要与验证片段。' : ''}普通优化最多 5
+                  次调用，比较优化策略最多 8 次。证据不足时保留原版。
+                </p>
+              </details>
+            )}
             {who && (
               <div className="between">
                 <button
@@ -276,12 +389,20 @@ export function Prompts({ o, models, act, close }) {
                 <button
                   className="btn primary"
                   disabled={busy || !!p.run}
-                  onClick={() => save({ type: 'optimizePrompts' })}
+                  onClick={() => {
+                    save({ type: 'optimizePrompts', scope, tune, excerpts })
+                    setExcerpts(false)
+                  }}
                 >
                   <Sparkles />
                   {p.run ? (p.run.state === 'queued' ? '等待空闲' : '优化中…') : '立即优化'}
                 </button>
               </div>
+            )}
+            {p.run && (
+              <p role="status">
+                {describe(p.run.scope)} · {p.run.state === 'queued' ? '等待空闲' : '正在优化'}
+              </p>
             )}
             {p.last && (
               <div className="prompt-receipt" role="status">
@@ -300,10 +421,12 @@ export function Prompts({ o, models, act, close }) {
             {!!p.trials?.length && (
               <details>
                 <summary>候选评测记录 · 最近 {p.trials.length} 次</summary>
-                <p>同分时仅在新增重复目标合并能力时采用。实际用量见各版本的执行依据。</p>
+                <p>
+                  同分时，需两轮均减少至少 5% 评测用量，或仅合并重复目标。评测用量与完整任务用量分开统计。
+                </p>
                 {p.trials.toReversed().map((t, i) => (
                   <p key={i}>
-                    {t.at && fmt(t.at) + ' · '}
+                    {describe(t.scope)} · {t.at && fmt(t.at) + ' · '}
                     {agentName(t.agent)}
                     {t.model && ' · ' + t.model} · {t.accepted ? '已采用' : '未采用'}
                     <br />
@@ -311,14 +434,34 @@ export function Prompts({ o, models, act, close }) {
                     {t.misses.length
                       ? '，未通过' + t.misses.join('、')
                       : !t.accepted
-                        ? '，同分，保留原版'
+                        ? t.replayRequired
+                          ? '，缺少历史依据'
+                          : '，保留原版'
                         : ''}
                     。
+                    {t.instruction && (
+                      <>
+                        <br />
+                        方法 · {t.instruction}
+                      </>
+                    )}
+                    {t.strategy && (
+                      <>
+                        <br />
+                        优化策略 · {t.strategy}
+                      </>
+                    )}
+                    {t.baseUsage && (
+                      <>
+                        <br />
+                        原版 {measured(t.baseUsage)} · 候选 {measured(t.candidateUsage)}
+                      </>
+                    )}
                   </p>
                 ))}
               </details>
             )}
-            <Versions key={p.active} {...{ p, save, busy }} />
+            <Versions key={p.active} {...{ p, save, busy, describe }} />
           </>
         )}
       </div>

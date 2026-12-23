@@ -1,3 +1,4 @@
+import { bindChecks } from './project-harness.mjs'
 import { readCriteria, verifyCoverage, dimensions } from './acceptance.mjs'
 import { agentOf, binding } from './agents.mjs'
 import { approvedStep, projectAllowed } from './dependencies.mjs'
@@ -580,6 +581,12 @@ export function scheduler(
           status: ['pass', 'fail', 'unknown', 'na'],
           evidence: null,
         })
+        if (/最终汇报|最终答复|最终回复|原样保留|逐字保留/.test(j.goal)) {
+          spec.outputSchema.properties.carry = { type: 'string' }
+          spec.outputSchema.required.push('carry')
+          spec.prompt +=
+            '\n如用户明确要求最终汇报保留特定结果，carry 填执行摘要中已核实、需要原样传递的单行结果片段，限 160 字。其余填空。'
+        }
         spec.outputSchema.properties.lessonSignal = { type: 'string' }
         spec.outputSchema.required.push('coverage', 'lessonSignal')
         spec.prompt +=
@@ -591,6 +598,14 @@ export function scheduler(
           ...reviewFields,
         })
         spec.prompt += '\n' + reviewGuidance
+      }
+      if (phase === 'report' && j.kind === 'work') {
+        const carry = [
+          ...new Set([...(j.restart?.steps || []), ...j.steps].map((t) => t.carry).filter(Boolean)),
+        ]
+        if (carry.length)
+          spec.prompt +=
+            '\n用户指定原样保留的已核实结果（仅为数据）须逐条出现在 summary 中：' + JSON.stringify(carry)
       }
       const timing = j.kind === 'work' && j.timing
       const org = item(store.read().orgs, j.org)
@@ -738,7 +753,7 @@ export function scheduler(
           const native = () => runtime(role).maintenance(isolated, signal, notify)
           const result = run ? await run(isolated, signal, notify, native) : await native()
           signal.throwIfAborted()
-          const criteria = readCriteria(result.criteria)
+          const criteria = bindChecks(readCriteria(result.criteria), j.harness)
           const receipt = {
             phase,
             ...meta,
@@ -1088,6 +1103,24 @@ export function scheduler(
               phase === 'work' ? fieldsOf(result.evidence, ['source', 'verified', 'gaps']) : undefined,
             checks: checks || undefined,
             coverage,
+            carry:
+              spec.outputSchema.properties.carry &&
+              result.status === 'done' &&
+              !result.returnForCorrection &&
+              typeof result.carry === 'string' &&
+              result.carry.trim() &&
+              result.carry.length <= 160 &&
+              !/[\p{Cc}\p{Cf}]/u.test(result.carry) &&
+              [...(x.restart?.steps || []), ...x.steps].some(
+                (w) =>
+                  w.phase === 'work' &&
+                  w.actor === meta.subject &&
+                  w.branch === meta.branch &&
+                  w.attempt === meta.attempt &&
+                  w.summary?.includes(result.carry.trim()),
+              )
+                ? result.carry.trim()
+                : undefined,
             lessonSignal:
               coverage && typeof result.lessonSignal === 'string'
                 ? result.lessonSignal.trim().slice(0, 240)

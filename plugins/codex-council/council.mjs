@@ -14,6 +14,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { requestBroker } from './lib/requests.mjs'
+import { withIndependentProject } from './lib/independent-project.mjs'
 import { nextRequest } from './lib/request-groups.mjs'
 import { accounts } from './lib/account.mjs'
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync } from 'node:fs'
@@ -35,7 +36,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.9.1'
+const version = '0.9.2'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -209,7 +210,11 @@ async function serve() {
           if (action.type === 'batch') action.op = 'roleMessage'
           else action.type = 'roleMessage'
         }
-        const result = withUploads(action, () => db.update((d) => change(d, action, models)), db.read())
+        const result = withUploads(
+          action,
+          () => withIndependentProject(action, () => db.update((d) => change(d, action, models))),
+          db.read(),
+        )
         if (
           ['deleteConversation', 'deleteJob', 'deleteThread', 'removeOrg', 'removeOrgs'].includes(
             action.type,

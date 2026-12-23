@@ -1,6 +1,8 @@
 import { feedbackKinds } from './acceptance.mjs'
 import { binding, validSource } from './agents.mjs'
 import { assignEditor, officeAction } from './prompt-office.mjs'
+import { activeGuides } from './prompt-scope.mjs'
+import { projectHarness } from './project-harness.mjs'
 import { activePlan } from './prompt-sections.mjs'
 import { rootId, linkExecution } from './lineage.mjs'
 import { routineWork } from './decision-trail.mjs'
@@ -19,6 +21,7 @@ import { updateRule } from './org-rules.mjs'
 import { removeConversation, removeJob, removeThread } from './history-removal.mjs'
 import { indexStudy } from './study.mjs'
 import { assignTiming, timingFields } from './cadence.mjs'
+import { allocateProject } from './independent-project.mjs'
 import { confirmMessage } from './intent.mjs'
 import { configure, permissions, savedTemplate } from './settings.mjs'
 import { restore } from './portable.mjs'
@@ -468,7 +471,7 @@ export function change(s, a, models) {
     case 'assignEditor':
     case 'optimizePrompts':
     case 'rollbackPrompts':
-      log(s, o, officeAction(o, a, models))
+      log(s, o, officeAction(o, a, models, s.projects))
       return
     case 'resumeWork':
       return resumeWork(s, o, own(s.jobs), a)
@@ -501,7 +504,22 @@ export function change(s, a, models) {
       return true
     }
     case 'confirmMessage':
-      return confirmMessage(s, o, a)
+      return confirmMessage(s, o, a, (value, goal) => {
+        const name = str(value)
+        check(
+          a[allocateProject] && !s.projects.some((p) => p.org === o.id && p.name === name),
+          '请为独立项目填写未使用的名称。',
+        )
+        const p = project(s, o, {
+          name,
+          goal,
+          directory: a[allocateProject](),
+          write: true,
+          review: 'adaptive',
+        })
+        log(s, o, '新建独立项目「' + name + '」')
+        return p.id
+      })
     case 'settings':
       return configure(s, o, a, models)
     case 'teamRequest':
@@ -993,10 +1011,23 @@ export function claim(s, id) {
   if (j.dependency) j.acceptedInput = releaseEvidence(s, j)
   Object.assign(j, { status: 'running', started: Date.now(), snapshot: structuredClone(o.roles) })
   if (j.kind === 'work') {
-    if (o.promptOffice) {
+    const origin =
+      j.resumeOf &&
+      s.jobs.find((x) => x.org === o.id && x.project === j.project && x.id === j.resumeOf && x.started)
+    if (origin) {
+      j.promptVersion = origin.promptVersion ?? 0
+      j.promptPlan = structuredClone(origin.promptPlan)
+      j.promptGuides = structuredClone(origin.promptGuides)
+    } else if (o.promptOffice) {
       j.promptVersion = o.promptOffice.active
       j.promptPlan = structuredClone(activePlan(o.promptOffice))
+      j.promptGuides = activeGuides(o.promptOffice)
+        .filter((g) => g.instruction && (!g.project || g.project === j.project))
+        .map(({ project, role, phase, instruction }) => ({ project, role, phase, instruction }))
     }
+    j.harness = projectHarness(j.directory)
+    if (j.restart?.steps.length && origin?.harness?.digest !== j.harness?.digest)
+      j.harness = { error: '项目验收约定已变化，不能复用原验收记录。请从头执行。' }
     linkExecution(s.jobs, j)
     j.revision = o.rev
     assignTiming(o, j)

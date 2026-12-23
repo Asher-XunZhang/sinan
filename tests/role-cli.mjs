@@ -27,15 +27,16 @@ if (process.argv.includes('exec') && process.argv.includes('shell_tool')) {
           ]),
         ),
       }
-    : schema.properties.A
-      ? { A: fixture, B: fixture }
+    : schema.properties.answers
+      ? { answers: { ...fixture } }
       : {
           context: ['task1'],
-          summary: ['result0', 'evidence1', 'gaps1'],
-          dispatch: ['criteria1', 'focus1', 'split1'],
-          review: ['verify1', 'method1'],
-          report: ['facts1', 'next1'],
-          reason: '精简摘要，并保留证据和遗留问题。',
+          summary: ['result0', 'evidence0', 'gaps0'],
+          dispatch: ['criteria0', 'focus0', 'split0'],
+          review: ['verify0', 'method0'],
+          report: ['facts0', 'next0'],
+          instruction: '',
+          reason: '合并同轮的重复目标。',
         }
   writeFileSync(process.argv[process.argv.indexOf('-o') + 1], JSON.stringify(result))
   process.exit(0)
@@ -163,6 +164,17 @@ for await (const line of createInterface({ input: process.stdin })) {
           answer: text + '选哪个？',
           options: ['白鹭', '星河'],
           questions: [],
+        })
+        continue
+      }
+      if (text.startsWith('自选演示项目')) {
+        finish(p.threadId, {
+          route: 'confirm',
+          assignee: context.candidates[0].id,
+          reason: '确认目标目录。',
+          questions: [],
+          answer: '请选择独立项目或已有项目。',
+          evidence: '',
         })
         continue
       }

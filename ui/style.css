@@ -2283,3 +2283,11 @@ dialog.restart {
 .prompt-history details p.original {
   background: #f3f5f6;
 }
+.prompt-scope {
+  background: #f4f7f8;
+  padding: 12px;
+  border-radius: 10px;
+}
+.prompt-scope label {
+  margin-block: 12px;
+}

@@ -5,7 +5,9 @@ import { AgentCatalog } from './agent-picker'
 import { Prompts } from './prompts'
 import { OfficeComposer } from './office'
 import { ruleOutcome } from './permissions'
-import { ProjectOverview, ProjectThreads, projectOverview } from './project-threads'
+import { ProjectThreads, projectOverview, summaryOf } from './project-threads'
+import { timeline, projectBuckets } from './history.mjs'
+import { OfficeReports } from './office-reports'
 import { DeleteRecord } from './history'
 import { Restart } from './restart'
 import { Picker } from './picker'
@@ -482,6 +484,7 @@ function LearningSummary({ org, jobs, filtered }) {
   )
 }
 function Pages({
+  taskLink,
   pendingRequests,
   inbox,
   officeDrafts,
@@ -500,6 +503,7 @@ function Pages({
 }) {
   const office = tab === 'office',
     decisions = tab === 'events'
+  const [initial, clearInitial] = useState(taskLink)
   const [selectedProjects, choose] = useState([])
   const [task, chooseTask] = useState('')
   const roots = new Map()
@@ -510,10 +514,20 @@ function Pages({
         if (!roots.has(id)) roots.set(id, j)
       }
   const trail = roots.has(task) ? decisionTrail({ jobs, events }, o, roots.get(task)) : null
-  const filter = selectedProjects.filter((id) => projects.some((p) => p.id === id))
-  const projectGroups = decisions ? [] : projectOverview(o, jobs, projects, pendingRequests)
+  const projectGroups = decisions
+    ? []
+    : office
+      ? projectBuckets(timeline(o, jobs), projects, [...pendingRequests, ...inbox.proposals]).filter(
+          (g) => g.id !== '@chat',
+        )
+      : projectOverview(o, jobs, projects, pendingRequests)
+  const scopes = new Map(projects.map((p) => [p.id, [p.id, p.name]]))
+  for (const g of projectGroups) scopes.set(g.id, [g.id, g.name, summaryOf(g)])
+  const filter = selectedProjects.filter((id) => scopes.has(id))
   const list = office
-    ? jobs.filter((j) => !filter.length || filter.includes(j.project))
+    ? jobs.filter(
+        (j) => !filter.length || filter.includes(j.project || j.study?.project || '@organization'),
+      )
     : decisions
       ? trail?.events || events
       : projects
@@ -544,9 +558,12 @@ function Pages({
               multiple
               label="筛选项目"
               value={filter.length ? filter : ['']}
-              onChange={(ids) => choose(filter.length && ids.includes('') ? [] : ids.filter(Boolean))}
-              options={[['', '全部任务'], ...projects.map((p) => [p.id, p.name])]}
-              placeholder="全部任务"
+              onChange={(ids) => {
+                clearInitial(null)
+                choose(filter.length && ids.includes('') ? [] : ids.filter(Boolean))
+              }}
+              options={[['', '全部项目'], ...scopes.values()]}
+              placeholder="全部项目"
             />
           ) : decisions ? (
             <div className="group decisions-actions">
@@ -585,12 +602,22 @@ function Pages({
           />
         )}
         {office && (
-          <ProjectOverview
-            groups={projectGroups.filter((g) => !filter.length || filter.includes(g.id))}
-            talk={talk}
-          />
+          <>
+            <OfficeReports
+              key={JSON.stringify(filter)}
+              groups={projectGroups.filter((g) => !filter.length || filter.includes(g.id))}
+              {...{ o, events, talk }}
+              initial={initial}
+            >
+              {(j) => (
+                <AttachmentScope key={j.id} org={o.id} job={j.id}>
+                  <Job {...{ j, jobs, open, act, events, nav, o, projects, talk, online }} />
+                </AttachmentScope>
+              )}
+            </OfficeReports>
+            <LearningSummary jobs={list} org={o.id} filtered={filter.length > 0} />
+          </>
         )}
-        {office && <LearningSummary jobs={list} org={o.id} filtered={filter.length > 0} />}
         {decisions && (
           <div className="between intro decision-intro">
             <div>
@@ -645,10 +672,10 @@ function Pages({
             )}
           </section>
         )}
-        {!list.length && !trail && (
+        {!office && !list.length && !trail && (
           <div className="empty">
-            {office ? <BriefcaseBusiness /> : decisions ? <History /> : <FolderOpen />}
-            <h2>{office ? '还没有任务' : decisions ? '暂无调整记录' : '接入第一个项目'}</h2>
+            {decisions ? <History /> : <FolderOpen />}
+            <h2>{decisions ? '暂无调整记录' : '接入第一个项目'}</h2>
             <p>
               {decisions
                 ? '组织提案、表决和人员调整会保留在这里。'
@@ -656,109 +683,95 @@ function Pages({
                   ? '可以让 CEO 安排一次维护，或发起组织讨论。'
                   : '选择本机目录、维护目标和执行周期。'}
             </p>
-            {!decisions && !office && (
+            {!decisions && (
               <button className="btn primary" onClick={() => open('project')}>
                 接入项目
               </button>
             )}
           </div>
         )}
-        {list.map((p) =>
-          office ? (
-            <AttachmentScope key={p.id} org={o.id} job={p.id}>
-              <Job
-                online={online}
-                o={o}
-                projects={projects}
-                jobs={jobs}
-                open={open}
-                j={p}
-                act={act}
-                events={events}
-                nav={nav}
-                talk={talk}
-              />
-            </AttachmentScope>
-          ) : decisions ? (
-            <AttachmentScope key={p.id} org={o.id} job={p.job}>
-              <Decision e={p} act={act} o={o} />
-            </AttachmentScope>
-          ) : (
-            <article key={p.id} className="entry project">
-              <div className="between">
-                <h2>{p.name}</h2>
-                <IconBtn title="项目设置" onClick={() => open('project', p)}>
-                  <Settings2 />
-                </IconBtn>
-              </div>
-              <small>{p.directory}</small>
-              <div>
-                <small>
-                  技术复核 ·{' '}
-                  {p.review === 'adaptive'
-                    ? '由组织按任务安排'
-                    : p.review === 'parent'
-                      ? '执行人的直属上级'
-                      : p.review === 'none'
-                        ? '仅按关系复核'
-                        : o.roles.find((r) => r.id === p.review)?.title}
-                </small>
-              </div>
-              <p>{p.goal}</p>
-              <ProjectThreads group={projectGroups.find((g) => g.id === p.id)} talk={talk} />
-              {jobs
-                .filter((j) => j.project === p.id && ['queued', 'running', 'stopping'].includes(j.status))
-                .map((j) => (
-                  <div className="between project-stop" key={j.id}>
-                    <span>
-                      {statuses[j.status]} · {j.goal.slice(0, 60)}
-                    </span>
-                    <button
-                      className="btn destructive"
-                      disabled={!online || j.status === 'stopping'}
-                      onClick={() =>
-                        act({ type: 'cancel', id: j.id }, '已请求停止该任务，保留已写入的文件。')
-                      }
-                    >
-                      {j.status === 'stopping' ? '停止中…' : '立即终止'}
-                    </button>
-                  </div>
-                ))}
-              <Restart job={jobs.find((j) => j.project === p.id)} {...{ jobs, o, act, online }} />
-              <div className="inline">
-                <Clock3 />
-                {!p.interval ? '手动' : p.paused ? '周期已暂停' : '下次 ' + fmt(p.next)} ·{' '}
-                {p.manager
-                  ? o.roles.find((r) => r.id === p.manager)?.title +
-                    ' 负责 · ' +
-                    teamFor(o.links, p).length +
-                    ' 位成员'
-                  : o.roles.find((r) => r.id === p.owner)?.title || 'CEO 逐级派工'}{' '}
-                · {priorityNames[p.priority ?? 1]}优先级 · {p.write ? '允许写入' : '只读'} ·{' '}
-                {p.network === 'on' || (!p.network && network) ? '可联网' : '离线'}
-              </div>
-              <div className="group">
-                <button className="btn" onClick={() => open('send', { id: p.id, goal: p.goal })}>
-                  <Play />
-                  运行一次
-                </button>
-                {!!p.interval && (
-                  <button className="btn" onClick={() => act({ type: 'pause', id: p.id })}>
-                    {p.paused ? <Play /> : <Pause />}
-                    {p.paused ? '恢复周期' : '暂停周期'}
+        {!office &&
+          list.map((p) =>
+            decisions ? (
+              <AttachmentScope key={p.id} org={o.id} job={p.job}>
+                <Decision e={p} act={act} o={o} />
+              </AttachmentScope>
+            ) : (
+              <article key={p.id} className="entry project">
+                <div className="between">
+                  <h2>{p.name}</h2>
+                  <IconBtn title="项目设置" onClick={() => open('project', p)}>
+                    <Settings2 />
+                  </IconBtn>
+                </div>
+                <small>{p.directory}</small>
+                <div>
+                  <small>
+                    技术复核 ·{' '}
+                    {p.review === 'adaptive'
+                      ? '由组织按任务安排'
+                      : p.review === 'parent'
+                        ? '执行人的直属上级'
+                        : p.review === 'none'
+                          ? '仅按关系复核'
+                          : o.roles.find((r) => r.id === p.review)?.title}
+                  </small>
+                </div>
+                <p>{p.goal}</p>
+                <ProjectThreads group={projectGroups.find((g) => g.id === p.id)} talk={talk} />
+                {jobs
+                  .filter((j) => j.project === p.id && ['queued', 'running', 'stopping'].includes(j.status))
+                  .map((j) => (
+                    <div className="between project-stop" key={j.id}>
+                      <span>
+                        {statuses[j.status]} · {j.goal.slice(0, 60)}
+                      </span>
+                      <button
+                        className="btn destructive"
+                        disabled={!online || j.status === 'stopping'}
+                        onClick={() =>
+                          act({ type: 'cancel', id: j.id }, '已请求停止该任务，保留已写入的文件。')
+                        }
+                      >
+                        {j.status === 'stopping' ? '停止中…' : '立即终止'}
+                      </button>
+                    </div>
+                  ))}
+                <Restart job={jobs.find((j) => j.project === p.id)} {...{ jobs, o, act, online }} />
+                <div className="inline">
+                  <Clock3 />
+                  {!p.interval ? '手动' : p.paused ? '周期已暂停' : '下次 ' + fmt(p.next)} ·{' '}
+                  {p.manager
+                    ? o.roles.find((r) => r.id === p.manager)?.title +
+                      ' 负责 · ' +
+                      teamFor(o.links, p).length +
+                      ' 位成员'
+                    : o.roles.find((r) => r.id === p.owner)?.title || 'CEO 逐级派工'}{' '}
+                  · {priorityNames[p.priority ?? 1]}优先级 · {p.write ? '允许写入' : '只读'} ·{' '}
+                  {p.network === 'on' || (!p.network && network) ? '可联网' : '离线'}
+                </div>
+                <div className="group">
+                  <button className="btn" onClick={() => open('send', { id: p.id, goal: p.goal })}>
+                    <Play />
+                    运行一次
                   </button>
-                )}
-                <ConfirmButton
-                  className="danger"
-                  question="移除项目及维护计划？目录和历史记录会保留。"
-                  onConfirm={() => act({ type: 'archive', id: p.id })}
-                >
-                  移除
-                </ConfirmButton>
-              </div>
-            </article>
-          ),
-        )}
+                  {!!p.interval && (
+                    <button className="btn" onClick={() => act({ type: 'pause', id: p.id })}>
+                      {p.paused ? <Play /> : <Pause />}
+                      {p.paused ? '恢复周期' : '暂停周期'}
+                    </button>
+                  )}
+                  <ConfirmButton
+                    className="danger"
+                    question="移除项目及维护计划？目录和历史记录会保留。"
+                    onConfirm={() => act({ type: 'archive', id: p.id })}
+                  >
+                    移除
+                  </ConfirmButton>
+                </div>
+              </article>
+            ),
+          )}
       </section>
     </main>
   )
@@ -773,7 +786,7 @@ function App() {
   const [conversation, focusChat] = useState(null)
   const [dock, setDock] = useState(null)
   const [state, set] = useState(null),
-    [tab, nav] = useState(() => {
+    [tab, setTab] = useState(() => {
       const requested = new URLSearchParams(window.location.search).get('tab')
       return tabs.some(([key]) => key === requested) ? requested : desktop ? 'chat' : 'graph'
     }),
@@ -788,6 +801,11 @@ function App() {
     [dialog, modal] = useState(null),
     [toast, flash] = useState(''),
     [online, connected] = useState(true)
+  const [taskLink, setTaskLink] = useState(null)
+  function nav(page, job = null) {
+    setTaskLink(page === 'office' ? job : null)
+    setTab(page)
+  }
   const picker = useRef()
   const timer = useRef(),
     seq = useRef(-1)
@@ -1124,7 +1142,8 @@ function App() {
               />
             ) : (
               <Pages
-                key={o.id + tab}
+                taskLink={taskLink}
+                key={o.id + tab + (taskLink || '')}
                 inbox={inbox}
                 {...props}
                 officeDrafts={officeDrafts}
@@ -1132,7 +1151,14 @@ function App() {
               />
             )}
             {dialog?.type === 'prompts' ? (
-              <Prompts o={o} models={state.models} act={act} close={() => modal(null)} />
+              <Prompts
+                key={o.id}
+                o={o}
+                projects={projects}
+                models={state.models}
+                act={act}
+                close={() => modal(null)}
+              />
             ) : (
               dialog && (
                 <Forms

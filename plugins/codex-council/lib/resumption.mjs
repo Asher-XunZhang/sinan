@@ -116,6 +116,7 @@ export function restartPlan(old, org, key = 'continue') {
       criteria: t.criteria,
       baseline: t.baseline,
       coverage: t.coverage,
+      carry: t.carry,
       depth: t.depth,
       blockedBy: t.blockedBy,
       returnForCorrection: t.returnForCorrection,
