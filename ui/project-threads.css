@@ -160,3 +160,101 @@
   min-width: 0;
   max-width: 100%;
 }
+
+.project-page.content,
+.office-page.content:has(.inbox) {
+  max-width: 1140px;
+}
+.projects-browser {
+  display: grid;
+  grid-template-columns: minmax(210px, 29%) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  --limit: calc(100dvh - 188px);
+}
+.project-index {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 10px;
+  min-width: 0;
+}
+.project-index input {
+  width: 100%;
+  margin-bottom: 9px;
+}
+.project-index .project-options {
+  overflow: auto;
+  max-height: calc(var(--limit) - 68px);
+}
+.project-index button[aria-pressed] {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 13px;
+  border-radius: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-items: start;
+  justify-content: stretch;
+}
+.project-index button:hover {
+  background: #eff5f5;
+}
+.project-index button[aria-pressed='true'] {
+  background: #e2f4ef;
+  color: #006956;
+}
+.project-detail {
+  overflow: auto;
+  max-height: var(--limit);
+  overflow-wrap: anywhere;
+}
+.project-detail .project .group {
+  flex-wrap: wrap;
+}
+.report-heading {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 14px;
+  color: var(--accent);
+  background: #edf7f4;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.decision-scope {
+  border-left: 3px solid #91cabf;
+  padding: 2px 14px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.decision-scope small {
+  display: block;
+}
+.decision-evidence {
+  margin: 12px 0;
+}
+@media (max-width: 760px), (max-height: 530px) {
+  .projects-browser {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .project-index .project-options {
+    max-height: 25vh;
+  }
+  .project-index button[aria-pressed] {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 8px;
+  }
+  .project-index button[aria-pressed] small:last-of-type:not(:only-of-type) {
+    display: none;
+  }
+  .project-detail {
+    max-height: none;
+    overflow: visible;
+  }
+}

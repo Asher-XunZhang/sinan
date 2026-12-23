@@ -1,3 +1,4 @@
+import { instancePool } from './instances.mjs'
 import { score } from './relations.mjs'
 import { negotiate, sameWork } from './negotiation.mjs'
 
@@ -108,20 +109,32 @@ export function dispatchBroker(store) {
     // Only terminal deliveries can be waited on without introducing a cycle
     // through a further delegation. Nested managers have their own actor slots.
     if (!r.reach.size || target.id !== r.target.id) {
-      active.set(key, entry)
+      const peers = active.get(key) || new Set()
+      peers.add(entry)
+      active.set(key, peers)
       cache.set(work, result)
       result.finally(() => {
-        if (active.get(key) === entry) active.delete(key)
+        peers.delete(entry)
+        if (!peers.size) active.delete(key)
       })
     } else result.then((out) => cache.set(work, Promise.resolve(out)))
     return result
   }
   async function coordinate(key, group) {
-    const busy = active.get(key)
+    const peers = [...(active.get(key) || [])]
     const issuers = new Set(group.map((r) => r.manager.id))
-    if (busy) issuers.add(busy.manager.id)
+    // A subsequent exclusive delivery must wait for every sibling, even
+    // when the last one scheduled finished before a slower peer.
+    const owner = peers.find((p) => !issuers.has(p.manager.id)) || peers[0]
+    const busy = owner && { ...owner, result: Promise.all(peers.map((p) => p.result)) }
+    for (const peer of peers) issuers.add(peer.manager.id)
     let decision
-    if (issuers.size > 1) {
+    const independent =
+      group.every(
+        (r) =>
+          r.concurrent && !r.reach.size && r.j.id === group[0].j.id && (r.target.instanceLimit || 2) > 1,
+      ) && peers.every((p) => p.concurrent && p.j.id === group[0].j.id)
+    if (issuers.size > 1 && !independent) {
       talks.add(key)
       const held = new Set()
       const free = (role) => {
@@ -179,7 +192,7 @@ export function dispatchBroker(store) {
     if (kind === 'redirect') {
       execute(lead, alt, lead.task, lead.prior, caseId).then((out) => finish(lead, out))
     }
-    let previous = busy
+    let previous = independent ? undefined : busy
     for (const r of decision?.order || group) {
       if (kind === 'redirect' && r === lead) continue
       const result = execute(r, r.target, r.task, r.prior, caseId, previous)
@@ -187,5 +200,5 @@ export function dispatchBroker(store) {
       if (kind === 'queue' || kind === 'redirect') previous = { result }
     }
   }
-  return { plan, request }
+  return { plan, request, fleet: instancePool(store) }
 }

@@ -1,3 +1,4 @@
+import { deliveryPairs, outcomes } from '../plugins/codex-council/lib/prompt-outcomes.mjs'
 import { dimensions } from '../plugins/codex-council/lib/acceptance.mjs'
 import { emptyScope, stages, scopeKey } from '../plugins/codex-council/lib/prompt-scope.mjs'
 import { supports, agentName } from '../plugins/codex-council/lib/agents.mjs'
@@ -280,7 +281,83 @@ function Versions({ p, save, busy, describe }) {
     </div>
   )
 }
-export function Prompts({ o, projects, models, act, close }) {
+function Outcome({ p, jobs }) {
+  const version = p.versions.find((v) => v.id === p.active)
+  const pairs = React.useMemo(() => deliveryPairs(jobs, version), [jobs, version])
+  const sides = [0, 1].map((i) => outcomes(pairs.map((x) => x[i])))
+  const confirmed = p.last?.at === version?.at && !!version
+  const enough = pairs.length > 0 && sides.every((s) => s.unit && s.assessed)
+  return (
+    <section className="outcome">
+      <strong>
+        {p.run ? '正在等待优化结果' : p.last?.failed ? '候选未生效' : confirmed ? '候选已生效' : '当前使用'}{' '}
+        · v{p.active}
+        {!enough ? ' · 实际收益待验证' : ' · ' + pairs.length + ' 对同类任务'}
+      </strong>
+      <p>{confirmed ? version.reason || p.last.message : p.last?.message || '尚无候选评测记录。'}</p>
+      {p.last?.checks && (
+        <small>
+          离线评测 · 基线通过 {p.last.checks.total - p.last.checks.baseline.length}/{p.last.checks.total}{' '}
+          项，候选通过 {p.last.checks.total - p.last.checks.rejected.length}/{p.last.checks.total} 项
+        </small>
+      )}
+      <details>
+        <summary>实际交付对照 · {pairs.length} 对</summary>
+        {!pairs.length ? (
+          <p>尚无同项目、同配置且目标相近的新旧版本任务可配对。</p>
+        ) : (
+          <>
+            <table>
+              <thead>
+                <tr>
+                  <th>指标</th>
+                  <th>基线 v{version.from}</th>
+                  <th>当前 v{p.active}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  [
+                    '首次合格率',
+                    (s) =>
+                      s.assessed
+                        ? Math.round((s.first / s.assessed) * 100) +
+                          '%（' +
+                          s.first +
+                          '/' +
+                          s.assessed +
+                          '）'
+                        : '待核实',
+                  ],
+                  ['用户反馈漏检', (s) => s.misses + ' 项'],
+                  ['发生返工', (s) => s.reworked + ' 项'],
+                  ['合格交付', (s) => s.qualified + ' 项'],
+                  ['每件合格交付总 token', (s) => s.unit?.toLocaleString() || '无法计算'],
+                ].map(([k, f]) => (
+                  <tr key={k}>
+                    <th>{k}</th>
+                    {sides.map((s, i) => (
+                      <td key={i}>{f(s)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <small>
+              首次合格率按可判定任务计算。每件成本用整组任务各阶段用量（含受阻、返工和复盘）除以复核或用户确认合格的件数。记录不全或无合格交付时不估算。优化调用单列。漏检仅统计已反馈的问题。
+            </small>
+            {pairs.map(([a, b]) => (
+              <p key={b.id}>
+                {b.projectName} · {a.goal.slice(0, 56)} → {b.goal.slice(0, 56)}
+              </p>
+            ))}
+          </>
+        )}
+      </details>
+    </section>
+  )
+}
+export function Prompts({ o, projects, models, act, close, jobs = [] }) {
   const [scope, setScope] = useState(emptyScope)
   const [tune, setTune] = useState(false)
   const [excerpts, setExcerpts] = useState(false)
@@ -312,6 +389,7 @@ export function Prompts({ o, projects, models, act, close }) {
           />
         ) : (
           <>
+            <Outcome p={p} jobs={jobs} />
             <div className="between">
               <div className="group">
                 {who && <Face r={who} size={38} />}

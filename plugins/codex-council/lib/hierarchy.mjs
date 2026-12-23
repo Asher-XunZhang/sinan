@@ -1,12 +1,24 @@
+import { dispatchSignals } from './staffing.mjs'
 import { renderSections } from './prompt-sections.mjs'
 import { mayCombine, contextKey } from './collaboration.mjs'
 import { item } from './domain.mjs'
 import { dispatchRoster } from './review-routing.mjs'
 
 const stop = (summary) => ({ status: 'blocked', summary })
-const brief = (out) => ({ role: out.role, status: out.status, summary: out.summary?.slice(0, 1800) })
+const brief = (out) => ({
+  role: out.role,
+  branch: out.branch,
+  instance: out.instanceNumber,
+  status: out.status,
+  summary: out.summary?.slice(0, 1800),
+})
 function validate(parts, allowed) {
-  if (!Array.isArray(parts) || parts.length > 4 || new Set(parts.map((p) => p.role)).size !== parts.length)
+  if (
+    !Array.isArray(parts) ||
+    parts.length > 4 ||
+    new Set(parts.map((p) => JSON.stringify([p?.role, p?.task?.trim?.().replace(/\s+/g, ' ')]))).size !==
+      parts.length
+  )
     return '同层派工重复或超出每次四项的限制。'
   const checked = new Set()
   function valid(p, path) {
@@ -18,19 +30,18 @@ function validate(parts, allowed) {
       p.task.length > 4000
     )
       return false
-    if (checked.has(p.role)) return true
+    if (checked.has(p)) return true
     const deps = p.after || []
     if (
       !Array.isArray(deps) ||
-      !deps.every((id) =>
-        valid(
-          parts.find((r) => r.role === id),
-          new Set([...path, p.role]),
-        ),
+      !deps.every(
+        (id) =>
+          parts.some((r) => r.role === id) &&
+          parts.filter((r) => r.role === id).every((dep) => valid(dep, new Set([...path, p.role]))),
       )
     )
       return false
-    checked.add(p.role)
+    checked.add(p)
     return true
   }
   if (!parts.every((p) => valid(p, new Set()))) return '派工越级、任务内容无效或前置依赖不成立。'
@@ -39,6 +50,7 @@ function validate(parts, allowed) {
 // A manager releases its own model slot before waiting for children.
 // Each parent only receives its own immediate deliveries.
 export async function hierarchy({ j, ceo, options, context, stage, deliver, store, broker, signal }) {
+  const signals = dispatchSignals(store.read(), j)
   const style = renderSections(j.promptPlan)
   const instruction = style.report + '不能把下级受阻说成完成。完成填 done，仍受阻填 blocked。'
   const roles = j.snapshot,
@@ -74,6 +86,8 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
     via = '直属',
     conflictId,
     single = true,
+    dependsOnPrior = false,
+    instance = false,
   ) {
     const path = [...ancestors, leader.id],
       route = path.map((id) => item(roles, id).title)
@@ -85,6 +99,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       task,
       assignedBy: ancestors.at(-1),
       single,
+      ...(dependsOnPrior && { dependsOnPrior }),
       accountable: ancestors.length > 1 ? ancestors.at(-1) : leader.id,
     }
     const root = leader === ceo
@@ -95,6 +110,11 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       : outgoing(leader).filter((x) => !path.includes(x.id) && x.id !== j.review)
     const packet = JSON.stringify({ 任务: task, 汇报路径: route, 上游交付: prior, 本项允许修改: write })
     async function work() {
+      if (instance && !allowed.length && broker.fleet) {
+        return broker.fleet.run(j, leader, meta, signal, (worker) =>
+          deliver(leader, task, { ...meta, ...worker, single: false }, write, prior),
+        )
+      }
       return deliver(leader, task, meta, write, prior)
     }
     if (!allowed.length) {
@@ -156,6 +176,8 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
     }
     const candidates = allowed.map((r) => ({
       ...item(options, r.id),
+      同岗并发上限: r.instanceLimit || 2,
+      同岗等待参照: signals.get(r.id),
       路径: forwarded
         ? '对话选定团队'
         : r.parent === leader.id
@@ -184,11 +206,15 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
                     : '请从下列候选中派工。')
                 : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
               style.dispatch +
+              (signals.size
+                ? '同岗等待参照为当前配置下每实例平均等待名额秒数，未满 minJobs 不据此调整。结合任务是否独立、验收成本及排队原因判断分工，不能凭阈值自动扩缩或突破上限。'
+                : '') +
               (j.review === 'adaptive'
                 ? '把技术指导、验收标准和边界写入分工。若有合适的独立验收岗位，不要亲自承担常规执行。'
                 : '') +
               '可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
               'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。独立任务必须并行，after 填空数组。仅真正依赖其他同层交付时才在 after 填同层 role ID。' +
+              '同一执行岗位可分配多项不同功能。parallel 仅在范围独立、可同时验收且预计缩短交付时间时为 true。先约定接口样例和文件归属。共享迁移或外部写入由一个实例负责。依赖某岗位时等待其全部同层交付。勿拆分同一修复。' +
               'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
               context(leader.id, task) +
               '本层范围 ' +
@@ -201,6 +227,11 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
     const parts = decision.assignments
     const problem = validate(parts, allowed)
     if (problem) return summarize([stop(problem)])
+    const repeated = (part) => parts.some((p) => p !== part && p.role === part.role)
+    if (parts.some((p) => repeated(p) && p.parallel === false))
+      return summarize([stop('同岗位非独立工作请合为一项，明确单一负责人。')])
+    if (parts.some((p) => repeated(p) && outgoing(item(roles, p.role)).length))
+      return summarize([stop('同层多实例只允许分配给执行岗位。')])
     if (!parts.length && canWork) return summarize([await work()])
     if (!parts.length)
       return root
@@ -212,20 +243,49 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
     remaining -= parts.length
     const promises = new Map()
     function run(part) {
-      if (promises.has(part.role)) return promises.get(part.role)
+      if (promises.has(part)) return promises.get(part)
       const child = item(roles, part.role)
       const dispatch = async () => {
-        const deps = await Promise.all((part.after || []).map((id) => run(itemByRole(parts, id))))
+        const number = branch + '.' + (parts.indexOf(part) + 1)
+        const waiting = part.after?.length
+        const record = (done) =>
+          store.update((s) => {
+            const job = item(s.jobs, j.id)
+            job.dependencyWaits ||= []
+            if (!done)
+              job.dependencyWaits.push({
+                branch: number,
+                actor: child.id,
+                role: child.title,
+                at: Date.now(),
+                upstream: part.after.map((id) => item(roles, id).title),
+              })
+            else {
+              const row = job.dependencyWaits.findLast((w) => w.branch === number && !w.end)
+              if (row) row.end = Date.now()
+            }
+          })
+        if (waiting) record(false)
+        let deps
+        try {
+          deps = await Promise.all(parts.filter((p) => part.after?.includes(p.role)).map(run))
+        } finally {
+          if (waiting) record(true)
+        }
         if (deps.some((d) => d.status !== 'done'))
           return stop('前置工作受阻，未执行 ' + child.title + ' 的分工。')
-        const number = branch + '.' + (parts.indexOf(part) + 1)
         const permitted = write && part.write !== false
+        const concurrent =
+          !outgoing(child).length &&
+          !j.restart &&
+          (part.parallel === true || (part.parallel === undefined && repeated(part)))
         return broker.request({
           j,
           stage,
           signal,
           manager: leader,
           target: child,
+          concurrent,
           task: part.task,
           branch: number,
           write: permitted,
@@ -246,6 +306,8 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
               item(candidates, target.id).路径,
               caseId,
               single && parts.length === 1 && !caseId,
+              dependsOnPrior || deps.length > 0,
+              concurrent && target.id === child.id,
             ),
         })
       }
@@ -253,13 +315,10 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
         ...stop(child.title + ' 的分支未完成，' + String(e.message).slice(-500)),
         role: child.title,
       }))
-      promises.set(part.role, promise)
+      promises.set(part, promise)
       return promise
     }
     return summarize(await Promise.all(parts.map(run)))
   }
   return (await visit(ceo, j.goal, [], '1', j.write)).status
-}
-function itemByRole(list, id) {
-  return list.find((x) => x.role === id)
 }

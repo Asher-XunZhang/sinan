@@ -1,3 +1,4 @@
+import { WorkerGroup } from './instances'
 import { editorNames } from '../plugins/codex-council/lib/prompt-sections.mjs'
 import { privileges } from './permissions'
 import { LayerBar, Relationships, RelationEdge } from './matrix'
@@ -41,7 +42,7 @@ import '@xyflow/react/style.css'
 
 const W = 198,
   H = 108
-function layout(roles, fold, compact) {
+function layout(roles, fold, compact, sizes = new Map()) {
   const children = new Map()
   for (const r of roles) {
     if (!children.has(r.parent)) children.set(r.parent, [])
@@ -58,10 +59,22 @@ function layout(roles, fold, compact) {
     const space = Math.max(W + 28, Math.min(360, ((layers[i + 1]?.length || 0) * (W + 28)) / row.length))
     row.forEach((r, n) => poses.set(r.id, { x: (n - (row.length - 1) / 2) * space, y: i * 208 }))
   })
+  if (sizes.size && !compact) {
+    let y = 0
+    for (const row of layers) {
+      let x = -row.reduce((n, r) => n + (sizes.get(r.id)?.width || W) + 28, 0) / 2 + 14 + W / 2
+      for (const r of row) {
+        poses.set(r.id, { x, y })
+        x += (sizes.get(r.id)?.width || W) + 28
+      }
+      y += Math.max(H, ...row.map((r) => sizes.get(r.id)?.height || H)) + 100
+    }
+  }
   if (compact) {
     let index = 0
     function walk(r, depth) {
-      poses.set(r.id, { x: depth * 36, y: index++ * 81 })
+      poses.set(r.id, { x: depth * 36, y: index })
+      index += (sizes.get(r.id)?.height || 64) + 17
       if (!fold.has(r.id)) for (const child of children.get(r.id) || []) walk(child, depth + 1)
     }
     walk(layers[0][0], 0)
@@ -80,50 +93,56 @@ function Role({ data }) {
       title={work?.map((x) => [workLabel(x), x.projectName, x.task].join(' · ')).join('\n')}
     >
       {r.parent && <Handle type="target" position={compact ? Position.Left : Position.Top} />}
-      <div className="nodeinfo">
-        <Face r={r} size={43} />
-        <div className="short">
-          <strong title={r.title}>{r.title}</strong>
-          {!compact && (
-            <div className={'nodetag ' + (!r.parent ? 'top' : r.voter ? 'vote' : '')}>
-              {current ? <WorkBadge item={current} /> : kind(r) + ' · ' + r.rank + ' 级'}
-              {r.pinned && r.parent && <LockKeyhole size={11} />}
+      {data.workers?.length ? (
+        <WorkerGroup {...data} />
+      ) : (
+        <>
+          <div className="nodeinfo">
+            <Face r={r} size={43} />
+            <div className="short">
+              <strong title={r.title}>{r.title}</strong>
+              {!compact && (
+                <div className={'nodetag ' + (!r.parent ? 'top' : r.voter ? 'vote' : '')}>
+                  {current ? <WorkBadge item={current} /> : kind(r) + ' · ' + r.rank + ' 级'}
+                  {r.pinned && r.parent && <LockKeyhole size={11} />}
+                </div>
+              )}
+            </div>
+            {count > 0 && (
+              <button
+                type="button"
+                className="fold nodrag"
+                title={fold ? '展开下属' : '收起下属'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggle(r.id)
+                }}
+              >
+                {count}
+                <ChevronRight size={11} style={{ transform: fold ? '' : 'rotate(90deg)' }} />
+              </button>
+            )}
+          </div>
+          {current ? (
+            <div className="work-preview">
+              {compact && <WorkBadge item={current} />}
+              <span>{current.task}</span>
+              {work.length > 1 && <b>+{work.length - 1}</b>}
+            </div>
+          ) : (
+            <div className="model">
+              <span>{display(r)}</span>
+              <span className="effort">
+                <b>
+                  <i />
+                  <i />
+                  <i />
+                </b>
+                {level[r.effort] || r.effort}
+              </span>
             </div>
           )}
-        </div>
-        {count > 0 && (
-          <button
-            type="button"
-            className="fold nodrag"
-            title={fold ? '展开下属' : '收起下属'}
-            onClick={(e) => {
-              e.stopPropagation()
-              toggle(r.id)
-            }}
-          >
-            {count}
-            <ChevronRight size={11} style={{ transform: fold ? '' : 'rotate(90deg)' }} />
-          </button>
-        )}
-      </div>
-      {current ? (
-        <div className="work-preview">
-          {compact && <WorkBadge item={current} />}
-          <span>{current.task}</span>
-          {work.length > 1 && <b>+{work.length - 1}</b>}
-        </div>
-      ) : (
-        <div className="model">
-          <span>{display(r)}</span>
-          <span className="effort">
-            <b>
-              <i />
-              <i />
-              <i />
-            </b>
-            {level[r.effort] || r.effort}
-          </span>
-        </div>
+        </>
       )}
       <Handle type="source" position={Position.Bottom} />
     </article>
@@ -217,7 +236,40 @@ export default function Graph({
   }
   const chosen = o.roles.find((r) => r.id === selected) || o.roles[0]
   const key = JSON.stringify(o.roles)
-  const tree = useMemo(() => layout(o.roles, fold, compact), [key, fold, compact])
+  const workers = jobs
+    .filter(
+      (j) => j.org === o.id && ['running', 'stopping'].includes(j.status) && (!p || j.project === p.id),
+    )
+    .flatMap((job) =>
+      (job.instances || []).map((worker) => ({
+        worker,
+        job,
+        r: o.roles.find((r) => r.id === worker.actor),
+      })),
+    )
+    .filter((x) => x.r)
+  const workerIds = JSON.stringify(workers.map((x) => x.worker.id))
+  const byRole = new Map()
+  for (const entry of workers) {
+    const id = entry.r.id
+    if (!byRole.has(id)) byRole.set(id, [])
+    byRole.get(id).push(entry)
+  }
+  const sizes = new Map(
+    [...byRole].map(([id, group]) => [
+      id,
+      {
+        width: compact ? w : group.length > 1 ? 360 : W,
+        height: 48 + Math.ceil(group.length / (compact ? 1 : 2)) * 82,
+      },
+    ]),
+  )
+  const tree = useMemo(() => layout(o.roles, fold, compact, sizes), [key, fold, compact, workerIds])
+  useEffect(() => {
+    if (!workers.length) return
+    const t = setTimeout(() => flow.current?.fitView(fitOptions), 100)
+    return () => clearTimeout(t)
+  }, [workerIds])
   const work = workByRole(o.roles, jobs, p?.id)
   const roleJob = (id) => work.get(id)?.[0]?.job || ''
   const threads = projectOverview(o, jobs, projects, pendingRequests).filter((g) => !p || g.id === p.id)
@@ -233,10 +285,11 @@ export default function Graph({
       .filter((r) => tree.poses.has(r.id))
       .map((r) => ({
         id: r.id,
-        position: (!compact && r.pos) || tree.poses.get(r.id),
+        position: (!workers.length && !compact && r.pos) || tree.poses.get(r.id),
         type: 'role',
         width: w,
         height: h,
+        ...sizes.get(r.id),
         ariaLabel: r.title,
         data: { r, compact, count: tree.children.get(r.id)?.length || 0, toggle, fold: fold.has(r.id) },
       }))
@@ -268,6 +321,12 @@ export default function Graph({
   if (dept && o.roles.some((r) => r.id === dept)) include(dept)
   const matches = (id) => (!deptIds.size || deptIds.has(id)) && (!p || focus.has(id))
   const groups = deptIds.size ? new Map([...work].filter(([id]) => matches(id))) : work
+  const activityLabel = workers.length
+    ? groups.size +
+      ' 岗 · ' +
+      workers.filter((x) => groups.has(x.worker.actor) && !x.worker.ended).length +
+      ' 实例'
+    : groups.size + ' 人'
   const overview =
     panel === 'activity' || (panel === null && jobs.some((j) => ['running', 'stopping'].includes(j.status)))
   const inspecting = show && !overview
@@ -279,8 +338,20 @@ export default function Graph({
     layer === 'voter'
       ? o.roles.some((r) => r.id === id && r.voter)
       : ends.has(id) || ((!layer || layer === 'parent') && matches(id))
+  const chain = new Set()
+  if (inspecting)
+    for (let r = chosen; r && !chain.has(r.id); r = o.roles.find((x) => x.id === r.parent)) chain.add(r.id)
+  const dispatchers = new Set()
+  if (inspecting)
+    for (const x of groups.get(chosen.id) || []) {
+      const route = x.route || []
+      const candidates = o.roles.filter((r) => r.title === route.at(-2))
+      const from =
+        x.assignedBy || (route.at(-1) === chosen.title && candidates.length === 1 && candidates[0].id)
+      if (from && from !== chosen.id && o.roles.some((r) => r.id === from)) dispatchers.add(from)
+    }
   const painted = nodes.map((n) => ({
-    className: selectedRole(n.id) ? '' : 'dimmed',
+    className: chain.has(n.id) || dispatchers.has(n.id) ? 'path-role' : selectedRole(n.id) ? '' : 'dimmed',
     ...n,
     zIndex: 5,
     ariaLabel: [n.data.r.title, ...(groups.get(n.id) || []).map(workLabel)].join(' · '),
@@ -288,13 +359,15 @@ export default function Graph({
       ...n.data,
       chosen: inspecting && n.id === chosen.id,
       over: n.id === contextRole?.id || n.id === first?.id,
-      work: groups.get(n.id),
+      work: byRole.has(n.id) ? undefined : groups.get(n.id),
+      workers: byRole.get(n.id),
+      talk,
     },
   }))
   const edges = o.roles
     .filter((r) => r.parent && tree.poses.has(r.id))
     .map((r) => {
-      const highlight = inspecting && (r.parent === chosen.id || r.id === chosen.id)
+      const highlight = chain.has(r.id)
       return {
         id: r.id + '-edge',
         source: r.parent,
@@ -304,7 +377,7 @@ export default function Graph({
         style: {
           stroke: highlight ? '#38a590' : '#a8b8c4',
           strokeWidth: highlight ? 2.2 : 1.55,
-          opacity: (!layer || layer === 'parent') && matches(r.id) ? 1 : 0.22,
+          opacity: highlight || ((!layer || layer === 'parent') && matches(r.id)) ? 1 : 0.22,
         },
         pathOptions: { borderRadius: 13 },
         zIndex: 0,
@@ -353,6 +426,42 @@ export default function Graph({
             (kind === 'peer' && l.target === source && l.source === target)),
       )
     open('link', existing || { source, target, kind, project: project || null })
+  }
+  for (const from of dispatchers) {
+    if (from === chosen.parent || !tree.poses.has(from) || !tree.poses.has(chosen.id)) continue
+    edges.push({
+      id: 'dispatch-' + from,
+      source: from,
+      target: chosen.id,
+      type: 'relation',
+      data: { dispatch: true, compact, shift: 12 },
+      selectable: false,
+      reconnectable: false,
+      style: { stroke: '#4659c2', strokeDasharray: '5 4', strokeWidth: 2.8 },
+      markerEnd: { type: MarkerType.ArrowClosed, color: '#4659c2' },
+      zIndex: 4,
+    })
+  }
+  function focusTeam(id) {
+    if (!tree.children.get(id)?.length) return
+    const team = new Set()
+    function add(r) {
+      team.add(r)
+      for (const child of tree.children.get(r) || []) add(child.id)
+    }
+    add(id)
+    setFold((old) => new Set([...old].filter((k) => !team.has(k))))
+    setDept(id)
+    if (compact) inspect(false)
+    setTimeout(
+      () =>
+        flow.current?.fitView({
+          ...fitOptions,
+          nodes: [...team].map((id) => ({ id })),
+          duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280,
+        }),
+      100,
+    )
   }
   function select(id, center = false) {
     pick(id)
@@ -455,7 +564,21 @@ export default function Graph({
           </div>
         </div>
         <div className="between graph-actions">
-          <LayerBar {...{ o, projects, layer, setLayer, project, setProject, dept, setDept }} />
+          <LayerBar
+            {...{
+              o,
+              projects,
+              layer,
+              setLayer,
+              project,
+              setProject,
+              dept,
+              setDept: (id) => {
+                setDept(id)
+                if (!id) setTimeout(fit, 80)
+              },
+            }}
+          />
           <button
             className="btn office-entry"
             aria-label="系统提示词"
@@ -525,6 +648,9 @@ export default function Graph({
             onNodesChange={onChange}
             onInit={(x) => (flow.current = x)}
             onNodeContextMenu={contextMenu}
+            onNodeDoubleClick={(_, n) => {
+              if (!first && n.data.r.parent) focusTeam(n.id)
+            }}
             onNodeClick={(_, n) => {
               if (!first) return select(n.id)
               connect(null)
@@ -571,7 +697,7 @@ export default function Graph({
           {!show && (groups.size > 0 || !online) ? (
             <button className="btn activity-toggle" onClick={showActivity}>
               <Activity />
-              {online ? '工作动态 · ' + groups.size + ' 人' : '离线 · 查看上次状态'}
+              {online ? '工作动态 · ' + activityLabel : '离线 · 查看上次状态'}
             </button>
           ) : (
             <div className="hint">
@@ -586,7 +712,7 @@ export default function Graph({
           <div className="between inspector-head">
             <div className="inspector-tabs">
               <button aria-pressed={overview} onClick={showActivity}>
-                工作动态 <b>{groups.size} 人</b>
+                工作动态 <b>{activityLabel}</b>
               </button>
               <button aria-pressed={!overview} onClick={() => setPanel('role')}>
                 角色详情
@@ -622,6 +748,20 @@ export default function Graph({
                   <Pencil />
                 </IconBtn>
               </div>
+              {dispatchers.size > 0 && (
+                <div className="dispatch-key">
+                  本次派工 ·{' '}
+                  {o.roles
+                    .filter((r) => dispatchers.has(r.id))
+                    .map((r) => r.title)
+                    .join('、')}
+                </div>
+              )}
+              {chosen.parent && children.length > 0 && (
+                <button className="textlink" onClick={() => focusTeam(chosen.id)}>
+                  聚焦团队
+                </button>
+              )}
               <ActivityPanel groups={groups} selected={chosen.id} online={online} talk={talk} />
               <p className="duty">{chosen.duty}</p>
               <button className="textlink" onClick={() => talk(roleJob(chosen.id), chosen.id)}>

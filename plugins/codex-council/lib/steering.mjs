@@ -54,14 +54,26 @@ export function steering(store, id, sessions, cwd, signal, run) {
     for (const actor of new Set(informed)) deliver(actor)
   }
   function deliver(actor) {
+    for (const id of new Set(
+      (read().dialogue || []).filter((x) => x.actor === actor).map((x) => x.instanceId),
+    ))
+      deliverOne(actor, id)
+  }
+  function deliverOne(actor, instanceId) {
     const j = read()
     if (signal.aborted || j.status !== 'running' || j.outcome) return
     const orders = (j.dialogue || []).filter(
-      (m) => m.actor === actor && (m.status === 'waiting' || m.status === 'noted'),
+      (m) =>
+        m.actor === actor &&
+        m.instanceId === instanceId &&
+        (m.status === 'waiting' || m.status === 'noted'),
     )
     if (!orders.length) return
-    const wake = wakes.get(actor)
-    const live = wake?.live || j.live?.find((x) => x.actor === actor && x.phase !== 'waiting')
+    const wake = !instanceId ? wakes.get(actor) : undefined
+    const live =
+      wake?.live ||
+      j.live?.find((x) => x.actor === actor && x.instanceId === instanceId && x.phase !== 'waiting')
+    if (instanceId && !live) return
     if (live && (!live.turnId || live.phase === 'reflect')) return // turn/start will flush
     if (!live && !orders.some((m) => m.kind === 'order')) {
       if (orders.some((m) => m.status === 'waiting'))

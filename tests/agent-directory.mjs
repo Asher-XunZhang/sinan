@@ -16,7 +16,9 @@ export async function agentDirectory(ctx, url, state, output) {
     page.setDefaultTimeout(4500)
     await page.route('**/api/state', (r) => r.fulfill({ json: state }))
     await page.route('**/api/action', (r) => {
-      calls.push(r.request().postDataJSON().type)
+      const cmd = r.request().postDataJSON()
+      assert.equal(cmd.op, 'read')
+      calls.push(cmd.type)
       return r.fulfill({ status: 400, json: { error: '无法读取测试账号' } })
     })
     await open([])
@@ -73,7 +75,8 @@ export async function agentDirectory(ctx, url, state, output) {
     await search.fill('antigravity')
     await search.press('Escape')
     assert.equal(await search.inputValue(), '')
-    assert.deepEqual(calls, ['account'])
+    assert.equal(calls.filter((c) => c === 'account').length, 1)
+    assert.ok(calls.includes('agentAccount'))
   } finally {
     await page.close()
   }

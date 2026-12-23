@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Activity, WifiOff } from 'lucide-react'
+import { WifiOff } from 'lucide-react'
 import './mini-compass.css'
 
 function Compass() {
@@ -15,16 +15,17 @@ function Compass() {
 }
 
 const number = (n) => (n > 99 ? '99+' : n)
-export function MiniCompass({ desktop, edge, online, count, running }) {
+export function MiniCompass({ desktop, edge, online, count, running, topic }) {
   const outline = React.useId()
   const pointer = useRef(null)
   const swallow = useRef(false)
   const [moving, setMoving] = useState(false)
   const [hover, setHover] = useState(false)
+  const [keyboard, focus] = useState(false)
   const [slim, setSlim] = useState(false)
   const button = useRef(null)
   const dock = edge && !moving ? edge : null
-  const tab = dock && slim
+  const tab = dock && slim && !keyboard
   useEffect(() => {
     if (!dock) {
       setSlim(false)
@@ -40,6 +41,7 @@ export function MiniCompass({ desktop, edge, online, count, running }) {
   }
   useEffect(() => {
     button.current.focus({ preventScroll: true })
+    focus(false)
     window.addEventListener('blur', cancel)
     return () => window.removeEventListener('blur', cancel)
   }, [])
@@ -84,7 +86,7 @@ export function MiniCompass({ desktop, edge, online, count, running }) {
       data-tab={tab || undefined}
       data-moving={moving || undefined}
       data-active={active || undefined}
-      data-long={(online && (running > 99 || count > 99)) || undefined}
+      data-long={(online && count > 99) || undefined}
     >
       <svg width="0" height="0" aria-hidden="true">
         <clipPath id={outline} clipPathUnits="objectBoundingBox">
@@ -96,8 +98,17 @@ export function MiniCompass({ desktop, edge, online, count, running }) {
         type="button"
         className="float-mini"
         aria-label="展开悬浮窗"
-        aria-description={status}
-        title={'司南 · ' + status + '\n点按展开，拖至屏幕边缘吸附，Shift + 方向键贴边'}
+        aria-description={[status, online && topic].filter(Boolean).join('，')}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(':focus-visible') && !pointer.current) focus(true)
+        }}
+        onBlur={() => focus(false)}
+        title={
+          '司南 · ' +
+          (online && topic ? topic + ' · ' : '') +
+          status +
+          '\n点按展开，拖至屏幕边缘吸附，Shift + 方向键贴边'
+        }
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
@@ -110,9 +121,11 @@ export function MiniCompass({ desktop, edge, online, count, running }) {
             e.stopPropagation()
             cancel()
           }
+          if (e.key === 'Tab') focus(true)
           if (e.shiftKey && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) {
             e.preventDefault()
             setHover(false)
+            focus(false)
             desktop.moveMini({
               phase: 'dock',
               edge: { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom' }[e.key],
@@ -125,6 +138,7 @@ export function MiniCompass({ desktop, edge, online, count, running }) {
       >
         <span className="mini-content" style={{ clipPath: 'url(#' + outline + ')' }} aria-hidden="true">
           {!(tab && active) && <Compass />}
+          {online && running > 0 && <span className="mini-arc" />}
         </span>
         {active && (
           <span className="mini-summary" aria-hidden="true">
@@ -134,19 +148,19 @@ export function MiniCompass({ desktop, edge, online, count, running }) {
                 <WifiOff />
               </span>
             ) : (
-              <>
-                {count > 0 && <span className="mini-pending">{number(count)}</span>}
-                {running > 0 && (
-                  <span className="mini-busy">
-                    <Activity />
-                    {number(running)}
-                  </span>
-                )}
-              </>
+              <>{count > 0 && <span className="mini-pending">{number(count)}</span>}</>
             )}
           </span>
         )}
       </button>
+      {(hover || keyboard) && !moving && !tab && (
+        <div className="mini-info" aria-hidden="true">
+          <span>{!online ? '服务离线' : topic || '司南'}</span>
+          {online && (
+            <small>{running ? running + ' 项执行中' : count ? count + ' 项待决策' : '暂无执行任务'}</small>
+          )}
+        </div>
+      )}
     </div>
   )
 }

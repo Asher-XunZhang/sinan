@@ -86,6 +86,7 @@ export async function acpTurn(child, spec, prompt, signal, session, start, activ
         aggregatedOutput: u.content?.map((x) => x.content?.text || '').join('\n'),
       })
       activity?.(spec.role.title, method, { threadId: id, turnId, item })
+      if (method === 'item/completed') spec.onOperation?.(item)
     }
   }
   const commands = new Map()

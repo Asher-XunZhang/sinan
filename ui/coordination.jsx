@@ -71,6 +71,43 @@ export function VoteResult({ e }) {
             ? '组织架构已恢复'
             : '组织架构未变'}
       </strong>
+      {!!e.calibrations?.length && (
+        <details className="staffing-review">
+          <summary>
+            同岗等待参照 ·{' '}
+            {e.undone
+              ? '已撤销'
+              : e.proposal === 'pending'
+                ? '待采纳'
+                : e.proposal === 'declined'
+                  ? '未采用'
+                  : '表决时通过'}
+          </summary>
+          {e.calibrations.map((c) => (
+            <div key={c.scope}>
+              <b>
+                {c.projectName} · {c.role}
+              </b>
+              <p>
+                {c.reading.jobs} 项任务，{c.reading.instances} 个实例，平均等待名额{' '}
+                {Number(c.reading.seconds.toFixed(2))} 秒 · {c.reading.signal}
+              </p>
+              <p>
+                {c.previous &&
+                  '原参照 ' +
+                    c.previous.minJobs +
+                    ' 项、' +
+                    c.previous.low +
+                    '–' +
+                    c.previous.high +
+                    ' 秒。'}
+                观察至少 {c.minJobs} 项，平均等待 ≤ {c.low} 秒时检查闲置，≥ {c.high} 秒时检查增配需求。
+              </p>
+              <p>{c.reason}</p>
+            </div>
+          ))}
+        </details>
+      )}
     </div>
   )
 }

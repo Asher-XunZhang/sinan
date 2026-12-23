@@ -51,6 +51,8 @@ function replyStreams() {
       org: a.org,
       job: a.job,
       actor: a.actor,
+      instanceId: a.instanceId,
+      instanceNumber: a.instanceNumber,
       role: a.role,
       phase: a.phase,
     }
@@ -63,10 +65,55 @@ function replyStreams() {
       buffers.set(info.id, frame)
       emit(info.org, frame)
     }
-    let ended = false
+    let ended = false,
+      progress,
+      progressTimer
+    function flushProgress() {
+      clearTimeout(progressTimer)
+      progressTimer = null
+      if (!progress) return
+      const frame = { ...progress, text: progress.text.replace(/[\uD800-\uDBFF]$/, '') }
+      if (!frame.text) return
+      buffers.set(frame.id, frame)
+      emit(info.org, frame)
+    }
+    function endProgress() {
+      if (!progress) return
+      if (progressTimer) flushProgress()
+      buffers.delete(progress.id)
+      emit(info.org, { ...info, id: progress.id, progress: true, done: true })
+      progress = undefined
+    }
     return {
-      delta(chunk, item) {
-        if (ended || !chunk || typeof chunk !== 'string') return
+      delta(chunk, item, kind, turnId) {
+        if (ended) return
+        if (kind === 'progressEnd') {
+          if (progress?.item === item) endProgress()
+          return
+        }
+        if (!chunk || typeof chunk !== 'string') return
+        if (kind === 'commentary') {
+          if (!item) return
+          if (progress?.item !== item) {
+            endProgress()
+            progress = {
+              ...info,
+              id: info.id + ':progress:' + ++serial,
+              parent: info.id,
+              progress: true,
+              item,
+              turnId,
+              at: Date.now(),
+              text: '',
+            }
+          }
+          if (progress.text.length >= 2000) return
+          progress.text = (progress.text + chunk).slice(0, 2000)
+          if (!buffers.has(progress.id)) flushProgress()
+          else if (!progressTimer) progressTimer = setTimeout(flushProgress, 45)
+          return
+        }
+        if (kind) return
         if (item !== itemId) {
           raw = ''
           itemId = item
@@ -86,6 +133,7 @@ function replyStreams() {
       },
       end() {
         ended = true
+        endProgress()
         publish()
         buffers.delete(info.id)
         emit(info.org, { ...info, done: true })
@@ -100,9 +148,18 @@ function replyStreams() {
   }
   return { start, listen }
 }
-export async function streamStep(store, job, role, phase, run, field = 'summary') {
+export async function streamStep(
+  store,
+  job,
+  role,
+  phase,
+  run,
+  field = 'summary',
+  instanceId,
+  instanceNumber,
+) {
   const stream = streamsFor(store).start(
-    { org: job.org, job: job.id, actor: role.id, role: role.title, phase },
+    { org: job.org, job: job.id, actor: role.id, role: role.title, phase, instanceId, instanceNumber },
     null,
     field,
   )

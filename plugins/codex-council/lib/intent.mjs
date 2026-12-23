@@ -183,6 +183,7 @@ function available(s, o, j, m) {
     j &&
     ['running', 'queued'].includes(j.status) &&
     !j.outcome &&
+    !j.instances?.some((w) => w.actor === m.actor && !w.ended) &&
     (!j.snapshot || j.snapshot.some((r) => r.id === m.actor)) &&
     (!j.live?.some((x) => x.actor === m.actor) ||
       supports(j.snapshot?.find((r) => r.id === m.actor) || role, 'steer'))
@@ -221,6 +222,7 @@ export function roleRequest(s, o, j, m, context, memory = intakeMemory(s, o, m))
         approachContext(
           o,
           o.roles.find((r) => r.id === m.actor),
+          j || m,
         ) +
         '你是收件岗位。本轮只做答复和派工决策，实际执行由系统另行调度。' +
         (history
@@ -510,6 +512,7 @@ export function applyRoleReply(s, a, id, output, memory = { methods: [] }, refer
     return
   }
   if (route === 'direct') {
+    check(!j.instances?.some((w) => w.actor === a.actor && !w.ended), '请选择具体执行实例。')
     const live = j.live?.find((x) => x.actor === a.actor)
     check(!m.expectedTurn || live?.turnId === m.expectedTurn, '原轮次已经结束，请核对进度后重新发送。')
     check(live?.phase !== 'reflect' && live?.waitingFor !== 'reflect', '执行已结束，未下达指令。')

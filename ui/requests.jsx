@@ -15,12 +15,14 @@ const titles = {
   input: '需要你补充信息',
   clarify: '请选择',
 }
-function Card({ entry: x, next, act, projects, close, inline, count, drafts, office }) {
+function Card({ roles, entry: x, next, act, projects, close, inline, count, drafts, office }) {
   const [values, set] = useState(drafts.get(x.id)?.values || (x.suggestion ? [x.suggestion] : [])),
     [project, pick] = useState(drafts.get(x.id)?.project || x.projectId || ''),
     [name, rename] = useState(drafts.get(x.id)?.name ?? x.topic?.slice(0, 60) ?? ''),
     [note, changeNote] = useState(drafts.get(x.id)?.note || ''),
     [busy, wait] = useState(false)
+  const selected = projects.find((p) => p.id === project)
+  const [prior, remember] = useState('')
   const fresh = x.canCreate && project === 'new'
   const combine = mergeable(x, next)
   useEffect(() => {
@@ -192,22 +194,55 @@ function Card({ entry: x, next, act, projects, close, inline, count, drafts, off
           (x.projectId && !projects.some((p) => p.id === x.projectId))
             ? '暂无获授权的项目，请核对分工或取消。'
             : '执行项目'}
-          {x.canCreate && !fresh && (
-            <button className="textlink project-new" type="button" onClick={() => pick('new')}>
-              ＋ 新建空白项目
-            </button>
+          {x.canCreate && (
+            <div className="destination" role="group" aria-label="项目来源">
+              <button
+                type="button"
+                aria-pressed={!fresh}
+                onClick={() => {
+                  if (fresh) pick(prior)
+                }}
+              >
+                已有项目
+              </button>
+              <button
+                type="button"
+                aria-pressed={fresh}
+                onClick={() => {
+                  if (!fresh) {
+                    remember(project)
+                    pick('new')
+                  }
+                }}
+              >
+                新建空白项目
+              </button>
+            </div>
           )}
-          <Picker
-            label="执行项目"
-            value={project}
-            onChange={pick}
-            disabled={!!x.projectId}
-            options={[
-              ['', '选择项目'],
-              ...(x.canCreate ? [['new', '新建空白项目', '创建空白目录，可写']] : []),
-              ...projects.map((p) => [p.id, p.name, p.write ? '可写' : '只读']),
-            ]}
-          />
+          {!fresh && (
+            <Picker
+              label="执行项目"
+              value={project}
+              onChange={pick}
+              disabled={!!x.projectId}
+              options={[
+                ['', '选择项目'],
+                ...projects.map((p) => [p.id, p.name, p.write ? '可写' : '只读']),
+              ]}
+            />
+          )}
+          {selected && (
+            <small>
+              {selected.directory} · {selected.write ? '可写' : '只读'} · 复核由
+              {selected.review === 'adaptive'
+                ? '组织按任务安排'
+                : selected.review === 'parent'
+                  ? '执行人的直属上级负责'
+                  : selected.review === 'none'
+                    ? '协作关系决定'
+                    : (roles.find((r) => r.id === selected.review)?.title || '项目配置') + '负责'}
+            </small>
+          )}
         </div>
       )}
       {fresh && (
@@ -220,7 +255,9 @@ function Card({ entry: x, next, act, projects, close, inline, count, drafts, off
             onChange={(e) => rename(e.target.value)}
             placeholder="自定义项目名称"
           />
-          <small>确认后在个人主目录的 Sinan Projects 下新建独立可写目录，由组织按任务安排复核。</small>
+          <small>
+            确认后在 ~/Sinan Projects/ 下新建独立可写目录，目录名自动生成，由组织按任务安排复核。
+          </small>
         </label>
       )}
       {business && (
@@ -237,7 +274,7 @@ function Card({ entry: x, next, act, projects, close, inline, count, drafts, off
         </label>
       )}
       {business && !x.active && !project && x.canCreate && (
-        <small>请选择执行项目，或新建空白项目后确认。</small>
+        <small>还差一步，选择已有项目或新建空白项目，再确认执行。</small>
       )}
       {!input && (
         <p>
@@ -377,6 +414,7 @@ function QueueCard({ group, o, projects, ...rest }) {
       : []
   return (
     <Card
+      roles={o.roles}
       projects={eligible}
       next={group.items[1]}
       entry={{ ...x, orgName: o.name, rev: o.rev }}

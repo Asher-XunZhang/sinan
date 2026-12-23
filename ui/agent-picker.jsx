@@ -1,3 +1,4 @@
+import { request, headers } from './request'
 import React, { createContext, useContext, useState } from 'react'
 import { ChevronLeft, ChevronRight, Search, X, KeyRound } from 'lucide-react'
 import { ConfirmButton } from './common'
@@ -135,7 +136,7 @@ function protocolName(agent) {
   return agent.protocol === 'app-server' ? 'App Server' : agent.protocol?.toUpperCase()
 }
 
-function AgentIdentity({ agent }) {
+function AgentIdentity({ agent, status }) {
   const initials = agent.title
     .trim()
     .split(/\s+/)
@@ -150,7 +151,7 @@ function AgentIdentity({ agent }) {
       </span>
       <span className="agent-name">
         <b>{agent.title}</b>
-        <small>{[agent.id, protocolName(agent)].filter(Boolean).join(' · ')}</small>
+        <small>{[agent.id, protocolName(agent), status].filter(Boolean).join(' · ')}</small>
       </span>
     </>
   )
@@ -169,6 +170,47 @@ export function AgentSettings({ act, Account, o }) {
   const back = React.useRef(null)
   const roles = (agent) => o.roles.filter((r) => (r.agent ?? 'codex') === agent.id)
   const assigned = current ? roles(current) : []
+  const [accounts, setAccounts] = useState({})
+  const access = JSON.stringify(
+    choices.filter((a) => a.installed && ['chatgpt', 'deepseek-key'].includes(a.auth)).map((a) => a.id),
+  )
+  // Only store the display label. Never cache the login response or OAuth link.
+  React.useEffect(() => {
+    if (current) return
+    let gone = false
+    for (const agent of JSON.parse(access)) {
+      const show = (s) => {
+        if (!gone) setAccounts((old) => ({ ...old, [agent]: s }))
+      }
+      request('/api/action', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ org: o.id, type: 'agentAccount', agent, op: 'read' }),
+      })
+        .then(async (r) => {
+          if (!r.ok) throw Error()
+          const { result: x } = await r.json()
+          show(
+            x.pending
+              ? '等待授权'
+              : x.connected
+                ? 'API Key 已验证'
+                : x.mode === 'local'
+                  ? '沿用本机配置'
+                  : x.provider
+                    ? x.email?.replace(/^(.).*@/, '$1***@') || x.provider
+                    : '未登录',
+          )
+        })
+        .catch(() => show('读取失败'))
+    }
+    return () => {
+      gone = true
+    }
+  }, [access, o.id, current?.id])
+  const issues = choices.filter(
+    (a) => roles(a).length && (!a.installed || ['未登录', '读取失败'].includes(accounts[a.id])),
+  )
   const matches = choices.filter((a) =>
     [a.id, a.title, protocolName(a)].some((value) =>
       value?.toLowerCase().includes(query.trim().toLowerCase()),
@@ -224,6 +266,14 @@ export function AgentSettings({ act, Account, o }) {
             )}
           </div>
         )}
+        {issues.length > 0 && (
+          <div className="issue agent-issues" role="status">
+            需检查 ·{' '}
+            {issues
+              .map((a) => a.title + '（' + (a.installed ? accounts[a.id] : '未安装') + '）')
+              .join('、')}
+          </div>
+        )}
         <div className="agent-list">
           {!choices.length ? (
             <p role="status">当前服务没有提供可接入的 Agent。</p>
@@ -256,8 +306,16 @@ export function AgentSettings({ act, Account, o }) {
                         select(a.id)
                       }}
                     >
-                      <AgentIdentity agent={a} />
-                      {used > 0 && <span className="agent-usage">{used} 个岗位</span>}
+                      <AgentIdentity
+                        agent={a}
+                        status={
+                          !a.installed
+                            ? '未安装'
+                            : accounts[a.id] ||
+                              (['chatgpt', 'deepseek-key'].includes(a.auth) ? '读取中…' : '本机管理')
+                        }
+                      />
+                      <span className="agent-usage">{used} 个岗位</span>
                       <ChevronRight />
                     </button>
                   )
@@ -292,6 +350,12 @@ export function AgentSettings({ act, Account, o }) {
           <h3 className="agent-detail">
             <AgentIdentity agent={current} />
           </h3>
+          {assigned.length > 0 && (
+            <div className="agent-roles">
+              <strong>本组织受影响的岗位 · {assigned.length}</strong>
+              <p>{assigned.map((r) => r.title).join('、')}</p>
+            </div>
+          )}
           {!current.installed ? (
             <p className="issue">
               请安装 {current.title} 并启用命令行，再重启服务。已分配的岗位不会自动切换到其他 Agent。
@@ -302,14 +366,6 @@ export function AgentSettings({ act, Account, o }) {
             <Account act={act} agent={current} />
           ) : (
             <p>请在 {current.title} 中管理账号。</p>
-          )}
-          {assigned.length > 0 && (
-            <details className="agent-roles">
-              <summary>
-                {o.name} · {assigned.length} 个岗位使用此 Agent
-              </summary>
-              <p>{assigned.map((r) => r.title).join('、')}</p>
-            </details>
           )}
         </div>
       )}

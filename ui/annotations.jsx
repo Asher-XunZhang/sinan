@@ -49,6 +49,19 @@ function findRange(note, root = document) {
     if (n < endOffset && endOffset <= end) {
       range.setEnd(node, endOffset - n)
       if (range.toString() !== note.text) return
+      for (
+        let parent = origin.closest('details');
+        parent;
+        parent = parent.parentElement?.closest('details')
+      )
+        parent.open = true
+      const log = origin.closest('.process-events')
+      if (log) {
+        const bounds = log.getBoundingClientRect(),
+          box = range.getBoundingClientRect()
+        if (box.top < bounds.top || box.bottom > bounds.bottom)
+          log.scrollTop += box.top - bounds.top - log.clientHeight / 2
+      }
       return range
     }
     n = end

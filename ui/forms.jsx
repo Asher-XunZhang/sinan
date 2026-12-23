@@ -1,3 +1,4 @@
+import { Handbook, Share } from './handbook'
 import { sourceLabel } from './agent-picker'
 import { supports, agentName } from '../plugins/codex-council/lib/agents.mjs'
 import { AgentPicker } from './agent-picker'
@@ -175,13 +176,7 @@ export function Forms({
               <b>{book?.blocked || 0}</b>受阻步骤
             </span>
           </div>
-          <div className="learning">
-            <b>岗位方法论{book?.methodology ? ' · 第 ' + book.methodology.version + ' 版' : ''}</b>
-            <p>
-              {book?.methodology?.text ||
-                '尚未形成方法论。复盘时，角色会把适用于不同任务的判断思路整理成一份方法论。'}
-            </p>
-          </div>
+          <Handbook o={o} role={data} book={book} projects={projects} jobs={jobs} act={act} />
           {history[0]?.next && (
             <div className="learning">
               <b>下次改进 · {phases[history[0].phase]}</b>
@@ -192,7 +187,7 @@ export function Forms({
           )}
           <h3>岗位技能 · Skill</h3>
           <p className="subtle">
-            新方法先试用。有成功记录的旧版会保留到新版在两项后续任务中通过验证。执行方法须在两项任务中经其他角色复核认可，才能跨项目使用。
+            新方法先试用。有成功记录的旧版会保留到新版在两项后续任务中通过验证。跨项目只试用提炼稿。经授权后，目标项目需要独立复核，原始记录留在来源项目。
             {!data.parent && '最高负责人自行维护派工、指令响应、验收和汇报的通用方法。'}
           </p>
           {!book?.methods.length && <p>完成任务后，角色会在这里积累可复用的方法。</p>}
@@ -210,11 +205,11 @@ export function Forms({
                     ? '已有新版'
                     : m.disabled
                       ? '已停用'
-                      : m.crossProject
-                        ? '跨项目通用'
+                      : Object.values(m.share?.targets || {}).some((x) => x.state === 'active')
+                        ? '按项目共享'
                         : scopes.find((p) => p.id === m.project)?.name ||
                           (m.project === '@pending'
-                            ? '首次试用时确定项目'
+                            ? '未绑定项目 · 不参与召回'
                             : m.project === '@organization'
                               ? data.parent
                                 ? '组织决策'
@@ -254,9 +249,10 @@ export function Forms({
                 <b>验收</b>　<Copy>{m.verify}</Copy>
               </p>
               <small>
-                {m.good} 次通过 · {m.bad} 次受阻 · {m.verified} 次复核认可通用
+                {m.good} 次通过 · {m.bad} 次受阻 · {m.verified} 次复核认可迁移潜力
                 {m.candidate && m.previous && m.trialPasses === 1 ? ' · 正在等待第二次验证' : ''}
               </small>
+              <Share role={data} m={m} projects={projects} act={act} />
             </article>
           ))}
           {history.length > 0 && (
@@ -430,6 +426,22 @@ export function Forms({
                   ([id]) => id !== d.id && (!edit || o.roles.find((r) => r.id === id).rank < data.rank),
                 ),
               )}
+            {!chief && (
+              <label>
+                同岗并发上限
+                <select
+                  value={d.instanceLimit ?? 2}
+                  onChange={(e) => set({ ...d, instanceLimit: Number(e.target.value) })}
+                >
+                  {[1, 2, 3, 4].map((n) => (
+                    <option key={n} value={n}>
+                      {n} 个实例{n === 1 ? '（串行）' : ''}
+                    </option>
+                  ))}
+                </select>
+                <small>独立分工可按需增配。每个实例单独调用模型，共用岗位手册和投票席位。</small>
+              </label>
+            )}
             <AgentPicker agent={d.agent} onChange={(patch) => set({ ...d, ...patch })} />
             {supports(d, 'model') && (
               <div className="twocol">

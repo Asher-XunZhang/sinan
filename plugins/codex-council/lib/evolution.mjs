@@ -1,3 +1,4 @@
+import { conflictFor, deferChange, originOf } from './capabilities.mjs'
 import { cleanTitle } from './titles.mjs'
 import { check, item, organize } from './domain.mjs'
 import { uid } from './templates.mjs'
@@ -146,7 +147,11 @@ function remember(o, r, m, j, p) {
   const book = bookFor(o, r) || { duty: r.duty, runs: 0, seconds: 0, blocked: 0, methods: [], history: [] }
   const reference = { message: m.id, conversation: m.conversation, job: j?.id }
   if (p.kind === 'methodology') {
-    const record = { id: j?.id }
+    const record = {
+      id: j?.id,
+      project: j?.project || m.project,
+      capabilityVersions: j?.capabilityVersions,
+    }
     saveApproach(
       o,
       record,
@@ -178,7 +183,19 @@ function remember(o, r, m, j, p) {
   }
   if (book.methods.some((x) => samePractice(x, method) && x.project === method.project))
     return '手册已有相同技能。'
+  const origin = originOf(
+    j || { id: m.id, project: m.project },
+    r,
+    { phase: method.phase, instanceId: m.instanceId },
+    reference,
+  )
+  const conflict = conflictFor(book, method)
+  if (conflict) {
+    deferChange(book, 'skill', method, origin, conflict)
+    return '适用范围与原技能冲突，已保留建议，等待复验。'
+  }
   book.methods.unshift({
+    origin,
     ...method,
     id: uid(),
     source: j?.id || m.id,

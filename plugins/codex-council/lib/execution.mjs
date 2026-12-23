@@ -10,7 +10,7 @@ import { dispatchRoster, reviewOptions, selectReview } from './review-routing.mj
 import { hierarchy } from './hierarchy.mjs'
 import { item, chain } from './domain.mjs'
 import { executive } from './governance.mjs'
-import { bookFor } from './practice.mjs'
+import { capability } from './capabilities.mjs'
 import { related, priorityNames } from './relations.mjs'
 
 const latest = (store, id) => executionSteps(item(store.read().jobs, id))
@@ -93,7 +93,7 @@ export async function execute(store, id, stage, broker, signal) {
   }
   const profiles = new Map()
   const options = eligible.map((r) => {
-    const b = bookFor(o, r)
+    const b = capability(o, r, j)
     const last = b?.history.filter((x) => x.phase === 'work' && x.project === j.project).slice(0, 8) || []
     return {
       id: r.id,
@@ -125,10 +125,8 @@ export async function execute(store, id, stage, broker, signal) {
       忙碌: s.jobs.some((x) => x.status === 'running' && x.actor === r.id),
       近期执行: last.map((x) => [x.outcome, x.seconds, x.rework ? '返工' : '', x.grade]),
       可复用方法:
-        b?.methods.filter(
-          (c) =>
-            !c.disabled && !c.replacedBy && c.phase === 'work' && (c.project === p.id || c.crossProject),
-        ).length || 0,
+        b?.methods.filter((c) => !c.disabled && !c.replacedBy && c.phase === 'work' && c.project === p.id)
+          .length || 0,
     }
   })
   const progress = (branch) =>

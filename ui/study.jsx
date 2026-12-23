@@ -280,12 +280,12 @@ export function Study({ projects, act, close, navigate, o, initial, authorize, s
         {!authorize && (
           <>
             <label>
-              候选方法优先在哪个项目试用（可选）
+              候选方法在哪个项目试用（可选）
               <Picker
                 label="候选方法优先在哪个项目试用（可选）"
                 value={project}
                 onChange={scope}
-                options={[['', '暂不绑定，首次试用时确定项目'], ...projects.map((p) => [p.id, p.name])]}
+                options={[['', '暂不绑定，仅保存候选'], ...projects.map((p) => [p.id, p.name])]}
               />
             </label>
             <label>

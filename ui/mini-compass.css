@@ -135,14 +135,74 @@
   stroke-width: 2.3;
   pointer-events: none;
 }
+.mini-arc {
+  pointer-events: none;
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: conic-gradient(from 20deg, #069f7e 0deg 113deg, transparent 114deg);
+  mask: radial-gradient(closest-side, transparent calc(100% - 3px), black calc(100% - 2.5px));
+}
+.mini-anchor[data-tab] .mini-arc {
+  inset: auto auto 1px 50%;
+  width: 36px;
+  height: 11px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  border-bottom: 3px solid #079878;
+  background: none;
+  mask: none;
+}
+.mini-info {
+  position: absolute;
+  inset: 3px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+}
+.mini-info > * {
+  display: block;
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 3px 8px;
+  color: var(--tab-ink, #13443d);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.mini-anchor[data-side] .mini-info {
+  justify-content: center;
+}
+.mini-anchor[data-side='top'] .mini-info {
+  top: 68px;
+}
+.mini-anchor[data-side='bottom'] .mini-info {
+  bottom: 68px;
+}
+.mini-anchor[data-side='left'] .mini-info {
+  left: 66px;
+}
+.mini-anchor[data-side='right'] .mini-info {
+  right: 66px;
+}
+.mini-anchor:is([data-side='left'], [data-side='right']) .mini-info > * {
+  padding: 5px;
+  font-size: 10.5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  text-align: center;
+}
 .mini-pending {
   background: #ce5705;
-}
-.mini-summary .mini-busy {
-  left: calc(50% - var(--direction) * var(--offset));
-  background: #e4fbf6;
-  color: #006b5c;
-  height: 19px;
 }
 .mini-off {
   background: #526575;
@@ -152,12 +212,6 @@
   height: 20px;
   flex: none;
   color: var(--needle);
-}
-.mini-anchor[data-tab] .mini-summary:has(.mini-busy) .mini-pending {
-  order: -1;
-}
-.mini-anchor[data-tab] .mini-busy svg {
-  display: none;
 }
 .mini-anchor[data-tab] .mini-summary {
   position: absolute;
@@ -194,9 +248,6 @@
   border-radius: 50%;
   background: var(--dot, #d55218);
 }
-.mini-busy {
-  --dot: #008273;
-}
 .mini-anchor[data-long] .mini-summary > span {
   font-size: 11px;
 }
@@ -208,11 +259,6 @@
     --south: #ffca55;
     --tab-ink: #f0f7f5;
     --dot: #ffa960;
-  }
-  .mini-summary .mini-busy {
-    background: #10433d;
-    color: #aef4e3;
-    --dot: #64e3ce;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

@@ -97,7 +97,7 @@
 | 3. 选择相关方法 | [Deep Agents 的技能加载](https://github.com/langchain-ai/deepagents/blob/main/libs/deepagents/deepagents/middleware/skills.py) | 先按岗位、职责、阶段和项目筛选，再根据任务与适用条件的词语重合度、历史结果排序。只把选中的方法正文加入提示词。 |
 | 4. 保留失败反馈 | [Reflexion 的反思记录](https://github.com/noahshinn/reflexion/blob/main/alfworld_runs/generate_reflections.py) | 优先保留同项目最新反馈和一次返工或受阻的记录，提醒角色核对上次遗漏。 |
 | 5. 限制输入长度 | [Agent Skills 的按需加载规范](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx) | 每个岗位每阶段最多载入 5 条方法、2 条反馈，序列化后的手册输入最多 4800 个 UTF-16 代码单元。同一会话重复进入该阶段时复用已有上下文。 |
-| 6. 独立复核 | [GEPA 的文本反馈](https://github.com/stanfordnlp/dspy/blob/main/dspy/teleprompt/gepa/gepa.py) | 复核人对照实际产物和验收标准给出具体理由。执行方法还需在两项不同任务中获得通用性认可，才可跨项目推荐。 |
+| 6. 独立复核 | [GEPA 的文本反馈](https://github.com/stanfordnlp/dspy/blob/main/dspy/teleprompt/gepa/gepa.py) | 复核人对照实际产物和验收标准给出具体理由。跨项目的提炼稿还需在获准的目标项目独立验证，来源项目的成功不能代替验证。 |
 | 7. 返工归因 | [TextGrad 的文字评价](https://github.com/zou-group/textgrad) | 复盘同时看到首次退回理由和最终结果。返工后完成不算一次通过。同一方法在多个分支使用时，保留失败证据。 |
 | 8. 保留旧版与回退 | [autoresearch 的实验取舍](https://github.com/karpathy/autoresearch/blob/master/program.md) | 替换有成功记录的方法需要新版通过两项后续任务，中途失败则重新累计。连续两次验证失败暂停新版，保留的旧版重新参与检索。 |
 | 9. 记录效果 | [Anthropic 的技能评测统计](https://github.com/anthropics/skills/blob/main/skills/skill-creator/scripts/aggregate_benchmark.py) | 记录步骤耗时、模型和可用的 token 数。办公室把最近最多 12 项有学习记录的任务按结束时间分成等量两组，展示完成、返工、复用、通过试用和回退次数。 |

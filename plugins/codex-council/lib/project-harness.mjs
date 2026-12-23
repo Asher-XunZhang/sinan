@@ -20,7 +20,7 @@ export function projectHarness(directory) {
     const doc = JSON.parse(data)
     if (
       doc.version !== 1 ||
-      Object.keys(doc).some((k) => !['version', 'checks'].includes(k)) ||
+      Object.keys(doc).some((k) => !['version', 'checks', 'capabilities'].includes(k)) ||
       !doc.checks ||
       typeof doc.checks !== 'object' ||
       !Object.keys(doc.checks).length
@@ -36,7 +36,34 @@ export function projectHarness(directory) {
       )
         throw Error()
     }
-    return { digest: createHash('sha256').update(data).digest('hex'), checks: doc.checks }
+    const c = doc.capabilities
+    if (c !== undefined) {
+      const tags = (v) =>
+        Array.isArray(v) &&
+        v.length <= 24 &&
+        v.every((x) => typeof x === 'string' && /^[a-z0-9][a-z0-9._:@-]{0,63}$/i.test(x))
+      if (
+        !c ||
+        Object.keys(c).some((k) => !['facts', 'exclude', 'roles', 'trials'].includes(k)) ||
+        !tags(c.facts) ||
+        ('exclude' in c && !tags(c.exclude)) ||
+        ('trials' in c && typeof c.trials !== 'boolean') ||
+        ('roles' in c &&
+          (!c.roles ||
+            typeof c.roles !== 'object' ||
+            Array.isArray(c.roles) ||
+            Object.entries(c.roles).some(
+              ([k, v]) =>
+                !k || typeof v !== 'string' || !v.trim() || v.length > 300 || /[\p{Cc}\p{Cf}]/u.test(v),
+            )))
+      )
+        throw Error()
+    }
+    return {
+      digest: createHash('sha256').update(data).digest('hex'),
+      checks: doc.checks,
+      ...(c && { capabilities: c }),
+    }
   } catch (e) {
     if (e.code === 'ENOENT' && realDirectory(directory)) return
     return { error: '无法读取项目根目录的 sinan.harness.json，请核对文件类型、格式和检查项。' }

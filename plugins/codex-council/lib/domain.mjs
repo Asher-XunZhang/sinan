@@ -1,3 +1,6 @@
+import { pinCapabilities, pruneCapabilities, conflictFor } from './capabilities.mjs'
+import { authorizeTransfer } from './transfer.mjs'
+import { resolveReview, rollbackMethod, decidePrinciple } from './capability-review.mjs'
 import { feedbackKinds } from './acceptance.mjs'
 import { binding, validSource } from './agents.mjs'
 import { assignEditor, officeAction } from './prompt-office.mjs'
@@ -749,6 +752,10 @@ export function change(s, a, models) {
       check(r.parent, '最高负责人只能在自己的任务复盘中改进工作方法。')
       const before = existing && roleContract(r)
       const title = str(a.title, 36)
+      if (a.instanceLimit !== undefined) {
+        check([1, 2, 3, 4].includes(Number(a.instanceLimit)), '岗位并发上限须为 1 至 4。')
+        r.instanceLimit = Number(a.instanceLimit)
+      }
       check(!o.roles.some((x) => x.id !== r.id && x.title === title), '该角色名称已存在。')
       if (existing && r.parent !== a.parent) move(s, o, r.id, a.parent)
       const effort = str(a.effort, 24, true),
@@ -789,12 +796,64 @@ export function change(s, a, models) {
     case 'removeRole':
       removeRoles(s, o, [role(a.id)])
       break
+    case 'bindSkill': {
+      const r = role(a.id),
+        b = bookFor(o, r)
+      check(
+        r.parent && b && s.projects.some((p) => p.org === o.id && p.id === a.project),
+        '请核对岗位和项目。',
+      )
+      const m = item(b.methods, a.method)
+      check(
+        m.project === '@pending' &&
+          !m.disabled &&
+          !m.replacedBy &&
+          !m.previous &&
+          !b.methods.some((x) => x.previous === m.id),
+        '候选状态已改变，请刷新手册。',
+      )
+      check(
+        !conflictFor(b, { ...m, project: a.project }) &&
+          !b.methods.some(
+            (x) =>
+              x.phase === m.phase &&
+              x.project === a.project &&
+              !x.disabled &&
+              !x.replacedBy &&
+              x.when === m.when &&
+              x.how === m.how,
+          ),
+        '项目已有相近做法，请核对适用范围。',
+      )
+      Object.assign(m, {
+        project: a.project,
+        candidate: true,
+        crossProject: false,
+        trialPasses: 0,
+        verified: 0,
+        boundAt: Date.now(),
+      })
+      return
+    }
+    case 'resolveCapability':
+      return resolveReview(o, role(a.id), a)
+    case 'rollbackMethod':
+      return rollbackMethod(o, role(a.id), a)
+    case 'decidePrinciple':
+      return decidePrinciple(o, a)
+    case 'transferSkill':
+      return authorizeTransfer(s, o, role(a.id), a)
     case 'method': {
       check(role(a.id).parent, '只有最高负责人本人可以调整自己的方法。')
       const book = bookFor(o, role(a.id))
       check(book, '当前岗位没有手册。')
       const method = item(book.methods, a.method)
+      if (!a.disabled && method.disabled)
+        check(!method.replacedBy && !conflictFor(book, method), '原版已变更或有并发修订，请先处理冲突。')
       method.disabled = !!a.disabled
+      if (method.disabled && method.share)
+        for (const t of Object.values(method.share.targets))
+          Object.assign(t, { state: 'withdrawn', reason: '来源技能停用' })
       const previous = book.methods.find((m) => m.id === method.previous)
       if (previous && method.disabled && previous.replacedBy === method.id) delete previous.replacedBy
       if (previous && !method.disabled && !method.candidate && !previous.replacedBy)
@@ -1026,6 +1085,7 @@ export function claim(s, id) {
         .map(({ project, role, phase, instruction }) => ({ project, role, phase, instruction }))
     }
     j.harness = projectHarness(j.directory)
+    pinCapabilities(o, j, origin)
     if (j.restart?.steps.length && origin?.harness?.digest !== j.harness?.digest)
       j.harness = { error: '项目验收约定已变化，不能复用原验收记录。请从头执行。' }
     linkExecution(s.jobs, j)
@@ -1037,7 +1097,7 @@ export function claim(s, id) {
     j.contextKey = contextKey(o, p, j)
     j.sessionScope = sessionScope(o, p, j)
     j.baseline = forecast(s.jobs, j)
-  }
+  } else pinCapabilities(o, j)
   return j
 }
 export function finish(s, id, status, message) {
@@ -1045,6 +1105,8 @@ export function finish(s, id, status, message) {
   if (!['running', 'stopping'].includes(j.status)) return
   j.status = j.status === 'stopping' ? 'canceled' : status
   j.ended = Date.now()
+  for (const row of j.instances || [])
+    if (!row.ended) Object.assign(row, { status: 'canceled', ended: j.ended })
   endOrders(j)
   j.message = message?.slice(-2000)
   delete j.pid
@@ -1168,4 +1230,5 @@ export function trim(s) {
       return n <= (key === 'events' ? 300 : 120) || pending(x) || pendingReply(x) || protectedIds.has(x.id)
     })
   }
+  pruneCapabilities(s)
 }

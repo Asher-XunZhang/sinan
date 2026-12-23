@@ -11,6 +11,8 @@ import { FileChips, useUploads } from './uploads'
 import { Assignment, Workspace, WorkspaceButton } from './workspace'
 import { HistoryBrowser, HistoryPicker, useRecordTitles } from './history'
 import { feedbackKinds } from '../plugins/codex-council/lib/acceptance.mjs'
+import { TurnProcess } from './turn-process'
+import { indexUpdates } from './process.mjs'
 import { timeline } from './history.mjs'
 import { Usage } from './usage'
 import { SendKey } from './settings'
@@ -35,6 +37,8 @@ import { rosterRows } from './roster'
 import { RoleStatus, awaitingReport } from './role-status'
 import { Restart } from './restart'
 import { request, headers } from './request'
+import { InstanceBar } from './instances'
+import { TaskProgress } from './progress'
 import { Picker } from './picker'
 import { continuationProject } from '../plugins/codex-council/lib/relations.mjs'
 import { LiveSteps, useStreams } from './streams'
@@ -63,19 +67,74 @@ function taskAnchor(job, step) {
   return [job, step.actor, step.waitingFor || step.phase, step.branch, step.attempt, 'task'].join(':')
 }
 
-function RunningTask({ job, step, team }) {
+function matchesStep(hit, step) {
   return (
-    <p className="chat-running">
-      {team && step.role + ' · '}
-      {stage(step)} ·{' '}
-      <span data-response={taskAnchor(job.id, step)} data-turn={step.turnId || job.id}>
-        {step.task || job.goal}
-      </span>
-    </p>
+    !!hit &&
+    !hit.kind &&
+    (hit.turnId
+      ? hit.turnId === step.turnId
+      : hit.actor === step.actor &&
+        hit.at === step.at &&
+        hit.summary === step.summary &&
+        hit.text === step.text)
   )
 }
 
-function Records({ org, job, actor, agent }) {
+// The intake decision is recorded for accounting even when its reason was sent as a reply.
+// Only collapse that exact handoff, never a later dispatch or an audit search result.
+function assignmentReply(node, replies) {
+  const message = replies.get(node.originMessage)
+  if (
+    node.assignment?.reason &&
+    message?.next === node.id &&
+    message.actor === node.assignment.from &&
+    message.reply?.endsWith(node.assignment.reason)
+  )
+    return message
+}
+
+function alreadyReplied(node, step, replies) {
+  if (
+    !step.intake ||
+    step.phase !== 'dispatch' ||
+    step.status !== 'done' ||
+    step.assignments?.length ||
+    step.task ||
+    step.image
+  )
+    return false
+  const reply = assignmentReply(node, replies)
+  return reply && reply.actor === step.actor && step.summary?.endsWith(' · ' + node.assignment.reason)
+}
+
+function StageBody({ step, reveal, children }) {
+  if (step.phase !== 'dispatch' || step.status === 'blocked' || reveal) return children
+  return (
+    <details>
+      <summary>
+        {step.role} · 查看分工{step.assignments?.length ? '（' + step.assignments.length + ' 项）' : ''}
+      </summary>
+      {children}
+    </details>
+  )
+}
+
+function RunningTask({ job, step, team, progress, hit }) {
+  return (
+    <>
+      <TurnProcess job={job.id} step={{ ...step, progress }} active hit={hit} />
+      <p className="chat-running">
+        {team && step.role + ' · '}
+        {stage(step)} · 本轮要求 ·{' '}
+        <span data-response={taskAnchor(job.id, step)} data-turn={step.turnId || job.id}>
+          {step.task || job.goal}
+        </span>
+      </p>
+    </>
+  )
+}
+
+function Records({ org, job, actor, agent, instanceId }) {
   const [result, show] = useState(null),
     [error, fail] = useState(''),
     [busy, setBusy] = useState(false)
@@ -86,7 +145,7 @@ function Records({ org, job, actor, agent }) {
       const res = await request('/api/dialogue', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ org, job, actor, cursor: result?.nextCursor }),
+        body: JSON.stringify({ org, job, actor, instanceId, cursor: result?.nextCursor }),
       })
       const data = await res.json()
       if (!res.ok) throw Error(data.error)
@@ -167,38 +226,6 @@ function Meeting({ entry }) {
     </article>
   )
 }
-function TaskProgress({ job, pending }) {
-  const live = job.live || []
-  const stageText = live
-    .slice(0, 3)
-    .map((x) => {
-      const step =
-        x.attempt > 1 && (x.phase === 'work' || x.phase === 'review')
-          ? (x.phase === 'work' ? '返工' : '复验') + ' · 第 ' + x.attempt + ' 次'
-          : stage(x)
-      return [x.role, step].filter(Boolean).join(' · ')
-    })
-    .join('，')
-  const latest = job.steps?.at(-1)
-  const text = pending
-    ? '待你确认，请查看当前会话的决策请求'
-    : job.waitingReason ||
-      (job.status === 'queued'
-        ? '已排队，等待执行'
-        : stageText ||
-          (job.outcome
-            ? '交付结论已记录，正在复盘'
-            : latest?.returnForCorrection
-              ? '复核已退回，等待执行人修正'
-              : '正在衔接下一步'))
-  return (
-    <div className="chat-progress" role="status" aria-live="polite">
-      {text}
-      {!pending && live.length > 3 ? ' 等 ' + live.length + ' 项' : ''}
-    </div>
-  )
-}
-
 function RoutingFeedback({ j, act, select, jobs }) {
   const [note, edit] = useState(j.routingFeedback?.note || '')
   const previousKind = j.routingFeedback?.kind || 'note'
@@ -284,6 +311,10 @@ function RoutingFeedback({ j, act, select, jobs }) {
   )
 }
 function Conversation({
+  instanceId,
+  pickWorker,
+  workers,
+  models,
   floating,
   setDock,
   titles,
@@ -318,8 +349,12 @@ function Conversation({
   useEffect(() => {
     if (request?.decision === 'replace' && request.next) select(request.next)
   }, [request?.next])
-  const includes = (x) => (group ? group.includes(x.actor) : all || x.actor === role.id)
-  const draftKey = 'sinan:compose:' + JSON.stringify([o.id, j?.id || conversation, role.id, group])
+  const includes = (x) =>
+    (!instanceId || x.instanceId === instanceId) &&
+    (group ? group.includes(x.actor) : all || x.actor === role.id)
+  const draftKey =
+    'sinan:compose:' +
+    JSON.stringify([o.id, j?.id || conversation, role.id, group, ...(instanceId ? [instanceId] : [])])
   const [draft] = useState(() => {
     try {
       return JSON.parse(sessionStorage.getItem(draftKey))
@@ -338,7 +373,7 @@ function Conversation({
   }, [text, notes])
   const actor = role.id
   // Recipient switches only filter the timeline. They never change which work receives an order.
-  const current = path.at(-1)
+  const current = workers.find((x) => x.row.id === instanceId)?.job || path.at(-1)
   const linked = new Map(path.map((x) => [x.id, x]))
   for (const t of jobs) if (t.status === 'queued' && linked.has(t.dependency?.id)) linked.set(t.id, t)
   const owners = new Map(path.flatMap((x) => (x.dialogue || []).map((m) => [m.id, x])))
@@ -347,14 +382,18 @@ function Conversation({
       ? owners.get(m.id) === current && includes(m) && (m.kind === 'order' || m.kind === 'message')
       : all
         ? owners.get(m.id) === current && m.kind === 'team'
-        : m.actor === actor && m.kind !== 'team',
+        : includes(m) && m.kind !== 'team',
   )
   const job = current?.id,
-    live = current?.live?.find((x) => x.actor === actor)
+    live = current?.live?.find((x) => x.actor === actor && x.instanceId === instanceId)
   const active = current && ['running', 'queued'].includes(current.status)
   const manager = o.roles.find((r) => r.id === actor)?.canManageOrg
-  const editableRole = !all && o.roles.find((r) => r.id === actor)
-  const canDirect = all ? active && !current.outcome : canReceive(current, actor)
+  const editableRole = !instanceId && !all && o.roles.find((r) => r.id === actor)
+  const canDirect = instanceId
+    ? !!live?.turnId && active
+    : all
+      ? active && !current.outcome
+      : canReceive(current, actor)
   const follow = !all && continuationProject(o, current, actor, projects)
   const composer = useRef()
   const dock = useRef()
@@ -367,8 +406,9 @@ function Conversation({
     return () => setDock(null)
   }, [setDock, o.id, actor, job, questions])
   const uploads = useUploads(fileDrafts, draftKey, busy || (all && !canDirect), composer)
-  const hint =
-    group && active
+  const hint = instanceId
+    ? '普通消息只问此实例。任务指令仅送往当前执行轮次。'
+    : group && active
       ? group.length
         ? role.names.join('、') + ' · 分别判断并回复。'
         : '在左侧选择收件人。'
@@ -399,22 +439,36 @@ function Conversation({
                   : '')
             : ''
   const thinking = messages.some((m) => m.status === 'thinking')
-  const session = j?.sessions?.find((x) => x.actor === actor)
+  const session = (instanceId ? current : j)?.sessions?.find(
+    (x) => x.actor === actor && x.instanceId === instanceId,
+  )
   const feed = useRef()
+  const replies = new Map(
+    messages.filter((m) => m.route === 'assign' && m.status === 'answered').map((m) => [m.id, m]),
+  )
+  const grouped = new Map(path.map((node) => [node, indexUpdates(node)]))
   const entries = [
     ...path.flatMap((node) => [
-      ...(!all && node !== j ? [{ boundary: node, at: node.created }] : []),
+      ...(!instanceId && !all && node !== j ? [{ boundary: node, at: node.created }] : []),
       ...node.steps
-        .filter((x) => includes(x) && (!all || (node === current && x.phase !== 'coordinate')))
+        .filter(
+          (x) =>
+            includes(x) &&
+            (!all || (node === current && x.phase !== 'coordinate')) &&
+            (matchesStep(hit, x) || !alreadyReplied(node, x, replies)),
+        )
         .map((x) => ({
           ...x,
           jobId: node.id,
+          progress: grouped.get(node).groups.get(x),
+          olderProgress: node.olderUpdates && grouped.get(node).groups.has(x),
           response: x.turnId || [node.id, x.actor, x.at, x.phase].join(':'),
           at: x.at || node.started || node.created,
         })),
       ...(node === current || (hit && !hit.kind)
-        ? (node.updates || [])
-            .filter(
+        ? grouped
+            .get(node)
+            .remaining.filter(
               (x) => includes(x) && (node === current || (x.turnId === hit.turnId && x.at === hit.at)),
             )
             .map((x) => ({ ...x, jobId: node.id, response: [node.id, 'update', x.actor, x.at].join(':') }))
@@ -438,7 +492,22 @@ function Conversation({
       target.scrollIntoView({ block: 'center' })
     }
   }, [hit])
+  const [orderKey, order] = useState(null)
+  const recipients = group || [actor]
+  const modeKey = JSON.stringify([job, recipients])
+  const offerOrder =
+    !floating &&
+    canDirect &&
+    (!all || group) &&
+    recipients.length > 0 &&
+    (instanceId || !current?.instances?.some((w) => !w.ended && recipients.includes(w.actor))) &&
+    recipients.every((id) => supports(roles.get(id) || {}, 'steer') && canReceive(current, id))
+  const directive = offerOrder && orderKey === modeKey
+  useEffect(() => {
+    order(null)
+  }, [modeKey, !!offerOrder])
   const disabled =
+    (directive && !text.trim() && !notes.length) ||
     busy ||
     (thinking && all && !group) ||
     !online ||
@@ -462,7 +531,7 @@ function Conversation({
       : null
   const [separate, sendSeparately] = useState(null)
   const adding = pendingTask && separate !== pendingTask.id && !notes.length && !uploads.files.length
-  async function send(e, immediate = false) {
+  async function send(e, immediate = directive) {
     e.preventDefault()
     if (disabled) return
     wait(true)
@@ -483,7 +552,7 @@ function Conversation({
       wait(false)
       return
     }
-    const attachments = await uploads.encode()
+    const attachments = instanceId ? [] : await uploads.encode()
     if (attachments === false) {
       wait(false)
       return
@@ -503,7 +572,8 @@ function Conversation({
         : all
           ? { type: 'teamRequest', job, text, annotations: notes }
           : {
-              type: immediate ? 'directRole' : 'roleMessage',
+              type: immediate ? 'directRole' : instanceId ? 'askRole' : 'roleMessage',
+              instanceId,
               actor,
               job,
               text,
@@ -514,6 +584,7 @@ function Conversation({
             }),
     })
     if (ok) {
+      order(null)
       write('')
       edit([])
       uploads.clear()
@@ -613,10 +684,11 @@ function Conversation({
             )}
           </h2>
           <small>
-            {roleState} · {all ? '当前任务团队' : agentLabel(role)}
+            {roleState} ·{' '}
+            {all ? '当前任务团队' : agentLabel(workers.find((w) => w.row.id === instanceId)?.row || role)}
           </small>
         </div>
-        {active && (
+        {active && !instanceId && (
           <button
             type="button"
             className="btn destructive"
@@ -633,7 +705,17 @@ function Conversation({
         {!panel && <Restart job={current} {...{ jobs, o, act, online }} />}
         <WorkspaceButton {...{ trigger, current, pending, panel, setPanel, closePanel }} />
       </div>
-      {active && online && <TaskProgress job={current} pending={pending} />}
+      <InstanceBar
+        models={supports(role, 'model') ? models : []}
+        items={workers}
+        id={instanceId}
+        pick={pickWorker}
+        act={act}
+        online={online}
+      />
+      {current && (active || current.kind === 'audit' || path.some((x) => x.steps?.length)) && (
+        <TaskProgress job={current} path={path} jobs={jobs} pending={pending} />
+      )}
       {!online && (
         <div role="status" className="task-ended">
           服务离线
@@ -676,7 +758,9 @@ function Conversation({
               <p data-response={j.id + ':goal'} data-turn={j.id}>
                 {j.goal}
               </p>
-              {j.assignment && <Assignment choice={j.assignment} job={j.id} />}
+              {j.assignment && !assignmentReply(j, replies) && (
+                <Assignment choice={j.assignment} job={j.id} />
+              )}
               {j.kind === 'work' &&
                 ['running', 'done', 'blocked'].includes(j.status) &&
                 (j.assignment || j.steps.some((x) => ['dispatch', 'work', 'review'].includes(x.phase))) && (
@@ -726,12 +810,29 @@ function Conversation({
             </div>
           )}
           {session && supports(session, 'history') && !j.study && (
-            <Records key={j.id + actor} agent={session.agent} org={o.id} job={j.id} actor={actor} />
+            <Records
+              key={j.id + actor}
+              agent={session.agent}
+              org={o.id}
+              job={instanceId ? current.id : j.id}
+              actor={actor}
+              instanceId={instanceId}
+            />
           )}
-          {all &&
+          {(all || (!instanceId && workers.length > 0)) &&
             current?.live
+              ?.filter((x) => all || !!x.instanceId)
               ?.filter(includes)
-              .map((x) => <RunningTask key={x.key} job={current} step={x} team />)}
+              .map((x) => (
+                <RunningTask
+                  key={x.key}
+                  job={current}
+                  step={x}
+                  team
+                  progress={grouped.get(current).groups.get(x)}
+                  hit={hit}
+                />
+              ))}
           {!all && !entries.length && !live && (
             <p className="chat-welcome">
               {j
@@ -824,6 +925,13 @@ function Conversation({
                     </button>
                   )}
                 </article>
+                {(m.reply || m.progress?.length || m.status === 'thinking') && (
+                  <TurnProcess
+                    job={owners.get(m.id)?.id || job}
+                    step={m}
+                    active={m.status === 'thinking'}
+                  />
+                )}
                 {m.status === 'thinking' && partial.find((x) => x.id === m.id)?.text && (
                   <article className="live-step">
                     <b>{m.role} · 生成中</b>
@@ -877,6 +985,29 @@ function Conversation({
                         : m.role || role.title}
                     </b>
                     <div data-response={m.id} data-turn={m.turnId || owners.get(m.id)?.id || j?.id || o.id}>
+                      {owners.get(m.id)?.kind === 'audit' &&
+                        ['ask', 'message'].includes(m.kind) &&
+                        (!m.route || m.route === 'answer') && (
+                          <div className="audit-answer">
+                            <small>
+                              岗位个人答复 · 不改变组织决议
+                              {m.assessment?.ballot ? ' · ' + m.assessment.ballot : ''}
+                              {m.assessment?.decision ? ' · ' + m.assessment.decision : ''}
+                              {m.assessment?.undone ? '（已撤销）' : ''}
+                            </small>
+                            {m.assessment?.basis && (
+                              <details>
+                                <summary>
+                                  {{ changed: '调整判断', unchanged: '维持判断', uncertain: '依据不足' }[
+                                    m.assessment.position
+                                  ] || '本轮判断'}{' '}
+                                  · 查看依据
+                                </summary>
+                                {m.assessment.basis}
+                              </details>
+                            )}
+                          </div>
+                        )}
                       <Reply>{m.reply}</Reply>
                       {m.historySources?.map((ref) => (
                         <div key={ref.thread + ':' + ref.turn}>
@@ -981,68 +1112,71 @@ function Conversation({
             ) : (
               <article
                 className="role-reply stage-reply"
-                data-match={
-                  !!hit &&
-                  !hit.kind &&
-                  (hit.turnId
-                    ? hit.turnId === m.turnId
-                    : hit.actor === m.actor &&
-                      hit.at === m.at &&
-                      hit.summary === m.summary &&
-                      hit.text === m.text)
-                }
-                key={i}
+                data-match={matchesStep(hit, m)}
+                key={m.response + ':' + i}
               >
-                <small>
-                  {m.role || role.title} · {stage(m)}
-                  {m.status ? ' · ' + statuses[m.status] : ''}
-                </small>
-                {m.task && (
-                  <p
-                    className="task-note"
-                    data-response={taskAnchor(m.jobId, m)}
-                    data-turn={m.turnId || m.jobId}
-                  >
-                    {m.task}
-                  </p>
-                )}
-                {m.image ? (
-                  <Picture
-                    src={encodeURI(m.image.replaceAll('\\', '/')).replaceAll('#', '%23')}
-                    alt="生成图片"
-                  />
-                ) : (
-                  <div
-                    data-response={m.response}
-                    data-legacy-response={!m.turnId ? [m.actor, m.at, i].join('-') : undefined}
-                    data-turn={m.turnId || m.jobId}
-                  >
-                    <Reply>{m.summary || m.text}</Reply>
-                  </div>
-                )}
-                {m.assignments?.map((x, k) => (
-                  <div key={k}>
-                    <strong>{x.title}</strong>
-                    <Reply
-                      response={m.response + ':assignment:' + (x.role || k)}
-                      turn={m.turnId || m.jobId}
+                <TurnProcess job={m.jobId} step={m} hit={hit} />
+                <StageBody step={m} reveal={matchesStep(hit, m)}>
+                  <small>
+                    {m.role || role.title}
+                    {m.instanceNumber ? ' #' + m.instanceNumber : ''} · {stage(m)}
+                    {m.status ? ' · ' + statuses[m.status] : ''}
+                  </small>
+                  {m.task && (
+                    <p
+                      className="task-note"
+                      data-response={taskAnchor(m.jobId, m)}
+                      data-turn={m.turnId || m.jobId}
                     >
-                      {x.task}
-                    </Reply>
-                  </div>
-                ))}
+                      {m.task}
+                    </p>
+                  )}
+                  {m.image ? (
+                    <Picture
+                      src={encodeURI(m.image.replaceAll('\\', '/')).replaceAll('#', '%23')}
+                      alt="生成图片"
+                    />
+                  ) : (
+                    <div
+                      data-response={m.response}
+                      data-legacy-response={!m.turnId ? [m.actor, m.at, i].join('-') : undefined}
+                      data-turn={m.turnId || m.jobId}
+                    >
+                      <Reply>{m.summary || m.text}</Reply>
+                    </div>
+                  )}
+                  {m.assignments?.map((x, k) => (
+                    <div key={k}>
+                      <strong>{x.title}</strong>
+                      <Reply
+                        response={m.response + ':assignment:' + (x.role || k)}
+                        turn={m.turnId || m.jobId}
+                      >
+                        {x.task}
+                      </Reply>
+                    </div>
+                  ))}
+                </StageBody>
               </article>
             ),
           )}
           <LiveSteps j={current} includes={includes} />
           {role === team && current?.meetings?.map((m) => <Meeting key={m.id} entry={m} />)}
-          {live && <RunningTask job={current} step={live} />}
+          {live && (
+            <RunningTask
+              key={current.id + ':' + live.key}
+              job={current}
+              step={live}
+              progress={grouped.get(current).groups.get(live)}
+              hit={hit}
+            />
+          )}
         </div>
       </div>
       <div className="chat-bottom">
         <div className="chat-width question-dock" ref={dock} />
         {!floating && (
-          <form className="chat-width" onSubmit={send} {...uploads.handlers}>
+          <form className="chat-width" onSubmit={send} {...(instanceId ? {} : uploads.handlers)}>
             {pendingTask && !notes.length && !uploads.files.length && (
               <div className="between confirmation-mode">
                 <small>{adding ? '补充当前任务，确认后执行' : '单独发送给' + role.title}</small>
@@ -1055,39 +1189,52 @@ function Conversation({
                 </button>
               </div>
             )}
-            {uploads.chips}
+            {!instanceId && uploads.chips}
             {drafts}
             {writer}
+            {directive && (
+              <small className="delivery-hint" role="status">
+                任务指令 · {recipients.map((id) => roles.get(id)?.title).join('、')} ·{' '}
+                {current.status === 'queued'
+                  ? '随任务启动送达'
+                  : recipients.every((id) => current.live?.some((x) => x.actor === id && x.turnId))
+                    ? '发往当前执行轮次'
+                    : '岗位执行时送达'}
+              </small>
+            )}
             <div className="between">
               <div className="chat-tools">
-                {uploads.button}
+                {!instanceId && uploads.button}
                 <SendKey {...{ config, act }} />
               </div>
               <div className="inline">
-                {canDirect &&
-                  supports(role, 'steer') &&
-                  (!group || group.every((id) => supports(roles.get(id) || {}, 'steer'))) &&
-                  (!all || group) && (
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={disabled || (!text.trim() && !notes.length)}
-                      onClick={(e) => send(e, true)}
-                    >
-                      立即下发
-                    </button>
-                  )}
+                {offerOrder && (
+                  <Picker
+                    label="发送方式"
+                    className="message-mode"
+                    value={directive ? 'order' : 'message'}
+                    options={[
+                      ['message', '普通消息', '提问或说明要求'],
+                      ['order', '任务指令', '直接交给岗位执行'],
+                    ]}
+                    disabled={busy}
+                    onChange={(v) => order(v === 'order' ? modeKey : null)}
+                  />
+                )}
+
                 <button className="btn primary" disabled={disabled}>
                   <Send />
-                  {adding
-                    ? '补充要求'
-                    : group
-                      ? '发送给 ' + group.length + ' 人'
-                      : all
-                        ? thinking
-                          ? '正在研判…'
-                          : '发给' + chief.title
-                        : '发送'}
+                  {directive
+                    ? '发送指令'
+                    : adding
+                      ? '补充要求'
+                      : group
+                        ? '发送给 ' + group.length + ' 人'
+                        : all
+                          ? thinking
+                            ? '正在研判…'
+                            : '发给' + chief.title
+                          : '发送'}
                 </button>
               </div>
             </div>
@@ -1135,6 +1282,7 @@ function Conversation({
 }
 
 export function Dialogue({
+  models = [],
   mode = 'main',
   mini,
   count = 0,
@@ -1184,6 +1332,7 @@ export function Dialogue({
   const [scope, setScope] = useState(
     () => (initial?.job ?? last?.job?.id ?? last?.id) || crypto.randomUUID(),
   )
+  const [workerId, pickWorker] = useState(initial?.instanceId)
   const [actor, pick] = useState(
       initial?.actor ?? (!initial?.job && !last?.job ? last?.messages.at(-1)?.actor : undefined),
     ),
@@ -1232,6 +1381,7 @@ export function Dialogue({
     ...path.flatMap((x) => x.dialogue || []),
   ]
   function select(id, actorId, entry) {
+    pickWorker(null)
     if (mode === 'tree' && !entry) desktop.mode('chat')
     if (mode === 'tree' && entry) desktop.mode('main')
     locate(entry ? { ...entry } : null)
@@ -1251,7 +1401,7 @@ export function Dialogue({
   const roles = new Map((j?.snapshot || o.roles).map((r) => [r.id, conversationRole(o, j, r.id)]))
   const participants = new Set()
   for (const entry of [
-    ...path.flatMap((t) => [...(t.live || []), ...(t.sessions || []), ...t.steps]),
+    ...path.flatMap((t) => [...(t.instances || []), ...(t.live || []), ...(t.sessions || []), ...t.steps]),
     ...dialogue,
   ]) {
     if (!entry.actor) continue
@@ -1266,7 +1416,8 @@ export function Dialogue({
       })
   }
   function status(id) {
-    const live = j?.live?.find((r) => r.actor === id)
+    const live =
+      j?.live?.find((r) => r.actor === id && r.phase !== 'waiting') || j?.live?.find((r) => r.actor === id)
     const last = dialogue.findLast((m) => m.actor === id)
     return (
       <RoleStatus
@@ -1302,7 +1453,12 @@ export function Dialogue({
     : j && actor === team.id
       ? team
       : roles.get(actor) || roles.get(j?.live?.[0]?.actor) || roles.values().next().value
+  const workers = path.flatMap((job) =>
+    (job.instances || []).filter((row) => row.actor === current.id).map((row) => ({ row, job })),
+  )
+  const instanceId = workers.find((x) => x.row.id === workerId)?.row.id
   function choose(id) {
+    pickWorker(null)
     locate(null)
     if (group && id !== team.id) {
       setBatch({ job: j.id, ids: group.includes(id) ? group.filter((x) => x !== id) : [...group, id] })
@@ -1317,6 +1473,7 @@ export function Dialogue({
     if (!group && current.id !== actor) pick(current.id)
   }, [current.id, actor])
   function clearScope() {
+    pickWorker(null)
     setPanel(null)
     setBatch(null)
     locate(null)
@@ -1550,13 +1707,18 @@ export function Dialogue({
           setDock={setDock}
           titles={titles}
           fileDrafts={fileDrafts}
-          key={JSON.stringify([scope, current.id, current.members])}
+          key={JSON.stringify([scope, current.id, current.members, instanceId])}
+          instanceId={instanceId}
+          models={models}
+          workers={workers}
+          pickWorker={pickWorker}
           {...{
             o,
             j: selectedJob,
             path,
             roles,
             choose: (id) => {
+              pickWorker(null)
               setBatch(null)
               pick(id)
               locate(null)

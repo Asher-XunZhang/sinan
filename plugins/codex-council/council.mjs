@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { capabilityId } from './lib/capabilities.mjs'
 import { withUploads, cleanUploads } from './lib/uploads.mjs'
 import { workspace } from './lib/workspace.mjs'
 import { attachment } from './lib/attachment.mjs'
@@ -36,7 +37,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.9.2'
+const version = '0.9.3'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -64,7 +65,20 @@ async function serve() {
     const s = db.read()
     const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
     const jobs = s.jobs.map((j) => (j.status === 'queued' ? { ...j, waitingReason: queueReason(s, j) } : j))
-    return { ...s, jobs, requests: requests.list(), events, models, version, agents: tools }
+    return {
+      ...s,
+      orgs: s.orgs.map(({ capabilityArchive, ...o }) => ({
+        ...o,
+        capabilityVersions: Object.fromEntries(o.roles.map((r) => [r.id, capabilityId(o, r)])),
+      })),
+      jobs,
+      requests: requests.list(),
+      events,
+      models,
+      version,
+      agents: tools,
+      serverTime: Date.now(),
+    }
   }
   const streams = new Set()
   const server = createServer(async (req, res) => {
@@ -189,6 +203,10 @@ async function serve() {
             nextRequest({ ...db.read(), requests: requests.list() }, action.id),
             '该请求已失效，或需要先处理同一任务或对话中更早的问题。请刷新待决策列表。',
           )
+        }
+        if (req.url === '/api/action' && action.type === 'instanceControl') {
+          queue.control(action)
+          return send(200, { state: snapshot() })
         }
         if (action.type === 'respond') {
           requests.answer(action)

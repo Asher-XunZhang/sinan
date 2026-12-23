@@ -197,7 +197,10 @@ export function FloatBar({
       {mode === 'float' && (
         <button className="float-topic" title={title} onClick={chat}>
           <MessagesSquare />
-          <span>{title}</span>
+          <span>
+            {title}
+            {online && mini?.running > 0 ? ' · ' + mini.running + ' 项执行中' : ''}
+          </span>
           <ChevronRight />
         </button>
       )}

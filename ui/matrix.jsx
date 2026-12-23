@@ -1,3 +1,4 @@
+import { Popover } from '@base-ui/react/popover'
 import { Picker } from './picker'
 import React, { useState } from 'react'
 import { BaseEdge, EdgeLabelRenderer } from '@xyflow/react'
@@ -158,37 +159,74 @@ export function RelationshipForm({ o, projects, act, close, data }) {
   )
 }
 export function LayerBar({ o, projects, layer, setLayer, project, setProject, dept, setDept }) {
+  const relationships = [
+    ['', '全部关系'],
+    ['parent', '直属管理'],
+    ...Object.entries(types).map(([k, t]) => [k, t.name]),
+    ['voter', '决策席位'],
+  ]
+  const departments = [
+    ['', '全部部门'],
+    ...o.roles
+      .filter((r) => r.parent && o.roles.some((c) => c.parent === r.id))
+      .map((r) => [r.id, r.title]),
+  ]
+  const filters = [
+    [layer, setLayer, relationships, '关系'],
+    [dept, setDept, departments, '部门'],
+  ]
+  const active = filters.filter(([id]) => id)
   return (
     <div className="layers">
-      <SlidersHorizontal size={15} />
-      <Picker
-        label="关系筛选"
-        value={layer}
-        onChange={setLayer}
-        options={[
-          ['', '全部关系'],
-          ['parent', '直属管理'],
-          ...Object.entries(types).map(([k, t]) => [k, t.name]),
-          ['voter', '决策席位'],
-        ]}
-      />
       <Picker
         label="项目筛选"
         value={project}
         onChange={setProject}
         options={[['', '全部项目'], ...projects.map((p) => [p.id, p.name])]}
+        wide
       />
-      <Picker
-        label="部门筛选"
-        value={dept}
-        onChange={setDept}
-        options={[
-          ['', '全部部门'],
-          ...o.roles
-            .filter((r) => r.parent && o.roles.some((c) => c.parent === r.id))
-            .map((r) => [r.id, r.title]),
-        ]}
-      />
+      <Popover.Root>
+        <Popover.Trigger className="filter-toggle">
+          <SlidersHorizontal size={15} />
+          筛选{active.length > 0 && <b>{active.length}</b>}
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner sideOffset={7} className="layer-anchor">
+            <Popover.Popup className="layer-panel">
+              <Popover.Title className="between">
+                组织筛选
+                <button
+                  className="textlink"
+                  disabled={!active.length}
+                  onClick={() => {
+                    setDept('')
+                    setLayer('')
+                  }}
+                >
+                  重置
+                </button>
+              </Popover.Title>
+              {filters.map(([id, set, opts, label]) => (
+                <label key={label}>
+                  {label}
+                  <Picker label={label + '筛选'} value={id} options={opts} onChange={set} />
+                </label>
+              ))}
+              <Popover.Close className="btn primary">完成</Popover.Close>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+      {active.map(([id, set, opts, label]) => (
+        <button
+          key={label}
+          className="layer-chip"
+          aria-label={'移除' + label + '筛选'}
+          onClick={() => set('')}
+        >
+          {opts.find((x) => x[0] === id)?.[1]} ×
+        </button>
+      ))}
     </div>
   )
 }
@@ -241,7 +279,7 @@ export function RelationEdge({
   style,
 }) {
   const { line, shift, compact, open } = data
-  const color = types[line.kind].color
+  const color = data.dispatch ? '#4659c2' : types[line.kind].color
   let path, xx, yy
   const dir = tx >= sx ? 1 : -1
   if (compact) {

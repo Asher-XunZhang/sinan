@@ -171,7 +171,7 @@ function fixture(template = 'company', definition) {
 }
 test('per-role cost feedback changes the next prompt, restores evidence after rework and isolates projects', () => {
   const { run, book, worker, memory } = fixture()
-  for (const i of [1, 2, 3, 4]) run({ draft: { ...practice, how: 'method ' + i }, tokens: 800 })
+  for (const i of [1, 2, 3, 4]) run({ draft: { ...practice, when:['','核对导入文件','数据去重','文档缺页','空白输入'][i],how:'method '+i }, tokens: 800 })
   const used = memory().methods[0].id
   run({ used, tokens: 810, draft: { economy: '只读取一次，保留字节检查' } })
   assert.equal(book().history[0].economy.baseline, 800)
@@ -215,7 +215,7 @@ test('an organization learns only from its own history across all templates, inc
     assert.equal(book().methods[0].good, Number(!!worker.parent))
     assert.equal(memory('Q').methods.length, 0)
     run({ used: id })
-    assert.equal(memory('Q').methods.length, Number(!!worker.parent))
+    assert.equal(memory('Q').methods.length, 0)
     const other = fixture()
     other.s.jobs.push(...s.jobs)
     assert.equal(learningWindows(other.s.jobs, other.o.id).current, null)
@@ -293,7 +293,8 @@ test('environment and dependency blocks do not retire a working method, change i
   }
   assert.equal(book().blocked, 0)
   assert.equal(book().methods[0].bad, 0)
-  assert.equal(memory('Q').methods.length, 1)
+  assert.equal(memory('Q').methods.length, 0)
+  assert.equal(memory().methods[0].id,used)
 })
 test('review candidates must cite a retained project, unchanged duty, role and phase', () => {
   const { s, o, run, worker } = fixture()

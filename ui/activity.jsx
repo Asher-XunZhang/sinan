@@ -4,7 +4,7 @@ import { Face, phases, statuses } from './common'
 
 export function workLabel(item) {
   if (item.state === 'stopping') return statuses.stopping
-  if (item.phase === 'waiting') return '排队中'
+  if (item.phase === 'waiting') return '等待中'
   if (item.attempt > 1) return item.phase === 'work' ? '返工中' : '再次复核'
   return item.phase === 'work' ? '执行中' : phases[item.phase] || statuses.running
 }
@@ -12,8 +12,8 @@ export function workLabel(item) {
 export function WorkBadge({ item, showNext }) {
   const next = showNext && item.state === 'waiting' && phases[item.waitingFor]
   return (
-    <span className="work-badge" data-state={item.state}>
-      {next ? '等待' + next : workLabel(item)}
+    <span className="work-badge" data-state={item.state} title={next ? '等待' + next : workLabel(item)}>
+      {workLabel(item)}
     </span>
   )
 }
@@ -30,7 +30,10 @@ function WorkItems({ items, detail, now, talk }) {
     <div className="work-item" key={item.key}>
       <div className="work-meta">
         <WorkBadge item={item} showNext />
-        <span className="work-project">{item.projectName}</span>
+        <span className="work-project">
+          {item.instanceNumber ? '#' + String(item.instanceNumber).padStart(2, '0') + ' · ' : ''}
+          {item.projectName}
+        </span>
         {now && item.since && item.state !== 'stopping' && (
           <time title={item.state === 'waiting' ? '已排队' : '本阶段用时'}>
             <Clock3 />
@@ -40,7 +43,7 @@ function WorkItems({ items, detail, now, talk }) {
       </div>
       <p>{item.task}</p>
       {talk && (
-        <button className="textlink" onClick={() => talk(item.job, item.actor)}>
+        <button className="textlink" onClick={() => talk(item.job, item.actor, item.instanceId)}>
           打开本组对话
         </button>
       )}
@@ -70,7 +73,7 @@ export function ActivityPanel({ roles, groups, select, online, selected, talk })
     return (
       <div className="empty">
         <Activity />
-        <p>暂无进行中或排队中的工作。</p>
+        <p>暂无进行中或等待中的工作。</p>
       </div>
     )
   return (
@@ -80,7 +83,7 @@ export function ActivityPanel({ roles, groups, select, online, selected, talk })
           const count = items.filter((x) => x.state === state).length
           return count ? (
             <span className="work-badge" data-state={state} key={state}>
-              {count} 项{state === 'waiting' ? '排队中' : statuses[state]}
+              {count} 项{state === 'waiting' ? '等待中' : statuses[state]}
             </span>
           ) : null
         })}

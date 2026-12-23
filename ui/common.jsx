@@ -41,7 +41,7 @@ export const phases = {
 export const statuses = {
   done: '已完成',
   running: '进行中',
-  queued: '排队中',
+  queued: '等待中',
   failed: '执行失败',
   canceled: '已取消',
   stopping: '停止中',

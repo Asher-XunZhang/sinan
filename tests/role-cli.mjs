@@ -234,6 +234,23 @@ for await (const line of createInterface({ input: process.stdin })) {
         result.reason = '由运营岗位核对交付清单。'
       }
       if (route === 'answer') {
+        if (text === '进展如何？' && existsSync(turnFile('stream-check'))) {
+          const context = { threadId: p.threadId, turnId }
+          const item = { type: 'agentMessage', phase: 'commentary', id: 'announced' }
+          emit({ method: 'item/started', params: { ...context, item } })
+          const tell = (delta) =>
+            emit({ method: 'item/agentMessage/delta', params: { ...context, itemId: item.id, delta } })
+          tell('正在核对项目目录')
+          for (let n = 0; n < 300 && !existsSync(turnFile('stream-continue')); n++)
+            await new Promise((done) => setTimeout(done, 50))
+          tell('和交付清单。')
+          for (let n = 0; n < 300 && !existsSync(turnFile('stream-finish')); n++)
+            await new Promise((done) => setTimeout(done, 50))
+          emit({
+            method: 'item/completed',
+            params: { ...context, item: { ...item, text: '正在核对项目目录和交付清单。' } },
+          })
+        }
         const delta = (delta) =>
           emit({
             method: 'item/agentMessage/delta',

@@ -608,17 +608,47 @@ nav b,
   gap: 6px;
 }
 .work-badge {
+  /* Reserve the widest halo plus 3px of separation from the label. */
+  gap: 7px;
+  flex-shrink: 0;
   color: var(--work-ink);
   font-weight: 600;
   white-space: nowrap;
 }
 .work-badge:before {
   content: '';
+  flex: 0 0 7px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--work-dot);
   box-shadow: 0 0 0 3px var(--work-wash);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .graph:not(.offline) .work-badge[data-state='running']::before {
+    animation: work-halo 2.4s ease-in-out infinite;
+  }
+}
+@keyframes work-halo {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(10 163 129 / 20%);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgb(10 163 129 / 31%);
+  }
+}
+/* Keep the fold control on the title line so long phases have their own row. */
+.role[data-state]:not(.compact) .nodeinfo:has(.fold) {
+  position: relative;
+}
+.role[data-state]:not(.compact) .nodeinfo:has(.fold) strong {
+  padding-right: 31px;
+}
+.role[data-state]:not(.compact) .nodeinfo .fold {
+  position: absolute;
+  right: 0;
+  top: 13px;
 }
 .work-preview {
   height: 37px;
@@ -1568,32 +1598,69 @@ summary {
 .layers {
   display: flex;
   align-items: center;
-  gap: 0;
+  gap: 7px;
+  flex-wrap: wrap;
   max-width: 100%;
-  background: #fffffff5;
+  font-size: 13px;
+}
+.layers button.picker,
+.filter-toggle,
+.layer-chip {
+  width: auto;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 11px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--fg);
-  box-shadow: var(--shadow);
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px #1736370a;
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
-.layers svg {
-  margin-left: 12px;
-  flex-shrink: 0;
+.layers button.picker span,
+.layer-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
-.layers .picker {
-  border: 0;
-  padding: 7px 6px;
-  border-radius: 6px;
-  font-size: 12px;
-  background: transparent;
-  max-width: 145px;
+.layer-chip,
+.filter-toggle[data-popup-open] {
+  color: #006953;
+  background: #e3f6f1;
+  border-color: #abd9cd;
 }
-.layers .picker + .picker {
-  border-left: 1px solid var(--line);
-  border-radius: 0;
+.layer-anchor {
+  z-index: 68;
+}
+.layer-panel {
+  width: min(288px, 90vw);
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  box-shadow: 0 10px 40px #18324121;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.layer-panel label {
+  display: grid;
+  gap: 5px;
 }
 .linkbtn {
   color: #126f62;
+}
+.path-role .role:not(.chosen) {
+  box-shadow:
+    0 0 0 1.5px #48aa97,
+    0 3px 9px #17363812;
+}
+.dispatch-key {
+  border-left: 3px dashed #4659c2;
+  color: #374994;
+  padding: 4px 9px;
+  margin: 9px 0;
+  font-size: 13px;
 }
 .dimmed:not(:hover) {
   opacity: 0.34;
@@ -1683,16 +1750,6 @@ summary {
 @media (max-width: 620px) {
   .tools .group {
     gap: 6px;
-  }
-  .layers .picker {
-    max-width: 31%;
-  }
-  .layers {
-    width: 100%;
-    justify-content: space-evenly;
-  }
-  .layers svg {
-    margin: 0;
   }
   .tools {
     padding: 10px 14px;
@@ -2290,4 +2347,60 @@ dialog.restart {
 }
 .prompt-scope label {
   margin-block: 12px;
+}
+
+.prompt-office .outcome {
+  background: #eff8f6;
+  padding: 14px 16px;
+  border-radius: 14px;
+  margin-bottom: 18px;
+  overflow-wrap: anywhere;
+}
+.outcome strong,
+.outcome summary {
+  color: #086351;
+}
+.outcome table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 13px;
+}
+.outcome th,
+.outcome td {
+  text-align: right;
+  padding: 7px 3px;
+  border-bottom: 1px solid #cee4df;
+}
+.outcome th:first-child {
+  text-align: left;
+}
+.agent-issues {
+  padding: 10px 12px;
+  margin: 10px 0;
+  background: #fff2df;
+  color: #814108;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+.handbook {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.handbook details,
+details.handbook {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.handbook summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.handbook .textlink {
+  margin-right: 12px;
+}
+.handbook p {
+  margin: 8px 0;
+  line-height: 1.6;
 }

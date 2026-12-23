@@ -1,3 +1,4 @@
+import { stagePrinciple } from './capability-review.mjs'
 import { binding } from './agents.mjs'
 import { mayOrganize } from './authority.mjs'
 import { personal } from './methodology.mjs'
@@ -78,6 +79,10 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
       effort: r.effort,
       voter: !!r.voter,
     }
+    if (r.instanceLimit !== undefined) {
+      check([1, 2, 3, 4].includes(r.instanceLimit), '岗位并发上限无效。')
+      if (r.instanceLimit !== (old?.instanceLimit ?? 2)) next.instanceLimit = r.instanceLimit
+    }
     if (administrator === ceo.id && r.canImproveResponse !== undefined) {
       check(typeof r.canImproveResponse === 'boolean', '指令响应权限值无效。')
       if (r.canImproveResponse !== !!old?.canImproveResponse) {
@@ -116,13 +121,19 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
       else if (!old) changes.push('新增 ' + title)
       else if (old.title !== title) changes.push('调整 ' + old.title + ' → ' + title)
       else {
-        const fields = { duty: '职责', model: '模型', effort: '推理档位', voter: '表决资格' }
+        const fields = {
+          duty: '职责',
+          model: '模型',
+          effort: '推理档位',
+          voter: '表决资格',
+          instanceLimit: '同岗并发上限',
+        }
         changes.push(
           '调整「' +
             title +
             '」的' +
             Object.keys(fields)
-              .filter((k) => old[k] !== next[k])
+              .filter((k) => Object.hasOwn(next, k) && old[k] !== next[k])
               .map((k) => fields[k])
               .join('、'),
         )
@@ -225,6 +236,7 @@ export function applyTemplate(s, o, value, models) {
       changes.push('新增 ' + row.title)
       return next
     }
+    if (old.instanceLimit !== undefined) next.instanceLimit = old.instanceLimit
     if (data.roles.find((r) => r.title === row.title)?.canManageRules === undefined)
       next.canManageRules = old.canManageRules ?? !old.parent
     if ((old.canManageRules ?? !old.parent) !== next.canManageRules) {
@@ -467,6 +479,19 @@ export function assess(s, j, plan, models) {
   }
   if (o.rev !== j.revision) return log(s, o, '配置已变化，未调整。', extra)
   if (!tally(votes).passed) return log(s, o, '未获得过半支持，维持现有分工。', extra)
+  if (plan.principle && !j.study) {
+    stagePrinciple(
+      o,
+      j,
+      plan.principle,
+      extra.votes,
+      !manual && j.mode === 'auto' && o.policy.mode === 'auto',
+    )
+    extra.principle = plan.principle
+  }
+  // A passed calibration informs future decisions. If there is also a
+  // roster edit, it follows the same adoption and undo state as the edit.
+  if (plan.calibrations?.length && !j.study) extra.calibrations = structuredClone(plan.calibrations)
   if (plan.keep) return log(s, o, '维持现有分工', extra)
   const prepared = prepare(s, o, plan, models)
   if (!prepared.changes.length) return log(s, o, '维持现有分工', extra)

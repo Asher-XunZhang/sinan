@@ -77,17 +77,23 @@ export function LiveSteps({ j, includes = () => true }) {
   return frames
     .filter(
       (x) =>
+        !x.progress &&
         x.phase &&
         x.job === j.id &&
         includes(x) &&
         (x.phase === 'meeting'
           ? j.meetings?.some((m) => m.status === 'discussing')
-          : j.live?.some((step) => step.actor === x.actor && step.phase === x.phase)),
+          : j.live?.some(
+              (step) =>
+                step.actor === x.actor && step.instanceId === x.instanceId && step.phase === x.phase,
+            )),
     )
     .map((x) => (
       <article className="live-step" key={x.id}>
         <small>
-          {x.role} · {x.phase === 'meeting' ? '会议发言' : phases[x.phase]} · 生成中
+          {x.role}
+          {x.instanceNumber ? ' #' + x.instanceNumber : ''} ·{' '}
+          {x.phase === 'meeting' ? '会议发言' : phases[x.phase]} · 生成中
         </small>
         <Reply streaming response={x.id} turn={j.id}>
           {x.text}

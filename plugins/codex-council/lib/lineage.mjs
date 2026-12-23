@@ -24,8 +24,9 @@ export function ancestors(jobs, job) {
 }
 
 export function rootId(jobs, job) {
+  if (job.conversationRoot) return job.conversationRoot
   const first = ancestors(jobs, job).at(-1) || job
-  return job.conversationRoot || first.conversationRoot || first.id
+  return first.conversationRoot || first.id
 }
 
 // Different roles can enqueue work from one turn. The directory lock serializes
@@ -95,7 +96,7 @@ export function roleTrail(s, job, actor, resumedFrom) {
   for (const parent of path) {
     // The resumed thread already contains its own steps but has never seen
     // intervening work performed by a different adapter.
-    const session = parent.sessions?.find((t) => t.actor === actor)
+    const session = parent.sessions?.find((t) => t.actor === actor && !t.instanceId)
     const steps = (parent.id === resumedFrom ? [] : parent.steps || [])
       .filter((x) => x.actor === actor && x.summary && !x.intake)
       .slice(-3)
@@ -112,7 +113,10 @@ export function roleTrail(s, job, actor, resumedFrom) {
         ...(x.returnForCorrection && { returnForCorrection: true }),
       }))
     const messages = (parent.dialogue || [])
-      .filter((x) => x.actor === actor && ['answered', 'sent'].includes(x.status) && !x.broadcast)
+      .filter(
+        (x) =>
+          x.actor === actor && !x.instanceId && ['answered', 'sent'].includes(x.status) && !x.broadcast,
+      )
       .slice(-3)
       .map((m) => [
         m.text?.slice(0, 240),
@@ -161,7 +165,7 @@ export function previousSession(state, job, actor) {
   const root = rootId(state.jobs, job)
   let source, session
   for (const parent of path) {
-    const candidate = parent.sessions?.find((t) => t.actor === actor)
+    const candidate = parent.sessions?.find((t) => t.actor === actor && !t.instanceId)
     if (!candidate) continue
     // A detour through a different provider cannot bridge a changed scope,
     // an unverified archive or a recovery that requires the original thread.

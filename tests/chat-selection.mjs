@@ -16,6 +16,11 @@ export async function chatSelection(ctx, url, state) {
     role: worker.title,
     phase: 'work',
     task,
+    since: Date.now() - 30000,
+    waits: [
+      { at: Date.now() - 50000, reason: 'actor' },
+      { at: Date.now() - 40000, reason: 'directory' },
+    ],
     branch: '1.1.1',
     attempt: 1,
     key: 1,
@@ -25,8 +30,9 @@ export async function chatSelection(ctx, url, state) {
     actor: lead.id,
     role: lead.title,
     phase: 'dispatch',
+    status: 'done',
     turnId: 'dispatch',
-    at: Date.now(),
+    at: Date.now() - 60000,
     summary: '由后端工程师检查导出逻辑。',
     assignments: [{ title: worker.title, role: worker.id, task }],
   }
@@ -38,8 +44,45 @@ export async function chatSelection(ctx, url, state) {
     goal: goal + '\n用户已明确确认以上请求。',
     created: Date.now(),
     projectName: '示例项目',
-    live: [live],
-    steps: [step],
+    live: [
+      live,
+      {
+        key: 2,
+        actor: o.roles[6].id,
+        role: o.roles[6].title,
+        phase: 'waiting',
+        waitingFor: 'respond',
+        since: live.since - 10000,
+      },
+    ],
+    originMessage: 'receipt',
+    assignment: { from: lead.id, to: worker.id, reason: '只需检查字段。' },
+    dialogue: [
+      {
+        id: 'receipt',
+        actor: lead.id,
+        role: lead.title,
+        at: step.at - 5,
+        kind: 'message',
+        status: 'answered',
+        text: '检查一下',
+        route: 'assign',
+        next: 'work',
+        reply: '已派工。只需检查字段。',
+      },
+    ],
+    steps: [
+      {
+        actor: lead.id,
+        role: lead.title,
+        phase: 'dispatch',
+        at: step.at - 1,
+        intake: true,
+        status: 'done',
+        summary: '团队分工 · 执行人 · 只需检查字段。',
+      },
+      step,
+    ],
   }
   o.dialogue = [
     {
@@ -58,6 +101,7 @@ export async function chatSelection(ctx, url, state) {
   state.jobs = [job]
   const btn = (name) => page.getByRole('button', { name, exact: true })
   async function quote(target) {
+    await target.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await target.scrollIntoViewIfNeeded()
     const box = await target.evaluate((el) => {
       const range = document.createRange()
@@ -119,6 +163,29 @@ export async function chatSelection(ctx, url, state) {
     assert.equal(await page.locator('.history-open').count(), 2)
     await page.locator('.history-browser button[aria-label="关闭"]').click()
     await btn(lead.title).click()
+    const progress = page.locator('.chat-progress>button')
+    await progress.press('Enter')
+    const events = page.locator('.key-events')
+    await events.getByText(lead.title + ' · 提出分工').waitFor()
+    await events.getByText('待协调').waitFor()
+    await events.getByText(worker.title + ' · 执行', { exact: false }).waitFor()
+    assert.equal(await events.getByText(/只需检查字段/).count(), 0)
+    await page.locator('.chat-progress').screenshot({ path: 'output/playwright/progress-key.png' })
+    await btn('分支时间线').click()
+    await page.locator('.lane-list').getByText('等项目目录释放').waitFor()
+    await page.locator('.lane-list').getByText('等岗位空闲').waitFor()
+    await page.locator('.chat-progress').screenshot({ path: 'output/playwright/progress-branches.png' })
+    await progress.click()
+    await page.locator('.chat-feed').getByText('已派工。只需检查字段。').waitFor()
+    assert.equal(await page.locator('.chat-feed .stage-reply').count(), 1)
+    assert.equal(
+      await page
+        .locator('.chat-feed')
+        .getByText(/只需检查字段。/)
+        .count(),
+      1,
+    )
+    await page.locator('.stage-reply summary').click()
     await quote(page.locator('.chat-feed article .reply-markdown p').filter({ hasText: task }))
     await edit()
     await btn(worker.title).click()
@@ -128,6 +195,136 @@ export async function chatSelection(ctx, url, state) {
     state.seq++
     await page.locator('.task-note').filter({ hasText: task }).waitFor()
     await edit()
+    job.instances = [1, 2].map((number) => ({
+      id: 'replica' + number,
+      number,
+      actor: worker.id,
+      role: worker.title,
+      task: '独立功能' + number,
+      branch: '1.' + number,
+      status: 'running',
+    }))
+    job.live = job.instances.map((row) => ({
+      ...live,
+      instanceNumber: row.number,
+      instanceId: row.id,
+      workerId: row.id,
+      task: row.task,
+      turnId: row.id,
+      key: row.number,
+      branch: row.branch,
+    }))
+    state.seq++
+    await page.getByRole('button', { name: /#02 · .*独立功能2/ }).click()
+    await page.locator('.chat-running').getByText('独立功能2', { exact: false }).waitFor()
+    assert.equal(await page.locator('.chat-running').getByText('独立功能1', { exact: false }).count(), 0)
+    await btn('停止实例').waitFor()
+    await btn('岗位总览').click()
+    await page.getByText('组织架构', { exact: true }).first().click()
+    await page.locator('[data-worker="replica1"]').waitFor()
+    assert.equal(await page.locator('[data-worker]').count(), 2)
+    await page.locator('[data-worker="replica2"] strong').waitFor()
+    assert.ok(
+      await page
+        .locator('[data-worker] strong')
+        .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth + 1)),
+    )
+    await page.screenshot({ path: 'output/playwright/instance-nodes.png' })
+    await page
+      .locator('.role:has([data-worker])')
+      .screenshot({ path: 'output/playwright/instances-group.png' })
+    assert.equal(await page.locator('.react-flow__node:has([data-worker])').count(), 1)
+    assert.equal(await page.locator('.react-flow__node:has([data-worker]) .work-preview').count(), 0)
+    await page.locator('[data-worker="replica2"]').click()
+    await btn('停止实例').waitFor()
+    await btn('岗位总览').click()
+    const base = Date.now() - 1200 * 3600000
+    job.steps = Array.from({ length: 1200 }, (_, i) => ({
+      ...step,
+      phase: 'work',
+      branch: '1.' + (i + 1),
+      at: base + i * 3600000,
+      startedAt: base + i * 3600000 - 1000,
+      assignments: undefined,
+      turnId: 'old' + i,
+    }))
+    job.live = []
+    job.instances = []
+    job.status = 'done'
+    job.ended = Date.now()
+    const audit = {
+      id: 'auditExample',
+      org: o.id,
+      goal: '查证交付周期',
+      kind: 'audit',
+      status: 'running',
+      created: Date.now(),
+      started: Date.now(),
+      timelineJobs: [job.id],
+      live: [{ ...live, phase: 'vote' }],
+      steps: [],
+    }
+    state.jobs = [audit, job]
+    state.seq++
+    await page.reload()
+    await page.getByText('角色对话', { exact: true }).first().click()
+    await progress.click()
+    await page.getByLabel('复盘依据').selectOption(job.id)
+    // 1,200 steps + the terminal event must not repeat the prior page.
+    await page.locator('.time-pages').filter({ hasText: '1201 项' }).waitFor()
+    assert.equal(await page.locator('.key-events li').count(), 1)
+    await page.locator('.time-pages').getByText('上一页').click()
+    assert.equal(await page.locator('.key-events li').count(), 24)
+    await page.locator('.key-events').getByText('· 1.1200', { exact: true }).waitFor()
+    await page.locator('.time-pages').getByText('最早').click()
+    await page.getByText('· 1.1', { exact: true }).waitFor()
+    assert.equal(await page.locator('.key-events li').count(), 24)
+    await btn('分支时间线').click()
+    await page.locator('.time-pages').getByText('最早').click()
+    await page
+      .locator('.lane-row')
+      .first()
+      .getByText('1.1 · ' + lead.title, { exact: false })
+      .waitFor()
+    await page.locator('.time-pages').getByText('下一页').click()
+    assert.match(await page.locator('.lane-row').first().textContent(), /1\.25 ·/)
+    await page.setViewportSize({ width: 470, height: 750 })
+    await page.locator('.chat-progress').screenshot({ path: 'output/playwright/long-branches.png' })
+    assert.ok(await page.locator('.chat-progress').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await page.locator('.time-pages').getByText('最新').click()
+    assert.match(await page.locator('.lane-row').last().textContent(), /1\.1200 ·/)
+    state.jobs = Array.from({ length: 80 }, (_, i) => ({
+      ...job,
+      id: 'run' + i,
+      goal: '持续交付 ' + i,
+      project: 'p',
+      directory: '/example',
+      created: base + i * 3600000,
+      conversationRoot: 'run0',
+      followUp: i ? 'run' + (i - 1) : undefined,
+      dialogue: [],
+      steps: [job.steps[i]],
+      status: i === 79 ? 'running' : 'done',
+      ended: i === 79 ? undefined : base + i * 3600000 + 1,
+    })).reverse()
+    state.seq++
+    await page.setViewportSize({ width: 1210, height: 820 })
+    await page.reload()
+    await page.getByText('角色对话', { exact: true }).first().click()
+    await progress.click()
+    const rounds = page.getByLabel('执行轮次', { exact: true })
+    await rounds.selectOption('run0')
+    await page.locator('.key-events').getByText('· 1.1', { exact: true }).waitFor()
+    await btn('分支时间线').click()
+    await rounds.selectOption('run40')
+    assert.match(await page.locator('.lane-row').first().textContent(), /1\.41 ·/)
+    state.jobs[0].steps.push(job.steps[80])
+    state.seq++
+    await page.waitForTimeout(1500)
+    assert.equal(await rounds.inputValue(), 'run40')
+    assert.match(await page.locator('.lane-row').first().textContent(), /1\.41 ·/)
+    await rounds.selectOption('run79')
+    await page.locator('.lane-row').filter({ hasText: '1.81 ·' }).waitFor()
     assert.deepEqual(errors, [])
   } finally {
     await page.close()

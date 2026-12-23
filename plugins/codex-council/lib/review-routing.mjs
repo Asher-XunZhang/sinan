@@ -99,7 +99,8 @@ export async function selectReview(j, worker, task, meta, steps, jobs, stage) {
   const fixed = pool.find((r) => required.includes(r.id))
   const fallback = fixed || (pool.length === 1 && pool[0])
   if (!pool.length) return
-  let choice = dispatch?.assignments.find((a) => a.role === worker.id)
+  const part = dispatch?.assignments[Number(meta.branch?.split('.').at(-1)) - 1]
+  let choice = part?.role === worker.id ? part : dispatch?.assignments.find((a) => a.role === worker.id)
   if (!choice?.reviewer && fallback)
     return {
       reviewer: fallback.id,

@@ -41,3 +41,45 @@ export function progressTimer({ idle = 30 * 60000, limit = 3 * 3600000 } = {}) {
   progress()
   return { signal: controller.signal, observe, stop }
 }
+
+// Only a fixed operation category, outcome and time can enter the conversation.
+// Never retain command lines, arguments, output, tool payloads or model internals.
+export function operationLog(publish) {
+  const seen = new Set()
+  let rows = [],
+    total = 0,
+    last = 0
+  function snapshot() {
+    return total ? { total, rows: rows.map((x) => ({ ...x })) } : undefined
+  }
+  function record(item, at = Date.now()) {
+    const kind =
+      item?.type === 'commandExecution'
+        ? 'command'
+        : item?.type === 'fileChange'
+          ? 'files'
+          : item?.type === 'webSearch'
+            ? 'search'
+            : item?.type === 'mcpToolCall'
+              ? 'tool'
+              : null
+    if (!kind || !item.id || seen.has(item.id)) return
+    seen.add(item.id)
+    if (seen.size > 512) seen.delete(seen.values().next().value)
+    const failed =
+      ['declined', 'failed', 'denied', 'cancelled', 'canceled'].includes(item.status) ||
+      (Number.isInteger(item.exitCode) && item.exitCode !== 0)
+    const status = failed ? 'error' : item.status === 'completed' || item.exitCode === 0 ? 'done' : 'ended'
+    total++
+    const prev = rows.at(-1)
+    if (prev && prev.kind === kind && prev.status === status && at - prev.at < 10000) {
+      prev.count++
+      prev.at = at
+    } else rows = [...rows, { kind, status, at, count: 1 }].slice(-24)
+    if (total === 1 || at - last >= 3000) {
+      last = at
+      publish(snapshot())
+    }
+  }
+  return { record, snapshot }
+}

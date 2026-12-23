@@ -13,7 +13,7 @@ const size = 12
 const labels = {
   decision: '待决策',
   active: '进行中',
-  waiting: '排队中',
+  waiting: '等待中',
   blocked: '受阻',
   done: '已完成',
   canceled: '已取消',
@@ -74,13 +74,24 @@ function reports(groups, o, events, query) {
         (existing.rank < rank || (existing.rank === rank && existing.j?.created >= j?.created))
       )
         continue
-      rows.set(row.id, { row, kind, rank, hidden, project, j, hit, note: match.clip || note })
+      rows.set(row.id, {
+        row,
+        kind,
+        rank,
+        hidden,
+        groupId: g.id,
+        project,
+        j,
+        hit,
+        note: match.clip || note,
+      })
     }
   }
   return [...rows.values()].sort((a, b) => a.rank - b.rank || b.row.at - a.row.at)
 }
 
 export function OfficeReports({ groups, events, o, talk, initial, children }) {
+  const [grouped, groupByProject] = useState(false)
   const [query, search] = useState('')
   const [filter, setFilter] = useState('')
   const [automatic, showAuto] = useState(() =>
@@ -96,7 +107,9 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
   const visible = automatic ? all : all.filter((r) => !r.hidden)
   const counts = new Map()
   for (const r of visible) counts.set(r.kind, (counts.get(r.kind) || 0) + 1)
-  const results = filter ? visible.filter((r) => r.kind === filter) : visible
+  const matched = filter ? visible.filter((r) => r.kind === filter) : visible
+  const buckets = Map.groupBy(matched, (r) => r.groupId)
+  const results = grouped ? [...buckets.values()].flat() : matched
   const pages = Math.max(1, Math.ceil(results.length / size))
   const current = Math.min(page, pages - 1)
   // Stay on the exact execution while its status or rank changes in the background.
@@ -194,6 +207,17 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
     <section ref={panel} className="office-reports" aria-label="任务汇报">
       <div className="report-head">
         <h2>任务汇报</h2>
+        <button
+          type="button"
+          className="textlink"
+          aria-pressed={grouped}
+          onClick={() => {
+            groupByProject(!grouped)
+            setPage(0)
+          }}
+        >
+          {grouped ? '按状态排列' : '按项目分组'}
+        </button>
         {(hidden > 0 || automatic) && (
           <label>
             <input
@@ -249,7 +273,7 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
           ) : null
         })}
       </div>
-      {results.slice(current * size, (current + 1) * size).map((item) => {
+      {results.slice(current * size, (current + 1) * size).map((item, i) => {
         const { row, j, kind, project, note } = item
         const original = row.items.find((x) => x.id === row.id) || row.items[0]
         const title = row.needsTitle
@@ -271,32 +295,39 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
         const chat = () =>
           talk(j?.id || row.id, j?.live?.[0]?.actor || (!j ? row.chat.at(-1)?.actor : undefined))
         return (
-          <div className="report-item" key={row.id}>
-            <button
-              className="report-open"
-              data-id={row.id}
-              aria-label={(j ? '查看汇报 · ' : '打开对话 · ') + title + ' · ' + status + ' · ' + project}
-              aria-describedby={'report-note-' + row.id}
-              onClick={() => move(item)}
-            >
-              <span className="report-state" data-state={kind}>
-                {status}
-              </span>
-              <span className="report-topic" title={title}>
-                {title}
-              </span>
-              <span className="report-project" title={project}>
-                {project}
-              </span>
-              <time>{fmt(row.at)}</time>
-              <span id={'report-note-' + row.id} className="report-note">
-                {[details, note].filter(Boolean).join(' · ')}
-              </span>
-            </button>
-            <IconBtn title={'打开角色对话 · ' + title} onClick={chat}>
-              <MessageSquare />
-            </IconBtn>
-          </div>
+          <React.Fragment key={row.id}>
+            {grouped && (i === 0 || results[current * size + i - 1].groupId !== item.groupId) && (
+              <h3 className="report-heading">
+                {project} · {buckets.get(item.groupId).length} 组
+              </h3>
+            )}
+            <div className="report-item">
+              <button
+                className="report-open"
+                data-id={row.id}
+                aria-label={(j ? '查看汇报 · ' : '打开对话 · ') + title + ' · ' + status + ' · ' + project}
+                aria-describedby={'report-note-' + row.id}
+                onClick={() => move(item)}
+              >
+                <span className="report-state" data-state={kind}>
+                  {status}
+                </span>
+                <span className="report-topic" title={title}>
+                  {title}
+                </span>
+                <span className="report-project" title={project}>
+                  {project}
+                </span>
+                <time>{fmt(row.at)}</time>
+                <span id={'report-note-' + row.id} className="report-note">
+                  {[details, note].filter(Boolean).join(' · ')}
+                </span>
+              </button>
+              <IconBtn title={'打开角色对话 · ' + title} onClick={chat}>
+                <MessageSquare />
+              </IconBtn>
+            </div>
+          </React.Fragment>
         )
       })}
       {!results.length && (

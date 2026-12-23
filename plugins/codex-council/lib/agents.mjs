@@ -15,6 +15,7 @@ export const agents = [
       'resume',
       'cancel',
       'commandApproval',
+      'turnWorkspace',
     ],
   },
   {

@@ -5,7 +5,7 @@ import { AgentCatalog } from './agent-picker'
 import { Prompts } from './prompts'
 import { OfficeComposer } from './office'
 import { ruleOutcome } from './permissions'
-import { ProjectThreads, projectOverview, summaryOf } from './project-threads'
+import { ProjectBrowser, ProjectThreads, projectOverview, summaryOf } from './project-threads'
 import { timeline, projectBuckets } from './history.mjs'
 import { OfficeReports } from './office-reports'
 import { DeleteRecord } from './history'
@@ -63,6 +63,7 @@ import Graph from './graph'
 import { Forms } from './forms'
 import { Face, phases, statuses, fmt, level, IconBtn, modeName } from './common'
 import { Streams, LiveSteps } from './streams'
+import { syncTurnClock } from './process.mjs'
 import './style.css'
 const tabs = [
   ['graph', '组织架构', Network],
@@ -151,6 +152,20 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk, online }) {
         <p className="subtle">
           组织规则 · {j.ruleReview.role} · {ruleOutcome(j.ruleReview)}　{j.ruleReview.reason}
         </p>
+      )}
+      {!!j.methodConflicts?.length && (
+        <details>
+          <summary>岗位方法有版本冲突 · {j.methodConflicts.length} 项保留原版本</summary>
+          {j.methodConflicts.map((x, i) => (
+            <div key={i}>
+              <b>
+                {x.role} · 提案基于第 {x.previous} 版，提交时已是第 {x.current} 版
+              </b>
+              <p>{x.proposed}</p>
+              {x.evidence?.step && <small>依据 · 步骤 {x.evidence.step}</small>}
+            </div>
+          ))}
+        </details>
       )}
       {!!j.approaches?.length && (
         <p className="subtle">已更新岗位方法论 · {j.approaches.map((x) => x.role).join('、')}</p>
@@ -301,7 +316,7 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk, online }) {
     </article>
   )
 }
-function Decision({ e, o, act }) {
+function Decision({ e, o, act, projects = [], jobs = [] }) {
   const state = decisionState(e, o)
   const only = methodsOnly(e)
   const undo =
@@ -313,108 +328,153 @@ function Decision({ e, o, act }) {
     <article className="entry">
       <div className="between">
         <div className="inline">
-          {e.source || '手动'} {state && <span className="status">{state}</span>}
+          {e.source || '手动'}{' '}
+          {state && <span className="status">{state === '已执行' ? '已生效' : state}</span>}
         </div>
         <time>{fmt(e.at)}</time>
       </div>
       <h3>{only ? '建议试用 ' + e.plan.methods.length + ' 条岗位方法' : e.message}</h3>
       <VoteResult e={e} />
-      {e.learned && (
-        <>
-          <details>
-            <summary>查看 {e.participants.length} 个岗位的学习结果</summary>
-            {e.participants.map((r, i) => (
-              <p key={i}>
-                {r.role} · {r.failed ? '学习失败' : r.added ? r.added + ' 条加入试用' : '无新增方法'}
-                {r.skipped ? ' · 已跳过 ' + r.skipped + ' 条重复、无效或超出容量的方法' : ''}
-              </p>
+      {e.plan && (
+        <div className="decision-scope">
+          {e.plan.departures?.map((d) => (
+            <p key={d.id}>
+              <strong>
+                {d.title} → {d.successor}
+              </strong>{' '}
+              · {d.note}
+              {d.projects?.length > 0 && (
+                <small>
+                  涉及项目 ·{' '}
+                  {d.projects.map((id) => projects.find((p) => p.id === id)?.name || '历史项目').join('、')}
+                </small>
+              )}
+            </p>
+          ))}
+          {e.plan.changes
+            ?.filter((c) => !c.startsWith('交接 '))
+            .slice(0, 3)
+            .map((c, i) => (
+              <p key={i}>{c}</p>
             ))}
-          </details>
-          {e.learned.map((m) => (
+          <small>
+            {state === '已执行'
+              ? (e.applied ? fmt(e.applied) + ' 生效' : '已生效') + ' · 后续任务按新配置执行'
+              : state === '待采纳'
+                ? '采纳后用于后续任务'
+                : state === '已撤销'
+                  ? '调整已撤销'
+                  : '本提案未生效'}
+            {e.job && ' · 来源任务 ' + (jobs.find((j) => j.id === e.job)?.goal?.slice(0, 46) || e.job)}
+          </small>
+        </div>
+      )}
+      {e.learned || e.reason || e.citations?.length || e.plan || e.votes?.length ? (
+        <details className="decision-evidence">
+          <summary>
+            {e.learned
+              ? '查看 ' + e.participants.length + ' 个岗位的学习结果'
+              : e.administrator
+                ? '查看调整和交接'
+                : e.votes?.length
+                  ? '查看提案、表决和依据'
+                  : '查看提案与依据'}
+          </summary>
+          {e.plan?.changes?.length > 3 && e.plan.changes.map((c, i) => <p key={i}>{c}</p>)}
+          {e.learned && (
+            <>
+              {e.participants.map((r, i) => (
+                <p key={i}>
+                  {r.role} · {r.failed ? '学习失败' : r.added ? r.added + ' 条加入试用' : '无新增方法'}
+                  {r.skipped ? ' · 已跳过 ' + r.skipped + ' 条重复、无效或超出容量的方法' : ''}
+                </p>
+              ))}
+              {e.learned.map((m, i) => (
+                <div className="learning" key={m.id || i}>
+                  <b>
+                    {m.role} · {phases[m.phase]} · {m.previous ? '修订' : '新增'} · 第 {m.version} 版
+                  </b>
+                  <p>适用情况　{m.when}</p>
+                  {m.avoid && <p>不适用　{m.avoid}</p>}
+                  <p>做法　{m.how}</p>
+                  <p>怎么验证　{m.verify}</p>
+                  <small title={m.reference.turn}>
+                    依据 · {sourceLabel(m.reference.thread)} · {m.reference.title} ·{' '}
+                    {String(m.reference.turn).slice(-8)}
+                  </small>
+                </div>
+              ))}
+            </>
+          )}
+          {e.reason && <Copy block>{e.reason}</Copy>}
+          {e.citations?.map((c) => (
+            <small key={c.thread + ':' + c.turn} className="route" title={c.turn}>
+              依据 · {sourceLabel(c.thread)} · {c.title} · {String(c.turn).slice(-8)}
+            </small>
+          ))}
+          {e.plan?.methods?.map((m, i) => (
             <div className="learning" key={m.id || i}>
               <b>
-                {m.role} · {phases[m.phase]} · {m.previous ? '修订' : '新增'} · 第 {m.version} 版
+                {e.plan.roles?.find((x) => x.id === m.actor)?.title || m.role || '原岗位'} ·{' '}
+                {phases[m.phase]} · 待验证
               </b>
-              <p>适用情况　{m.when}</p>
-              {m.avoid && <p>不适用　{m.avoid}</p>}
-              <p>做法　{m.how}</p>
-              <p>怎么验证　{m.verify}</p>
-              <small title={m.reference.turn}>
-                依据 · {sourceLabel(m.reference.thread)} · {m.reference.title} ·{' '}
-                {String(m.reference.turn).slice(-8)}
-              </small>
+              <p>
+                <b>适用情况</b>　<Copy>{m.when}</Copy>
+              </p>
+              {m.avoid && (
+                <p>
+                  <b>不适用</b>　<Copy>{m.avoid}</Copy>
+                </p>
+              )}
+              <p>
+                <b>做法</b>　<Copy>{m.how}</Copy>
+              </p>
+              <p>
+                <b>怎么验证</b>　<Copy>{m.verify}</Copy>
+              </p>
+              {m.reference && (
+                <small title={m.reference.turn}>
+                  {sourceLabel(m.reference.thread)} · 来自「{m.reference.title}」 ·{' '}
+                  {String(m.reference.turn).slice(-8)}
+                </small>
+              )}
             </div>
           ))}
-        </>
-      )}
-      {e.reason && <Copy block>{e.reason}</Copy>}
-      {e.citations?.map((c) => (
-        <small key={c.thread + ':' + c.turn} className="route" title={c.turn}>
-          依据 · {sourceLabel(c.thread)} · {c.title} · {String(c.turn).slice(-8)}
-        </small>
-      ))}
-      {e.plan?.methods?.map((m, i) => (
-        <div className="learning" key={m.id || i}>
-          <b>
-            {e.plan.roles?.find((x) => x.id === m.actor)?.title || m.role || '原岗位'} · {phases[m.phase]} ·
-            待验证
-          </b>
-          <p>
-            <b>适用情况</b>　<Copy>{m.when}</Copy>
-          </p>
-          {m.avoid && (
-            <p>
-              <b>不适用</b>　<Copy>{m.avoid}</Copy>
-            </p>
+          {(e.votes || (e.administrator && e.plan)) && (
+            <>
+              {e.votes?.map((v, i) => (
+                <div key={i}>
+                  <b>
+                    {v.title} · {v.approve ? '赞成' : '反对'}
+                  </b>
+                  <Copy block>{v.summary}</Copy>
+                </div>
+              ))}
+              {e.plan?.departures?.map((x) => (
+                <p key={x.id}>
+                  <b>
+                    {x.title} → {x.successor}
+                  </b>
+                  <br />
+                  <Copy>{x.note}</Copy>
+                </p>
+              ))}
+              {e.plan?.roles?.map((x) => (
+                <p key={x.id}>
+                  <b>{x.title}</b> · {e.plan.roles.find((r) => r.id === x.parent)?.title || '用户'} ·{' '}
+                  {x.model} / {level[x.effort]}
+                  {x.voter ? ' · 决策成员' : ''}
+                  {x.canManageRules ? ' · 可管理规则' : ''}
+                  {x.canManageOrg ? ' · 可管理架构' : ''}
+                  {x.canImproveResponse ? ' · 可优化指令响应' : ''}
+                  <br />
+                  {x.duty}
+                </p>
+              ))}
+            </>
           )}
-          <p>
-            <b>做法</b>　<Copy>{m.how}</Copy>
-          </p>
-          <p>
-            <b>怎么验证</b>　<Copy>{m.verify}</Copy>
-          </p>
-          {m.reference && (
-            <small title={m.reference.turn}>
-              {sourceLabel(m.reference.thread)} · 来自「{m.reference.title}」 ·{' '}
-              {String(m.reference.turn).slice(-8)}
-            </small>
-          )}
-        </div>
-      ))}
-      {(e.votes || (e.administrator && e.plan)) && (
-        <details>
-          <summary>{e.administrator ? '查看调整和交接' : '查看表决和交接'}</summary>
-          {e.votes?.map((v, i) => (
-            <div key={i}>
-              <b>
-                {v.title} · {v.approve ? '赞成' : '反对'}
-              </b>
-              <Copy block>{v.summary}</Copy>
-            </div>
-          ))}
-          {e.plan?.departures?.map((x) => (
-            <p key={x.id}>
-              <b>
-                {x.title} → {x.successor}
-              </b>
-              <br />
-              <Copy>{x.note}</Copy>
-            </p>
-          ))}
-          {e.plan?.roles?.map((x) => (
-            <p key={x.id}>
-              <b>{x.title}</b> · {e.plan.roles.find((r) => r.id === x.parent)?.title || '用户'} · {x.model}{' '}
-              / {level[x.effort]}
-              {x.voter ? ' · 决策成员' : ''}
-              {x.canManageRules ? ' · 可管理规则' : ''}
-              {x.canManageOrg ? ' · 可管理架构' : ''}
-              {x.canImproveResponse ? ' · 可优化指令响应' : ''}
-              <br />
-              {x.duty}
-            </p>
-          ))}
         </details>
-      )}
+      ) : null}
       {state === '待采纳' && (
         <div className="group">
           <button
@@ -533,7 +593,9 @@ function Pages({
       : projects
   return (
     <main className="page">
-      <section className="content">
+      <section
+        className={'content ' + (!office && !decisions ? 'project-page' : office ? 'office-page' : '')}
+      >
         <div className="between title">
           <h1>{tabs.find((t) => t[0] === tab)[1]}</h1>
           {(office
@@ -589,7 +651,7 @@ function Pages({
             {...inbox}
             renderDecision={(e) => (
               <AttachmentScope org={o.id} job={e.job}>
-                <Decision {...{ e, o, act }} />
+                <Decision {...{ e, o, act, projects, jobs }} />
               </AttachmentScope>
             )}
           />
@@ -690,13 +752,15 @@ function Pages({
             )}
           </div>
         )}
-        {!office &&
-          list.map((p) =>
-            decisions ? (
-              <AttachmentScope key={p.id} org={o.id} job={p.job}>
-                <Decision e={p} act={act} o={o} />
-              </AttachmentScope>
-            ) : (
+        {decisions &&
+          list.map((p) => (
+            <AttachmentScope key={p.id} org={o.id} job={p.job}>
+              <Decision e={p} {...{ act, o, projects, jobs }} />
+            </AttachmentScope>
+          ))}
+        {!decisions && !office && (
+          <ProjectBrowser key={o.id} projects={projects} groups={projectGroups}>
+            {(p) => (
               <article key={p.id} className="entry project">
                 <div className="between">
                   <h2>{p.name}</h2>
@@ -718,7 +782,7 @@ function Pages({
                   </small>
                 </div>
                 <p>{p.goal}</p>
-                <ProjectThreads group={projectGroups.find((g) => g.id === p.id)} talk={talk} />
+                <ProjectThreads expanded group={projectGroups.find((g) => g.id === p.id)} talk={talk} />
                 {jobs
                   .filter((j) => j.project === p.id && ['queued', 'running', 'stopping'].includes(j.status))
                   .map((j) => (
@@ -770,8 +834,9 @@ function Pages({
                   </ConfirmButton>
                 </div>
               </article>
-            ),
-          )}
+            )}
+          </ProjectBrowser>
+        )}
       </section>
     </main>
   )
@@ -817,6 +882,7 @@ function App() {
   const accept = (s) => {
     if (s.seq >= seq.current) {
       seq.current = s.seq
+      syncTurnClock(s.serverTime)
       set(s)
       modal((d) => (d && !s.orgs.some((x) => x.id === d.org) ? null : d))
     }
@@ -997,8 +1063,8 @@ function App() {
     const org = data.state.orgs.find((x) => x.id === data.result)
     notify('已导入「' + org.name + '」' + (org.bindings?.length ? '，请在接入项目时绑定目录。' : ''))
   }
-  function talk(job, actor) {
-    focusChat({ org: o.id, job, actor })
+  function talk(job, actor, instanceId) {
+    focusChat({ org: o.id, job, actor, instanceId })
     nav('chat')
   }
   const props = {
@@ -1130,8 +1196,13 @@ function App() {
               <Graph key={o.id} {...props} />
             ) : tab === 'chat' ? (
               <Dialogue
+                models={state.models}
                 mode={mode}
-                mini={{ edge, running: rows.filter((row) => row.section === 'running').length }}
+                mini={{
+                  edge,
+                  running: rows.filter((row) => row.section === 'running').length,
+                  topic: rows.find((r) => r.section === 'pending' || r.section === 'running')?.title,
+                }}
                 count={count}
                 setDock={setDock}
                 requests={state.requests}
@@ -1153,6 +1224,7 @@ function App() {
             {dialog?.type === 'prompts' ? (
               <Prompts
                 key={o.id}
+                jobs={jobs}
                 o={o}
                 projects={projects}
                 models={state.models}

@@ -4,10 +4,10 @@
 <h1 align="center">司南 · Sinan</h1>
 <p align="center"><strong>一个人，也能带一支会分工、会验收、会复盘的 AI 团队。</strong></p>
 <p align="center">
-  <a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/Sinan-0.9.2-macOS-arm64.zip"><strong>下载 macOS 版</strong></a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/Sinan-0.9.2-Windows-x64.zip"><strong>下载 Windows 版</strong></a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/sinan-0.9.2.zip"><strong>Codex 插件与源码</strong></a>
+  <a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/Sinan-0.9.3-macOS-arm64.zip"><strong>下载 macOS 版</strong></a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/Sinan-0.9.3-Windows-x64.zip"><strong>下载 Windows 版</strong></a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/sinan-0.9.3.zip"><strong>Codex 插件与源码</strong></a>
 </p>
 <p align="center">
-  <a href="#快速开始">快速开始</a>　·　<a href="docs/guide.md">使用指南</a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/tag/v0.9.2">v0.9.2 发布说明</a>　·　<a href="LICENSE">MIT</a>
+  <a href="#快速开始">快速开始</a>　·　<a href="docs/guide.md">使用指南</a>　·　<a href="https://github.com/Asher-XunZhang/sinan/releases/tag/v0.9.3">v0.9.3 发布说明</a>　·　<a href="LICENSE">MIT</a>
 </p>
 
 做一个项目，你要在几个 AI 对话里来回复制需求、代码和测试结果？用司南，可以在同一条对话里把活交给整个团队。
@@ -42,9 +42,15 @@
 
 临时叫停也能从原对话复工。假如工程师已交付，复核人只查了一半，点「复工」就能确认由谁接着查。[桌面操作与快捷键](docs/desktop.md)
 
+### 两个功能都要后端，谁先做？
+
+接口和回放能分开写时，同一个岗位可以派出两个实例。点开组织图里的编号，就能分别看进度、追问或暂停。遇到共享文件冲突，司南会拦下冲突的改动。[查看并行条件](docs/parallel-work.md)
+
 ### 上次漏掉的检查，下次有人记得
 
 工程师看到接口返回 200 就报了通过，复核人却发现线上还是旧版本。下次交付时，岗位手册可以提醒他用同一请求核对状态码和版本号。打开手册，能追查这条方法的来源、谁用过、复核是否通过。
+
+同岗实例共用一份手册，项目有各自的做法。旧任务继续使用领取时的版本。想把经验用到另一个项目，可以先检查提炼稿，指定试用范围，等独立验证通过后再启用。[方法论与版本管理](docs/role-instances.md#三层方法论)
 
 在「组织决议 → 从对话复盘」还可以一起选取 Codex 和 dsh 的会话。默认允许本组织日后检索。取消勾选，就能让新选的材料只供本次复盘。[管理会话授权](docs/guide.md#从已有对话复盘)
 
@@ -62,18 +68,18 @@
 
 | 系统 | 下载与启动 |
 | --- | --- |
-| macOS · Apple 芯片 | 解压 [macOS arm64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/Sinan-0.9.2-macOS-arm64.zip)，把「司南.app」拖到「应用程序」后打开。 |
-| Windows · x64 | 完整解压 [Windows x64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/Sinan-0.9.2-Windows-x64.zip)，保留整个文件夹，运行「司南.exe」。 |
+| macOS · Apple 芯片 | 解压 [macOS arm64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/Sinan-0.9.3-macOS-arm64.zip)，把「司南.app」拖到「应用程序」后打开。 |
+| Windows · x64 | 完整解压 [Windows x64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/Sinan-0.9.3-Windows-x64.zip)，保留整个文件夹，运行「司南.exe」。 |
 
 桌面版自带司南后台，需另行安装所用 Agent 的命令行工具。打开「司南设置 → Agent 接入」检查命令和账号。已有岗位默认使用 Codex。要切换，在「角色对话」选中岗位，点标题栏的岗位名称，修改「接入的 Agent」。
 
 桌面版默认沿用插件的本机服务、组织和任务。升级前请等任务结束。若仍在使用只支持 Codex 的旧后台，请先查看[服务切换与独立试用](docs/desktop.md#先选用哪份数据)。
 
-> v0.9.2 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
+> v0.9.3 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
 
 ### Codex 插件
 
-先安装并登录支持插件和 App Server 的 Codex。Windows 用户可直接下载 [插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.2/sinan-0.9.2.zip)，完整解压，双击 `Install-Sinan.cmd`。安装成功后会打开本机控制台。详见 [Windows 安装与升级](docs/guide.md#windows-安装)。
+先安装并登录支持插件和 App Server 的 Codex。Windows 用户可直接下载 [插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/sinan-0.9.3.zip)，完整解压，双击 `Install-Sinan.cmd`。安装成功后会打开本机控制台。详见 [Windows 安装与升级](docs/guide.md#windows-安装)。
 
 ### 命令行安装
 

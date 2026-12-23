@@ -56,6 +56,12 @@ export function openStore(home, models) {
           message: '服务中断，保留原提示词。可手动重试。',
         }
       }
+      for (const b of Object.values(o.books || {}))
+        for (const m of b.methods || [])
+          if (m.crossProject) {
+            m.crossProject = false
+            m.legacyShare = true
+          }
       migrateRules(o)
       loadTree(o)
     }
@@ -73,6 +79,8 @@ export function openStore(home, models) {
         // Only an interrupted working turn is eligible for manual recovery after unlock.
         if (j.kind === 'work' && j.status === 'running' && !j.outcome) j.recoverable = true
         j.status = 'interrupted'
+        for (const w of j.instances || [])
+          if (!w.ended) Object.assign(w, { status: 'interrupted', ended: Date.now() })
         endOrders(j)
         for (const session of j.sessions || [])
           if (session.status === 'open') session.status = 'interrupted'

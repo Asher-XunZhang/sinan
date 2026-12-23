@@ -14,10 +14,10 @@ export function summaryOf(group) {
   ].join(' · ')
 }
 
-export function ProjectThreads({ group, talk }) {
+export function ProjectThreads({ group, talk, expanded = false }) {
   if (!group) return null
   return (
-    <details className="project-threads">
+    <details className="project-threads" open={expanded || undefined}>
       <summary>
         <Folder size={15} />
         <strong>{group.name}</strong>
@@ -51,7 +51,10 @@ export function ProjectThreads({ group, talk }) {
                 {row.title}
                 <small>
                   {[
-                    live?.role,
+                    live?.role ||
+                      target?.assignment?.toTitle ||
+                      target?.steps?.findLast((s) => s.phase === 'work')?.role ||
+                      row.chat.at(-1)?.role,
                     phases[live?.phase],
                     row.executions.length > 1 && row.executions.length + ' 次执行',
                     fmt(row.at),
@@ -102,6 +105,73 @@ export function ProjectScope({ groups, value, onChange }) {
           <small>{summaryOf(g)}</small>
         </button>
       ))}
+    </div>
+  )
+}
+
+export function ProjectBrowser({ projects, groups, children }) {
+  const [q, search] = React.useState('')
+  const [choice, pick] = React.useState(null)
+  const offsets = React.useRef(new Map())
+  const pane = React.useRef(null)
+  const byId = new Map(groups.map((g) => [g.id, g]))
+  const rank = (g) => (g?.decision ? 0 : g?.blocked ? 1 : 2)
+  const rows = projects
+    .map((p) => {
+      const g = byId.get(p.id)
+      return { p, g, at: Math.max(p.created || 0, ...(g?.entries.map((e) => e.row.at || 0) || [])) }
+    })
+    .filter(({ p, g }) =>
+      [p.name, p.directory, p.goal, ...(g?.entries.map((e) => e.row.title) || [])].some((t) =>
+        t?.toLowerCase().includes(q.trim().toLowerCase()),
+      ),
+    )
+    .sort((a, b) => rank(a.g) - rank(b.g) || b.at - a.at)
+  const id = rows.find(({ p }) => p.id === choice)?.p.id || rows[0]?.p.id
+  React.useLayoutEffect(() => {
+    if (pane.current) pane.current.scrollTop = offsets.current.get(id) || 0
+  }, [id])
+  React.useEffect(() => {
+    if (id && !choice) pick(id)
+  }, [id, choice])
+  if (!projects.length) return null
+  return (
+    <div className="projects-browser">
+      <div className="project-index">
+        <input
+          type="search"
+          aria-label="搜索项目"
+          placeholder="搜索项目、目录或任务"
+          value={q}
+          onChange={(e) => search(e.target.value)}
+        />
+        <div className="project-options" role="group" aria-label="项目列表">
+          {rows.map(({ p, g, at }) => (
+            <button key={p.id} aria-pressed={p.id === id} onClick={() => pick(p.id)}>
+              <strong>{p.name}</strong>
+              <small>{g ? summaryOf(g) : '暂无会话'}</small>
+              {!!at && <small>{fmt(at)}</small>}
+            </button>
+          ))}
+          {!rows.length && (
+            <p>
+              没有匹配的项目。
+              <button className="textlink" onClick={() => search('')}>
+                清除搜索
+              </button>
+            </p>
+          )}
+        </div>
+      </div>
+      {id && (
+        <div
+          ref={pane}
+          className="project-detail"
+          onScroll={(e) => offsets.current.set(id, e.currentTarget.scrollTop)}
+        >
+          {children(projects.find((p) => p.id === id))}
+        </div>
+      )}
     </div>
   )
 }

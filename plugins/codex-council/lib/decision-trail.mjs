@@ -1,3 +1,4 @@
+import { timelinePage, auditJobs, timelineSummary } from './timeline.mjs'
 import { changesOrganization, decisionFacts, voteLabel } from './decision.mjs'
 import { rootId } from './lineage.mjs'
 
@@ -169,12 +170,12 @@ export function decisionContext(s, o, job) {
 
 // The conversation fixes the organization. Models can page public decisions,
 // never arbitrary state, project files, other conversations or proposal payloads.
-export function decisionAccess(store, org) {
+export function decisionAccess(store, org, auditScope, auditId) {
   const tool = {
     type: 'function',
     name: 'sinan_read_decisions',
     description:
-      '只读本组织的决议、投票与复盘依据。job 填准确任务编号，查全组织时留空。query 填关键词或留空。offset 从 0 开始。',
+      '只读本组织的决议、投票与复盘依据。job 填准确任务编号，查全组织时留空。query 填关键词或留空。offset 从 0 开始。query 为 @timeline 时按 job 分页读取分支时间线。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -209,6 +210,18 @@ export function decisionAccess(store, org) {
         return result('请核对检索参数。', false)
       const job = id && state.jobs.find((j) => j.id === id && j.org === org)
       if (id && !job) return result('本组织找不到该任务。', false)
+      if (query.trim() === '@timeline') {
+        if (job?.kind === 'audit' && (!auditScope || job.id === auditId)) {
+          const list = auditJobs(state.jobs, job).filter((x) => !auditScope || auditScope.includes(x.id))
+          return result({
+            可查任务: list.slice(offset, offset + 10).map((x) => timelineSummary(x)),
+            下一页: offset + 10 < list.length ? offset + 10 : null,
+          })
+        }
+        if (job?.kind !== 'work' || (auditScope && !auditScope.includes(id)))
+          return result('该任务不在可查范围。', false)
+        return result(timelinePage(job, offset))
+      }
       const keyword = query.trim().toLowerCase()
       const events = decisionTrail(state, o, job)
         .events.map((e) => publicDecision(e, o))

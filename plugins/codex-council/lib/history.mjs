@@ -10,7 +10,7 @@ export function listThreads({ agent = 'codex', ...params }) {
 }
 export async function roleHistory(s, a) {
   const { j } = recipient(s, a)
-  const session = j?.sessions?.find((x) => x.actor === a.actor)
+  const session = j?.sessions?.find((x) => x.actor === a.actor && x.instanceId === a.instanceId)
   check(session?.threadId && !j.study, '该角色没有可读取的持久会话。')
   return runtime(session).read(async (reader) => {
     const result = await reader.owned(
