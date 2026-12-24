@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { trialEvidence } from './lib/delivery-trials.mjs'
 import { capabilityId } from './lib/capabilities.mjs'
 import { withUploads, cleanUploads } from './lib/uploads.mjs'
 import { workspace } from './lib/workspace.mjs'
@@ -37,7 +38,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.9.3'
+const version = '0.10.0'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -69,6 +70,7 @@ async function serve() {
       ...s,
       orgs: s.orgs.map(({ capabilityArchive, ...o }) => ({
         ...o,
+        ...(o.deliveryTrials?.length && { deliveryTrials: trialEvidence(s, o) }),
         capabilityVersions: Object.fromEntries(o.roles.map((r) => [r.id, capabilityId(o, r)])),
       })),
       jobs,
@@ -104,6 +106,8 @@ async function serve() {
       if (req.headers['x-council'] !== '1') return send(403, { error: '请从司南控制台访问。' })
       if (req.method === 'GET' && req.url === '/api/status')
         return send(200, { service: 'codex-council', pid: process.pid, version, url, agents: tools })
+      if (req.method === 'GET' && /^\/api\/trace\/[\w-]{1,80}$/.test(req.url))
+        return send(200, db.trace(req.url.slice('/api/trace/'.length)))
       if (req.method === 'GET' && req.url === '/api/state') {
         const tag = '"' + db.read().seq + '"'
         if (req.headers['if-none-match'] === tag) {
@@ -423,13 +427,25 @@ async function main() {
       ),
     )
   }
+  if (cmd === 'trace') {
+    const id = process.argv[3] || ''
+    check(/^[\w-]{1,80}$/.test(id), '请指定任务 ID。')
+    return console.log(JSON.stringify(await call('trace/' + id), null, 2))
+  }
+  if (cmd === 'export-legacy') {
+    const { exportLegacy } = await import('./lib/persistence.mjs')
+    check(!!process.argv[3], '请指定一个尚不存在的导出文件。')
+    return exportLegacy(home, process.argv[3])
+  }
   if (cmd === 'status') return console.log(JSON.stringify(await call('state'), null, 2))
   if (cmd === 'act') {
     const input = JSON.parse(process.argv[3] || readFileSync(0, 'utf8'))
     const { result, state } = await call('action', input)
     return console.log(JSON.stringify({ result, seq: state.seq }))
   }
-  throw Error('node council.mjs start | serve | brief | status | act | stop | login-on | login-off')
+  throw Error(
+    'node council.mjs start | serve | brief | status | trace JOB | export-legacy FILE | act | stop | login-on | login-off',
+  )
 }
 main().catch((e) => {
   console.error(e.message)

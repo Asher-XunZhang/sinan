@@ -1,0 +1,407 @@
+// Trials choose among existing paths; they never create project membership or grant access.
+import { scheduleEvidence } from './schedule-evidence.mjs'
+import { waitEvidence } from './timeline.mjs'
+import { taskUsage } from './task-usage.mjs'
+import { comparable } from './comparable.mjs'
+import { teamCandidates } from './relations.mjs'
+import { uid } from './templates.mjs'
+import { createHash } from 'node:crypto'
+import { contextKey } from './collaboration.mjs'
+import { inScope } from './relations.mjs'
+const requireValue = (ok, msg) => {
+  if (!ok) throw Error(msg)
+}
+const string = (s, n = 300) => typeof s === 'string' && s.trim() && s.length <= n && !s.includes('\0')
+export function trialContext(j) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        j.contextKey,
+        j.harness?.digest,
+        j.snapshot.map((r) => [r.id, r.instanceLimit ?? 2]),
+      ]),
+    )
+    .digest('hex')
+}
+function fingerprint(o, p) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        contextKey(o, p, {
+          networkAccess: p.networkAccess,
+          ask: p.ask,
+          review: p.review,
+          manager: p.manager ?? null,
+          write: p.write,
+          links: o.links.filter((l) => inScope(l, p)),
+        }),
+        o.roles.map((r) => [r.id, r.instanceLimit ?? 2]),
+      ]),
+    )
+    .digest('hex')
+}
+export function currentTrial(o, p) {
+  const t = o.deliveryTrials?.find((x) => x.project === p?.id)
+  if (
+    !t ||
+    !p ||
+    p.org !== o.id ||
+    p.manager ||
+    p.owner !== 'auto' ||
+    p.paused ||
+    !['testing', 'adopted'].includes(t.state) ||
+    (t.state === 'testing' && t.used >= t.limit) ||
+    t.scope !== fingerprint(o, p) ||
+    (t.mode === 'direct'
+      ? !o.roles.some((r) => r.id === t.lead && r.parent && r.id !== p.review)
+      : !teamCandidates(o, p, t.lead).length)
+  )
+    return
+  return t
+}
+// Estimate the last-finishing chain from recorded branch receipts, not a hypothetical speedup.
+function timing(j) {
+  const steps = (j.steps || []).filter((s) => s.branch && s.at && !s.advisory)
+  const end = new Map()
+  for (const s of steps) {
+    let branch = s.branch
+    while (branch) {
+      end.set(branch, Math.max(end.get(branch) || 0, s.at))
+      branch = branch.includes('.') ? branch.slice(0, branch.lastIndexOf('.')) : ''
+    }
+  }
+  const last = (rows) => rows.filter((k) => end.has(k)).sort((a, b) => end.get(b) - end.get(a))[0]
+  const chain = new Set()
+  function visit(branch) {
+    if (!branch || chain.has(branch)) return
+    chain.add(branch)
+    const dep = j.dependencyWaits?.find((w) => w.branch === branch && w.end)
+    visit(last(dep?.upstreamBranches || []))
+    visit(
+      last(
+        [...end.keys()].filter(
+          (k) => k.startsWith(branch + '.') && !k.slice(branch.length + 1).includes('.'),
+        ),
+      ),
+    )
+  }
+  visit('1')
+  const intervals = []
+  for (const step of steps)
+    if (chain.has(step.branch) && step.waits?.length && step.startedAt)
+      intervals.push([step.waits[0].at, step.startedAt])
+  for (const w of j.instances || [])
+    if (chain.has(w.branch)) for (const q of w.capacityWaits || []) if (q.end) intervals.push([q.at, q.end])
+  let until = 0,
+    wait = 0
+  for (const [start, finish] of intervals.sort((a, b) => a[0] - b[0])) {
+    wait += Math.max(0, finish - Math.max(start, until))
+    until = Math.max(finish, until)
+  }
+  return { lastBranches: [...chain], chainWaitMs: chain.size && j.trialContext ? wait : undefined }
+}
+export function metrics(j) {
+  const usage = taskUsage(j)
+  const c = j.cooperation,
+    step = j.steps?.findLast((x) => x.phase === 'report')
+  const orders = (j.dialogue || []).filter(
+    (m) => m.kind === 'order' && !m.relay && !m.issuer && !m.notice && !m.parentMessage,
+  )
+  return {
+    ...timing(j),
+    job: j.id,
+    status: j.status,
+    lead: j.assignment?.to || j.owner,
+    recordedOrders: new Set(orders.map((m) => m.group || m.id)).size,
+    elapsedSeconds: j.ended > j.created ? (j.ended - j.created) / 1000 : undefined,
+    seconds: step?.at > j.started ? (step.at - j.started) / 1000 : c?.seconds,
+    tokens: usage.partial ? undefined : usage.total || c?.tokens,
+    calls: usage.count,
+    rework: c?.rework,
+    verified: c?.verified,
+    reviewGaps: (!c?.verified && j.steps?.some((r) => r.phase === 'review' && r.checks?.gaps)) || undefined,
+    missed: c?.missed,
+    dispatchConflicts: j.conflicts?.length || 0,
+    longestDependencyMs: Math.max(
+      0,
+      ...(j.dependencyWaits || []).filter((w) => w.end).map((w) => w.end - w.at),
+    ),
+    context: j.trialContext,
+    waitMs: j.instances?.reduce(
+      (n, w) => n + (w.capacityWaits || []).reduce((a, b) => a + Math.max(0, (b.end ?? b.at) - b.at), 0),
+      0,
+    ),
+    feedback: j.routingFeedback?.kind,
+    review: j.review,
+    write: j.write,
+  }
+}
+const eligible = (o, p, j) =>
+  j.org === o.id &&
+  j.kind === 'work' &&
+  j.project === p.id &&
+  j.directory === p.directory &&
+  j.review === p.review &&
+  j.write === p.write
+// Only bounded, project-matched observations. Current candidates express
+// today's authority, never grant it and never retroactively infer it.
+export function schedulingReview(s, o, jobs) {
+  const projects = new Map(),
+    rows = []
+  for (const j of jobs) {
+    if (!j.ended || !['done', 'blocked'].includes(j.status)) continue
+    const p = s.projects.find((x) => x.id === j.project && x.org === o.id)
+    if (!p || !eligible(o, p, j)) continue
+    const work = (j.steps || []).filter((x) => x.phase === 'work' && !x.advisory)
+    if (!work.length) continue
+    const dispatched = [...new Set(work.map((x) => x.assignedBy).filter(Boolean))]
+    const contributors = [...new Set(work.map((x) => x.actor).filter(Boolean))]
+    const reviews = j.steps.filter((x) => x.phase === 'review' && !x.advisory)
+    const reviewers = [...new Set(reviews.map((x) => x.actor).filter(Boolean))]
+    const m = metrics(j)
+    const usage = taskUsage(j, s.jobs)
+    rows.push({
+      任务: j.id,
+      项目: p.id,
+      结果: j.status,
+      调度: dispatched,
+      实施: contributors,
+      复核: reviewers,
+      兼任调度与复核: dispatched.filter((x) => reviewers.includes(x)),
+      复核次数: reviews.length,
+      复核并发上限: reviewers.map((id) => [
+        id,
+        j.snapshot?.find((r) => r.id === id)?.instanceLimit ??
+          j.instances?.find((w) => w.actor === id)?.limit,
+      ]),
+      实施并行毫秒: scheduleEvidence(j)?.execution?.parallelMs,
+      复核并行毫秒: scheduleEvidence(j, 'review')?.execution?.parallelMs,
+      各原因等待并集毫秒: waitEvidence(j),
+      开工到汇报秒: m.seconds,
+      已记录指令: m.recordedOrders,
+      返工: m.rework,
+      已验证: m.verified,
+      委托用量: usage.partial ? undefined : usage.total || undefined,
+      反馈: m.feedback,
+    })
+    if (!projects.has(p.id))
+      projects.set(p.id, {
+        项目: p.id,
+        当前自动分工: p.owner === 'auto' && !p.manager && !p.paused,
+        可调度范围: o.roles
+          .filter((r) => r.parent && r.id !== p.review)
+          .flatMap((r) => {
+            const team = teamCandidates(o, p, r.id)
+            return team.length ? [[r.id, team.map((x) => x.id)]] : []
+          }),
+      })
+    if (rows.length === 6) break
+  }
+  return rows.length ? { 授权: [...projects.values()], 实际分工: rows } : undefined
+}
+export function observations(s, o, t) {
+  const p = s.projects.find((p) => p.org === o.id && p.id === t.project)
+  if (!p) return { baseline: [], results: [] }
+  const jobs = s.jobs.filter((j) => eligible(o, p, j) && j.ended)
+  const baseline = jobs.filter((j) => t.baseline.includes(j.id))
+  return {
+    baseline: baseline.map(metrics),
+    results: jobs
+      .filter((j) => j.deliveryTrial?.id === t.id)
+      .map((j) => ({
+        ...metrics(j),
+        matches: comparable(baseline, j)
+          .filter((b) => j.trialContext && j.trialContext === b.trialContext)
+          .map((b) => b.id),
+      })),
+  }
+}
+export function compareGroup(rows) {
+  const graded = rows.filter((r) => typeof r.rework === 'boolean' && ['done', 'blocked'].includes(r.status))
+  const reviewed = rows.filter((x) => x.verified)
+  return {
+    measured: graded.length,
+    firstPass: graded.filter((x) => x.status === 'done' && x.verified && !x.rework).length,
+    reworked: graded.filter((r) => r.rework).length,
+    reviewed: reviewed.length,
+    reportedMisses: reviewed.filter((r) => r.feedback === 'miss').length,
+    reportedDuplicates: rows.filter((r) => r.feedback === 'duplicate').length,
+  }
+}
+export function trialEvidence(s, o) {
+  return (o.deliveryTrials || []).map((t) => {
+    const p = s.projects.find((x) => x.id === t.project && x.org === o.id)
+    const { baseline, results } = observations(s, o, t)
+    return {
+      ...t,
+      active: !!currentTrial(o, p),
+      adoptionBlock:
+        t.state === 'testing'
+          ? !p || t.scope !== fingerprint(o, p)
+            ? '配置或授权已变化'
+            : adoptionBlock(t, baseline, results)
+          : undefined,
+      comparison: [compareGroup(baseline), compareGroup(results)],
+      baselineMetrics: baseline,
+      results,
+    }
+  })
+}
+function adoptionBlock(trial, baseline, results) {
+  const complete = (x) => x.status === 'done' && x.tokens > 0 && x.seconds > 0
+  if (results.length !== trial.limit) return '试验仍缺少已结束的样本，无法核对完整基线。'
+  for (const x of results) {
+    if (!complete(x)) return '试验任务未完成或用量、耗时不完整，不能与基线比较。'
+    if (!x.verified)
+      return x.reviewGaps ? '独立验证记录仍有未覆盖项，暂不采纳。' : '缺少完整独立验证，暂不采纳。'
+    if (x.missed || ['miss', 'route', 'duplicate', 'mistaken', 'unnecessary'].includes(x.feedback))
+      return '出现遗漏指令或负面反馈，需重新独立验证。'
+    if (!baseline.some((b) => complete(b) && x.matches.includes(b.job)))
+      return '缺少同配置可比基线，暂不采纳。'
+  }
+}
+export function verifyAdoption(s, o, trial) {
+  const { baseline, results } = observations(s, o, trial)
+  const issue = adoptionBlock(trial, baseline, results)
+  requireValue(!issue, issue)
+  return createHash('sha256')
+    .update(JSON.stringify([baseline, results]))
+    .digest('hex')
+}
+export function checkTrialCommit(s, o, trial) {
+  if (!trial) return
+  const current = o.deliveryTrials?.find((t) => t.project === trial.project)
+  const p = s.projects.find((p) => p.id === trial.project && p.org === o.id)
+  if (trial.state !== 'stopped')
+    requireValue(p && trial.scope === fingerprint(o, p), '试验授权或配置已变化，请重新评估。')
+  if (trial.state === 'adopted')
+    requireValue(
+      current?.id === trial.id && trial.evidence === verifyAdoption(s, o, trial),
+      '试验结果已变化，请重新审议。',
+    )
+  if (trial.state === 'stopped' && current?.id === trial.id) trial.used = current.used
+}
+export const trialGuide =
+  '区分专业判断、项目调度与实际派工。根据职责而非头衔评估由不同岗位主持、技术指导、专业签收和调度的收益。检查接口约定、复核等待、交接、成本和实际并行。遇到重复派工或排队，可优先小范围试验不同分工，不要只考虑增减员。trials 默认 []。adoptionBlock 非空时无法采纳，结合原因选择保持观察或停止，不能绕过未覆盖的验收。reviewGaps 表示已有复核但记录了未覆盖项。在未绑定负责人且 owner=auto 的项目，如有具体依据可提一个项目分工试验。start 时 project 填项目 id，mode=direct 表示 lead 岗位单实例交付，mode=team 表示 lead 是已有下属或获派工授权的协调岗位 id，guide 可选只读指导人 id（无需则空串），signers 是需单独签收的专业岗位 id 数组，不含协调人。优先比较最少必要协作，包括单实例加独立复核、复用成熟指导、回收无收益的实例。Agent 内部探索不增加岗位或独立复核资格。团队调度者须能调度所需人员。试验本身不授予派工权，不改变固定指派。纳入工作之前定义假设 hypothesis、验收比较标准 criteria、撤回条件 rollback、限量 limit。baseline 填同项目可比任务 id 列表，暂无填 []。结合试验数据、同类任务难度、质量、等待和单次交付总成本重新审议，证据充分才 adopt，恶化可 stop，二者复用原 id 填 trial，无需变更不填。只改试验时 keep=false，roster 原样返回。若试验先要扩大授权或改变职责、模型及名额，请先单独审议调整，积累新配置基线。分工试验不得改写组织硬规则，若不兼容，先由规则维护人处理。优先核对强制条件、独立验收和漏检，再比较耗时、成本与用户介入。elapsedSeconds 包含排队和复盘，seconds 为开工到汇报。chainWaitMs 仅估算最后完成的分支链上可观测的排队，已合并重叠区间。recordedOrders 仅含任务内留存的用户指令，不等同纠偏或人工耗时。reportedDuplicates、reportedMisses 仅为收到反馈的任务数，未反馈不证明未发生。缺失数据不得按零计算。使用 longestDependencyMs 查看单个分支最长前置等待，waitMs 是实例排队总量，两者不可相加。missed 是遗漏指令数，feedback=miss 指复核漏检。核对 missed、rework、dispatchConflicts，不能将冲突计作已证实的重复派工。'
+export function prepareTrial(s, o, plan, roles, links, ids, changes) {
+  if (!plan.trials?.length) return
+  requireValue(Array.isArray(plan.trials) && plan.trials.length === 1, '每次审议一个项目试验。')
+  const [a] = plan.trials,
+    p = s.projects.find((x) => x.org === o.id && x.id === a.project)
+  requireValue(p && !p.manager && p.owner === 'auto', '试验项目无效或已有固定分工。')
+  const old = o.deliveryTrials?.find((t) => t.project === p.id),
+    scope = fingerprint({ ...o, roles, links }, p)
+  if (a.action === 'stop' || a.action === 'adopt') {
+    requireValue(old && old.id === a.trial && old.state !== 'stopped', '试验已变化。')
+    let evidence
+    if (a.action === 'adopt') {
+      requireValue(old.scope === scope && old.state === 'testing', '试验配置已变化，请重新评估。')
+      evidence = verifyAdoption(s, o, old)
+    }
+    changes.push((a.action === 'stop' ? '停止' : '采纳') + '分工试验 · ' + p.name)
+    return { ...old, evidence, state: a.action === 'stop' ? 'stopped' : 'adopted', reason: plan.reason }
+  }
+  requireValue(
+    a.action === 'start' &&
+      (!old || old.state === 'stopped' || (old.state === 'testing' && old.used >= old.limit)),
+    '项目已有生效的分工方案。',
+  )
+  requireValue(scope === fingerprint(o, p), '请先单独调整组织或授权并核实生效，再试验分工。')
+  const mode = a.mode ?? 'team'
+  requireValue(['team', 'direct'].includes(mode), '试验模式无效。')
+  const lead = ids.get(a.lead),
+    guide = a.guide ? ids.get(a.guide) : null,
+    signers = a.signers?.map((x) => ids.get(x)) || []
+  const person = (id) => roles.some((r) => r.id === id && r.parent) && id !== p.review
+  requireValue(
+    person(lead) &&
+      (mode === 'direct' || teamCandidates({ ...o, roles, links }, p, lead).length) &&
+      (!a.guide || (person(guide) && guide !== lead)) &&
+      signers.length <= 4 &&
+      signers.every((id) => person(id) && id !== lead) &&
+      new Set(signers).size === signers.length,
+    '试验中的调度、指导或专业签收岗位无效。',
+  )
+  requireValue(
+    Number.isInteger(a.limit) &&
+      a.limit > 0 &&
+      a.limit <= 20 &&
+      [a.hypothesis, a.criteria, a.rollback].every((v) => string(v)),
+    '试验缺少限量、依据或回退说明。',
+  )
+  const baseline = [...new Set(a.baseline || [])]
+  requireValue(
+    baseline.length <= 20 &&
+      baseline.every((id) =>
+        s.jobs.some(
+          (j) => eligible(o, p, j) && j.id === id && j.ended && ['done', 'blocked'].includes(j.status),
+        ),
+      ),
+    '试验基线不属于当前项目或执行范围。',
+  )
+  changes.push(
+    '试行项目分工 · ' +
+      p.name +
+      ' · ' +
+      roles.find((r) => r.id === lead).title +
+      (mode === 'direct' ? '单实例交付 · ' : '调度 · ') +
+      a.limit +
+      ' 次',
+  )
+  return {
+    id: uid(),
+    project: p.id,
+    scope,
+    mode,
+    state: 'testing',
+    used: 0,
+    limit: a.limit,
+    lead,
+    guide,
+    signers,
+    baseline,
+    hypothesis: a.hypothesis,
+    criteria: a.criteria,
+    rollback: a.rollback,
+  }
+}
+// Reserve atomically with the actual start. Failed and interrupted attempts count toward the cap.
+export function startTrial(s, j) {
+  const o = s.orgs.find((x) => x.id === j.org),
+    p = s.projects.find((x) => x.id === j.project),
+    t = currentTrial(o, p)
+  if (!t || j.resumeOf || j.restart || j.deliveryTrial || !eligible(o, p, j) || j.review === t.lead) return
+  const team = t.mode !== 'direct'
+  if (
+    j.assignment
+      ? j.assignment.team !== team ||
+        j.assignment.from !== o.roles.find((x) => !x.parent)?.id ||
+        j.assignment.to !== t.lead
+      : j.owner !== 'auto'
+  )
+    return
+  const lead = o.roles.find((x) => x.id === t.lead)
+  // Only comparable repeat work or the project's default goal can use a trial automatically.
+  if (
+    j.goal !== p.goal &&
+    !comparable(
+      s.jobs.filter((x) => t.baseline.includes(x.id)),
+      j,
+    ).length
+  )
+    return
+  if (!j.assignment) {
+    const root = o.roles.find((r) => !r.parent)
+    j.assignment = {
+      team,
+      from: root.id,
+      fromTitle: root.title,
+      to: lead.id,
+      toTitle: lead.title,
+      reason: t.hypothesis,
+    }
+    j.owner = lead.id
+  }
+  t.used++
+  j.deliveryTrial = structuredClone(t)
+}

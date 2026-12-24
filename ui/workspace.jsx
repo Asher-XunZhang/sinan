@@ -24,6 +24,7 @@ import { Restart } from './restart'
 import { AttachmentScope } from './attachment'
 import { Reply } from './reply'
 import './workspace.css'
+import { preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
 
 export function Assignment({ choice, job }) {
   return (
@@ -44,9 +45,10 @@ const views = [
   ['terminal', '终端', SquareTerminal],
 ]
 
-function status(job, pending) {
+function status(job, pending, prep) {
   if (!job) return '工作区'
   if (pending) return '待确认'
+  if (prep) return prep.label
   if (job.waitingReason) return job.waitingReason
   if (job.status === 'running' && job.outcome) return '复盘中'
   if (job.status === 'running' && job.live?.length === 1) {
@@ -66,7 +68,7 @@ function status(job, pending) {
   return statuses[job.status] || job.status
 }
 
-export function WorkspaceButton({ trigger, current, pending, panel, setPanel, closePanel }) {
+export function WorkspaceButton({ trigger, current, pending, panel, setPanel, closePanel, prep }) {
   const label = panel ? '切换工作区' : '展开工作区'
   return (
     <button
@@ -78,7 +80,9 @@ export function WorkspaceButton({ trigger, current, pending, panel, setPanel, cl
       title={[label, current?.projectName, current?.goal].filter(Boolean).join(' · ')}
       onClick={() => (panel ? closePanel() : setPanel({ tab: 'task', big: false }))}
     >
-      <span data-status={pending ? 'pending' : current?.status}>{status(current, pending)}</span>
+      <span data-status={pending ? 'pending' : prep?.status || current?.status}>
+        {status(current, pending, prep)}
+      </span>
       <PanelRight />
     </button>
   )
@@ -233,11 +237,14 @@ function Task({
 }) {
   if (!current) return <p className="ws-empty">当前对话还没有任务。交办工作后，可在这里跟进任务。</p>
   const earlier = [...linked.values()].reverse().filter((j) => j !== current)
+  const prep = preparationFor(jobs, current)
   const report = current.steps.findLast((x) => x.phase === 'report')?.summary
   return (
     <div className="ws-task">
       <div className="ws-row">
-        <strong data-status={pending ? 'pending' : current.status}>{status(current, pending)}</strong>
+        <strong data-status={pending ? 'pending' : prep?.status || current.status}>
+          {status(current, pending, prep)}
+        </strong>
         <small title={current.id}>
           {current.projectName || '组织复盘'} · {current.id.slice(0, 8)}
         </small>
@@ -305,19 +312,35 @@ function Task({
           </p>
         ))}
       {current.kind === 'work' &&
+        !prep?.waiting &&
+        !current.prerequisite?.next &&
         ['failed', 'blocked'].includes(current.status) &&
         !jobs.some((t) => t.resumeOf === current.id) && (
           <button className="btn" onClick={() => act({ type: 'resumeWork', id: current.id }, '已安排续接')}>
             从此处继续
           </button>
         )}
-      {current.assignment && <Assignment choice={current.assignment} />}
+      {prep && (
+        <div className="ws-note">
+          <p>{prep.detail}</p>
+          <button
+            className="textlink"
+            onClick={() => {
+              closePanel()
+              select(prep.audit.id, prep.audit.administrator)
+            }}
+          >
+            查看组织调整记录
+          </button>
+        </div>
+      )}
+      {!prep && current.assignment && <Assignment choice={current.assignment} />}
       <RoleTree {...{ linked, actor, roles, choose, treeOpen, expandTree }} />
       <AttachmentScope org={org} job={current.id}>
-        {(current.message || report) && (
+        {!prep && (current.message || report) && (
           <details className="ws-report" open={current.status === 'blocked'}>
             <summary>{current.status === 'blocked' ? '阻塞原因' : '查看结果'}</summary>
-            <Reply>{current.message || report}</Reply>
+            <Reply>{current.prerequisite?.error || current.message || report}</Reply>
           </details>
         )}
         <ol className="ws-steps" aria-label="执行进度">
@@ -341,7 +364,7 @@ function Task({
             >
               <span>
                 <small>
-                  {fmt(j.created)} · {status(j)}
+                  {fmt(j.created)} · {status(j, false, preparationFor(jobs, j))}
                 </small>
                 {titles.get(j.id) || j.goal}
               </span>

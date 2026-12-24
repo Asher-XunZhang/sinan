@@ -10,9 +10,13 @@ export function status(w, j) {
         ? '复核中'
         : '执行中'
   return (
-    { queued: '等待中', pausing: '本步后暂停', paused: '已暂停', stopping: '停止中', running: '衔接中' }[
-      w.status
-    ] ||
+    {
+      queued: '等待中',
+      pausing: w.interrupting ? '暂停中' : '本步后暂停',
+      paused: '已暂停',
+      stopping: '停止中',
+      running: '衔接中',
+    }[w.status] ||
     statuses[w.status] ||
     w.status
   )
@@ -55,11 +59,19 @@ export function WorkerGroup({ r, workers, talk }) {
 export function InstanceBar({ items, id, pick, act, online, models }) {
   const current = items.find(({ row }) => row.id === id)
   const row = current?.row
+  const activeWork = current?.job.live?.find((t) => t.instanceId === id && t.phase === 'work')
   const [waiting, set] = React.useState(false)
   async function control(operation, model) {
     set(true)
     try {
-      await act({ type: 'instanceControl', job: current.job.id, instanceId: id, operation, model })
+      await act({
+        type: 'instanceControl',
+        job: current.job.id,
+        instanceId: id,
+        operation,
+        model,
+        ...(operation === 'interrupt' && { turnId: activeWork?.turnId }),
+      })
     } finally {
       set(false)
     }
@@ -102,13 +114,19 @@ export function InstanceBar({ items, id, pick, act, online, models }) {
                   ))}
                 </select>
               )}
-              {['paused', 'pausing'].includes(row.status) ? (
+              {row.status === 'pausing' && row.interrupting ? (
+                <span role="status">暂停中</span>
+              ) : ['paused', 'pausing'].includes(row.status) ? (
                 <button disabled={waiting || !online} onClick={() => control('resume')}>
                   继续实例
                 </button>
               ) : (
-                <button disabled={waiting || !online} onClick={() => control('pause')}>
-                  {row.status === 'queued' ? '暂停实例' : '本步后暂停'}
+                <button
+                  disabled={waiting || !online}
+                  title={activeWork ? '中断当前实施轮次，保留工作目录，确认暂停后可继续' : undefined}
+                  onClick={() => control(activeWork ? 'interrupt' : 'pause')}
+                >
+                  {row.status === 'queued' ? '暂停实例' : activeWork ? '立即暂停' : '本步后暂停'}
                 </button>
               )}
               <button

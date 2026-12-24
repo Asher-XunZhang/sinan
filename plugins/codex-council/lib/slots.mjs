@@ -4,12 +4,22 @@
 export function slots(limit = 4) {
   const running = new Set(),
     queue = []
+  // Automatic review gets a separate read-only session but still consumes
+  // a seat in the same role quota and the global model budget.
+  // A blind criteria check has no project access or shared thread. It may
+  // overlap another actor, including a review by the same role, within quota.
+  const separate = (a, b) =>
+    (a.actor !== b.actor && (a.mode === 'criteria' || b.mode === 'criteria')) ||
+    (a.job !== b.job && (a.mode === 'audit') !== (b.mode === 'audit'))
+  const isolated = (a) => a.mode === 'control' || a.mode === 'criteria'
   const conflicts = (a, b) =>
-    a.actor === b.actor ||
+    (a.actor === b.actor && !separate(a, b)) ||
     (a.job === b.job &&
-      a.mode !== 'control' &&
-      b.mode !== 'control' &&
-      !(a.mode === 'branch' && b.mode === 'branch') &&
+      !isolated(a) &&
+      !isolated(b) &&
+      // A read-only fork sees a stable publication, even while another
+      // private writer is working. Integrated readers and writers still queue.
+      !(['branch', 'snapshot'].includes(a.mode) && ['branch', 'snapshot'].includes(b.mode)) &&
       (a.write || b.write))
   function pump() {
     for (const r of [...queue]) {
@@ -21,12 +31,16 @@ export function slots(limit = 4) {
       const peers = current.filter((x) => x.role === r.role)
       if (
         peers.length &&
-        (peers.length >= r.limit || peers.some((x) => x.actor === x.role || r.actor === r.role))
+        (peers.length >= r.limit ||
+          peers.some(
+            (x) =>
+              peers.length >= x.limit || (!separate(x, r) && (x.actor === x.role || r.actor === r.role)),
+          ))
       ) {
         r.wait?.('actor')
         continue
       }
-      const blocker = current.find((x) => x.actor === r.actor) || current.find((x) => conflicts(x, r))
+      const blocker = current.find((x) => conflicts(x, r))
       if (blocker) {
         r.wait?.(blocker.actor === r.actor ? 'actor' : 'directory')
         continue

@@ -186,7 +186,8 @@ export function recordCollaboration(j) {
       x.actor,
       x.intake
         ? [j.assignment?.to, !!j.assignment?.team]
-        : x.assignments?.map((a) => [a.role, a.after]) || x.delegateTo,
+        : x.assignments?.map((a) => [a.role, a.after, ...(a.needs?.length ? [a.needs] : [])]) ||
+          x.delegateTo,
     ])
   j.cooperation = {
     delivered,
@@ -351,7 +352,23 @@ export function mayCombine(jobs, j, actor, reviewer) {
 
 export function evidence(value, fields) {
   if (!value || typeof value !== 'object') return
-  return Object.fromEntries(fields.map((k) => [k, short(value[k], 320)]))
+  // Preserve runnable evidence. Never pass a silently clipped command to a reviewer.
+  const details = {}
+  for (const k of fields) {
+    const text = typeof value[k] === 'string' ? value[k].trim() : ''
+    const limit = k === 'mode' ? 32 : 4096
+    if (text.length <= limit) details[k] = text
+    else (details.omitted ??= []).push(k)
+  }
+  if (details.omitted)
+    details.gaps = [
+      details.gaps,
+      '以下证据超过单项长度限制，未附原文，请核对项目内的验证记录或补充简洁证据。' +
+        details.omitted.join('、'),
+    ]
+      .filter(Boolean)
+      .join(' ')
+  return details
 }
 
 // Freeze the comparison before the first answer. No labels, answers or feedback

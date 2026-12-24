@@ -25,12 +25,13 @@ export function ProjectThreads({ group, talk, expanded = false }) {
         <ChevronRight size={15} />
       </summary>
       <div>
-        {group.entries.map(({ row, state, target }) => {
-          const live = target?.live?.[0]
+        {group.entries.map(({ row, state, target, preparation }) => {
+          const live = preparation?.waiting ? preparation.audit.live?.[0] : target?.live?.[0]
           const status =
             state === 'decision'
               ? labels.decision
-              : target?.waitingReason ||
+              : preparation?.label ||
+                target?.waitingReason ||
                 (['stopping', 'interrupted', 'failed'].includes(target?.status)
                   ? statuses[target.status]
                   : labels[state]) ||

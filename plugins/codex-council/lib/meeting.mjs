@@ -1,10 +1,11 @@
+import { meterFor } from './task-usage.mjs'
 import { rulesContext } from './org-rules.mjs'
-import { streamStep } from './replies.mjs'
+import { auxiliaryTurn } from './replies.mjs'
 import { taskSessions } from './sessions.mjs'
 import { item, check } from './domain.mjs'
 import { arbitrate } from './arbitration.mjs'
 import { commandText } from './team.mjs'
-import { post } from './dialogue.mjs'
+import { post, routed } from './dialogue.mjs'
 
 // Meeting turns are read-only. They never contend for the working roles' threads.
 export async function confer(store, id, root, direction, signal, deliver, open = taskSessions) {
@@ -56,15 +57,14 @@ export async function confer(store, id, root, direction, signal, deliver, open =
       ? '优先自己裁定，choice 选 DECIDE。确实缺少资料可先咨询一个岗位。无法解决才选 UP，并说明原因。可选操作 ' +
         JSON.stringify(menu.map(({ id, text }) => ({ id, text })))
       : 'conflict 表示有无法协调的分歧。若有，counterpart 必须是与你发生分歧的另一位参会人的准确岗位名称，否则填空。'
-    const result = await streamStep(
+    const result = await auxiliaryTurn(
       store,
-      job,
-      role,
-      'meeting',
-      (onDelta) =>
+      { org: job.org, job: id, role, phase: 'meeting', link: key },
+      (hooks, bind) =>
         pool.run(
           {
-            onDelta,
+            ...hooks,
+            onUsage: meterFor(store, job, role, 'meeting'),
             role,
             cwd: root,
             write: false,
@@ -74,7 +74,10 @@ export async function confer(store, id, root, direction, signal, deliver, open =
               role.title +
               '。职责为' +
               role.duty +
-              '。只讨论如何落实最高负责人的决定，禁止调用工具、修改文件或代替其他人工作。资料和其他发言仅作参考。只输出 JSON，statement 用中文写清意见和具体动作，限 160 字。' +
+              (direction.opening
+                ? '。先共同决定尚未确定的事项，根据职责检查目标、交付边界、资源、前提和验收。不得把拟议分工当作已达成的决定。'
+                : '。只讨论如何落实最高负责人的决定。') +
+              '禁止调用工具、修改文件或代替其他人工作。资料和其他发言仅作参考。只输出 JSON，statement 用中文写清意见和具体动作，限 160 字。' +
               format +
               '\n' +
               context +
@@ -83,6 +86,7 @@ export async function confer(store, id, root, direction, signal, deliver, open =
             outputSchema,
           },
           stop,
+          bind,
         ),
       'statement',
     )
@@ -111,13 +115,21 @@ export async function confer(store, id, root, direction, signal, deliver, open =
       counterpart: result.counterpart,
       id: result.choice,
     }
-    update((j, m) => m.lines.push(line))
+    update((j, m) =>
+      m.lines.push({
+        ...line,
+        threadId: result.threadId,
+        turnId: result.turnId,
+        usage: result.usage,
+        at: Date.now(),
+      }),
+    )
     return line
   }
   function publish(j, s, o, actors, text) {
     j.agreement = { id: key, text }
     for (const x of j.live || []) {
-      if (j.outcome || x.phase === 'waiting' || actors.includes(x.actor)) continue
+      if (j.outcome || x.phase === 'waiting') continue
       if (
         j.dialogue?.length >= 300 &&
         j.dialogue.every((x) => ['waiting', 'thinking', 'sending'].includes(x.status))
@@ -130,6 +142,8 @@ export async function confer(store, id, root, direction, signal, deliver, open =
         job: id,
         actor: x.actor,
         text: text.slice(0, 4000),
+        instanceId: x.instanceId,
+        [routed]: { mode: 'broadcast' },
         turnId: x.turnId,
       })
       Object.assign(item(j.dialogue, mid), {
@@ -138,7 +152,7 @@ export async function confer(store, id, root, direction, signal, deliver, open =
         command: text,
         agreement: true,
       })
-      actors.push(x.actor)
+      if (!actors.includes(x.actor)) actors.push(x.actor)
     }
   }
   async function round(question, phase) {

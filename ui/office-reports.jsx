@@ -46,10 +46,11 @@ function reports(groups, o, events, query) {
   for (const e of events) if (!decisions.has(e.job)) decisions.set(e.job, e)
   const rows = new Map()
   for (const g of groups) {
-    for (const { row, state, target: j } of g.entries) {
-      const kind = state !== 'idle' ? state : j?.status || 'chat'
+    for (const { row, state, target: j, preparation } of g.entries) {
+      const kind = state !== 'idle' ? state : preparation?.status || j?.status || 'chat'
       const hidden = row.automatic && kind !== 'decision'
-      const text = (j ? preview(j, decisions.get(j.id), o) : row.chat.at(-1)?.reply) || ''
+      const text =
+        preparation?.detail || (j ? preview(j, decisions.get(j.id), o) : row.chat.at(-1)?.reply) || ''
       // Use the opening paragraph, without requesting a model-generated brief for each row.
       const note = String(text)
         .trim()
@@ -79,6 +80,7 @@ function reports(groups, o, events, query) {
         kind,
         rank,
         hidden,
+        preparation,
         groupId: g.id,
         project,
         j,
@@ -185,7 +187,10 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
               options={executions
                 .map((j, i) => [
                   j.id,
-                  '第 ' + (i + 1) + ' 次 · ' + statuses[j.status],
+                  '第 ' +
+                    (i + 1) +
+                    ' 次 · ' +
+                    (opened.items.find((x) => x.job === j)?.preparation?.label || statuses[j.status]),
                   fmt(j.created) + ' · ' + displayTitle(j),
                 ])
                 .reverse()}
@@ -282,9 +287,11 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
         const status =
           kind === 'decision'
             ? labels.decision
-            : j?.status === 'stopping' || j?.status === 'interrupted' || j?.status === 'failed'
-              ? statuses[j.status]
-              : labels[kind]
+            : item.preparation
+              ? item.preparation.label
+              : j?.status === 'stopping' || j?.status === 'interrupted' || j?.status === 'failed'
+                ? statuses[j.status]
+                : labels[kind]
         const details = [
           j?.study && '对话复盘',
           row.automatic && '自动',

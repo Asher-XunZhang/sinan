@@ -9,7 +9,7 @@
 | 要改动的部分 | 先看哪些资料 |
 | --- | --- |
 | 接入 Agent、续接与切换 | [能力差异](docs/desktop.md#调度和执行分别管什么) · [会话交接](docs/agent-sessions.md) · [委托存储](docs/conversation-storage.md) |
-| 分工、并行与验收 | [调度和授权](docs/product-vision.md#7-模型作判断司南保证决定能被准确执行) · [并行交付](docs/parallel-work.md) · [项目验收](docs/harness.md) |
+| 分工、并行与验收 | [组织关系设计](docs/organization-relations.md) · [并行交付](docs/parallel-work.md) · [项目验收](docs/harness.md) |
 | 学习与组织演进 | [岗位实例与方法版本](docs/role-instances.md) · [复盘与改进](docs/self-improvement.md) |
 
 [版本记录](CHANGELOG.md)说明已经发布的变化。[本地试用记录](docs/local-trial.md)和[基于 v0.9.1 的调研](docs/agent-engineering-roadmap.md)保留当时的背景与假设，核对当前行为时请查对应版本的实现和测试。

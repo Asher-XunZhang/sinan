@@ -32,6 +32,7 @@ export async function chatSelection(ctx, url, state) {
     phase: 'dispatch',
     status: 'done',
     turnId: 'dispatch',
+    duration: 53501,
     at: Date.now() - 60000,
     summary: '由后端工程师检查导出逻辑。',
     assignments: [{ title: worker.title, role: worker.id, task }],
@@ -60,6 +61,7 @@ export async function chatSelection(ctx, url, state) {
     dialogue: [
       {
         id: 'receipt',
+        initialProcess: { responseTime: 28965, responseTurn: { threadId: 'initial', turnId: 'question' } },
         actor: lead.id,
         role: lead.title,
         at: step.at - 5,
@@ -163,6 +165,11 @@ export async function chatSelection(ctx, url, state) {
     assert.equal(await page.locator('.history-open').count(), 2)
     await page.locator('.history-browser button[aria-label="关闭"]').click()
     await btn(lead.title).click()
+    const feed = page.locator('.chat-feed')
+    await feed.getByText('首次需求分析 · 用时 28 秒', { exact: true }).waitFor()
+    await feed.locator('.process-duration').getByText('用时 53 秒', { exact: true }).waitFor()
+    assert.equal(await feed.locator('summary.process-trigger').count(), 0)
+    assert.equal(await feed.getByText('本轮没有记录到中间进展。').count(), 0)
     const progress = page.locator('.chat-progress>button')
     await progress.press('Enter')
     const events = page.locator('.key-events')
@@ -219,6 +226,18 @@ export async function chatSelection(ctx, url, state) {
     await page.locator('.chat-running').getByText('独立功能2', { exact: false }).waitFor()
     assert.equal(await page.locator('.chat-running').getByText('独立功能1', { exact: false }).count(), 0)
     await btn('停止实例').waitFor()
+    await btn('立即暂停').waitFor()
+    Object.assign(job.instances[1], { status: 'pausing', interrupting: true })
+    state.seq++
+    await page.locator('.worker-context').getByText('暂停中', { exact: true }).waitFor()
+    assert.equal(await btn('继续实例').count(), 0)
+    Object.assign(job.instances[1], { status: 'paused', interrupting: false })
+    state.seq++
+    await btn('继续实例').waitFor()
+    await page.getByRole('button', { name: /#02 · 已暂停/ }).waitFor()
+    job.instances[1].status = 'running'
+    state.seq++
+    await btn('立即暂停').waitFor()
     await btn('岗位总览').click()
     await page.getByText('组织架构', { exact: true }).first().click()
     await page.locator('[data-worker="replica1"]').waitFor()

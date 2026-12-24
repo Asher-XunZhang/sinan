@@ -55,6 +55,7 @@ export function pack(s, id) {
     ({
       id,
       title,
+      department,
       parent,
       duty,
       face,
@@ -97,6 +98,7 @@ export function pack(s, id) {
       return {
         id,
         title,
+        ...(department && { department }),
         parent,
         duty,
         face,
@@ -135,6 +137,7 @@ export function templateFor(o) {
     ({
       id,
       title,
+      department,
       parent,
       duty,
       face,
@@ -149,6 +152,7 @@ export function templateFor(o) {
     }) => ({
       id,
       title,
+      ...(department && { department }),
       parent,
       duty,
       face,
@@ -357,6 +361,7 @@ export function restore(s, b) {
       id,
       parent,
       title: string(r.title, 36),
+      ...(r.department && { department: string(r.department, 36) }),
       duty,
       pos,
       face: count(r.face, 9),

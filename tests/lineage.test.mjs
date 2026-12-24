@@ -352,3 +352,63 @@ test('Codex → dsh → Codex resumes only this role and brings the intervening 
   middle.sessionScope = 'other'
   assert.equal(previousSession(state, last, 'two'), undefined)
 })
+
+test('only a matching organization prerequisite changes project status, without changing the execution receipt', async () => {
+  const { preparationFor } = await import('../plugins/codex-council/lib/lineage.mjs')
+  const { timeline, projectBuckets } = await import('../ui/history.mjs')
+  const { trayRows } = await import('../ui/tray.mjs')
+  const o = { id: 'o', roles: [{ id: 'ceo', title: '负责人' }] }
+  const work = {
+    id: 'first',
+    org: 'o',
+    project: 'p',
+    status: 'blocked',
+    kind: 'work',
+    goal: '演示',
+    steps: [],
+    prerequisite: { actor: 'ceo', decisionRun: 'audit' },
+  }
+  const audit = {
+    id: 'audit',
+    org: 'o',
+    kind: 'audit',
+    status: 'queued',
+    origin: work.id,
+    prepares: work.id,
+    administrator: 'ceo',
+    goal: '增岗',
+  }
+  for (const change of [
+    { org: 'other' },
+    { origin: 'other' },
+    { prepares: 'other' },
+    { administrator: 'other' },
+    { kind: 'work' },
+    { id: 'other' },
+  ])
+    assert.equal(preparationFor([work, { ...audit, ...change }], work), undefined)
+  assert.equal(preparationFor([work], work), undefined)
+  const jobs = [work, audit]
+  for (const [status, state, canStop] of [
+    ['queued', 'waiting', true],
+    ['running', 'active', true],
+    ['stopping', 'active', false],
+    ['interrupted', 'blocked', false],
+    ['canceled', 'idle', false],
+    ['failed', 'blocked', false],
+    ['done', 'blocked', false],
+  ]) {
+    audit.status = status
+    const rows = timeline(o, jobs)
+    const group = projectBuckets(rows).find((x) => x.id === 'p')
+    assert.equal(group.entries[0].state, state, status)
+    assert.equal(group.entries[0].preparation.stoppable, canStop, status)
+    assert.equal(group.entries[0].target, work)
+    assert.equal(work.status, 'blocked')
+    if (status === 'running')
+      assert.deepEqual(
+        trayRows(o, jobs, { groups: [], proposals: [] }).map((r) => [r.job, r.section]),
+        [['first', 'running']],
+      )
+  }
+})

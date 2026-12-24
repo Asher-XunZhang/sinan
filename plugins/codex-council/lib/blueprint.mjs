@@ -60,6 +60,7 @@ export function blueprint(value, models) {
       r,
       [
         'title',
+        'department',
         'duty',
         'parent',
         'agent',
@@ -97,6 +98,7 @@ export function blueprint(value, models) {
       models,
     )
     const role = { ...r, title, parent, duty }
+    if (r.department !== undefined) role.department = text(r.department, 36, title + '的部门名称')
     byName.set(title, role)
     return role
   })

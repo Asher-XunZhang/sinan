@@ -1,7 +1,8 @@
 import { incoming } from './uploads.mjs'
 import { annotated, needsConfirmation } from './annotations.mjs'
 import { check, item, followUp, log } from './domain.mjs'
-import { post } from './dialogue.mjs'
+import { addresses, controlScope, selectWorkers } from './handoff.mjs'
+import { post, routed } from './dialogue.mjs'
 import { executive } from './governance.mjs'
 
 export const choices = { answer: '答复', adjust: '调整方案', append: '追加任务', replace: '更换方案' }
@@ -17,10 +18,11 @@ export function executiveRequest(j, role, question, roster, memory = {}, rules =
     指定执行人: roster.find((r) => r.id === j.owner)?.title || '按组织分工',
     负责人响应经验: memory,
     可写: !!j.write,
+    可选实施分支: controlScope(j).map((x) => [x.role, x.branch, x.status, x.task]),
     团队当前指令: j.directive?.text,
     岗位: roster.map((r) => [r.title, r.duty.slice(0, 100)]),
     已参与: [...new Set(j.steps.map((x) => x.role))],
-    执行中: j.live?.map(({ role, phase, task }) => ({ role, phase, task })),
+    执行中: j.live?.map(({ role, phase, branch, task }) => ({ role, phase, branch, task })),
     最近交付: j.steps.slice(-6).map(({ role, summary }) => ({ role, summary: summary?.slice(0, 450) })),
     团队对话: j.dialogue
       .filter((m) => m.kind === 'team' && m.status === 'answered')
@@ -33,6 +35,7 @@ export function executiveRequest(j, role, question, roster, memory = {}, rules =
         '你是本组织唯一最高负责人。由你判断用户本次对整个任务团队的意图并拟定一条全员命令，司南会据此自动调度。只允许按需用 sinan_read_decisions 核对组织决议。只输出 JSON。',
       '你在主持一次紧急团队会议。根据实时分工快速组织所有相关岗位。topic 用自由文本概括本次决定，例如优先排障、同步风险、集中复核、重排交付顺序、协调资源、统一验收标准，不局限于这些情况。order 给全体统一说明，assignments 逐项列出需要特别指挥的岗位名称 role 和具体要求 instruction。保留仍有效的要求。全部用简体中文。不要给无关岗位派工，不能假定未参与的岗位已经执行。必要时要求派工人调动所需岗位。无需单独分工时填空数组。',
       'decision 仅决定调度方式。answer 用于询问、讨论、假设、表达不清或无法执行的要求，直接答复或追问，不改变安排。仅要求终止时提示用户点「立即终止」。',
+      '由你判断每条分支是否继续、调整或暂停。仅当 adjust 需要立即暂停时，在该执行岗位 assignment 的 pauseBranches 中列出具体实施分支编号，全部受影响才填 ["*"]。主管不代指其下属。暂停后保留工作目录，等待明确恢复。其余填空数组，不得声称已经暂停。',
       'adjust 表示沿用当前任务、局部修改做法或补充验收要求，保留有效的既有决定。append 表示新增一项独立工作，保留原任务，在相同项目和权限下另行排队。复盘只允许追加同类复盘。',
       'replace 仅限用户本次明确要求放弃或整体替换原方案、立即改做新目标。不要把普通调整、否定、改步骤、追加工作、咨询或含糊的要求判为 replace。不确定时用 answer。仅 replace 的 evidence 必须逐字摘录本次明确要求整体替换的完整原话，其他情况填空字符串。',
       'reply 用中文简要说明你的判断和理由，不声称已送达或已完成。order 是可直接下发的完整指令，append 和 replace 写独立的新目标与验收要求，answer 填空字符串。不扩大文件权限，不更换项目，不绕过复核。',
@@ -55,8 +58,12 @@ export function executiveRequest(j, role, question, roster, memory = {}, rules =
           type: 'array',
           items: {
             type: 'object',
-            properties: { role: { type: 'string' }, instruction: { type: 'string' } },
-            required: ['role', 'instruction'],
+            properties: {
+              role: { type: 'string' },
+              instruction: { type: 'string' },
+              pauseBranches: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['role', 'instruction', 'pauseBranches'],
             additionalProperties: false,
           },
         },
@@ -69,16 +76,29 @@ export function executiveRequest(j, role, question, roster, memory = {}, rules =
 
 export function commandText(direction) {
   return (
-    '最高负责人「' +
+    (direction.opening ? '开工前共同决策，由「' : '最高负责人「') +
     direction.chief +
-    '」向团队下发指示。以最新要求为准，遵守已有权限、复核要求和返回格式，说明落实情况或阻碍。\n' +
+    (direction.opening
+      ? '」召集，按共同结论执行。议题如下。\n'
+      : '」向团队下发指示。以最新要求为准，遵守已有权限、复核要求和返回格式，说明落实情况或阻碍。\n') +
     direction.text +
-    (direction.assignments || []).map((x) => '\n' + x.role + '：' + x.instruction).join('')
+    (direction.assignments || [])
+      .map(
+        (x) =>
+          '\n' +
+          x.role +
+          (x.pauseBranches?.length
+            ? '（仅暂停指定分支 ' + x.pauseBranches.join('、') + '，其余继续）'
+            : '') +
+          '：' +
+          x.instruction,
+      )
+      .join('')
   )
 }
 
 // Run only inside a store transaction. A late model response cannot restart or replace a stopped job.
-export function decideTeam(s, a, id, result, memory = { methods: [] }) {
+export function decideTeam(s, a, id, result, memory = { methods: [] }, view) {
   const j = item(s.jobs, a.job),
     o = item(s.orgs, a.org)
   check(j.org === o.id, '任务不属于当前组织。')
@@ -129,6 +149,12 @@ export function decideTeam(s, a, id, result, memory = { methods: [] }) {
   const roster = j.snapshot || o.roles
   const audience = new Set([...(j.live || []), ...j.steps].map((x) => x.actor))
   const participants = new Set([j.owner, j.review, j.manager, ...(j.live || []).map((x) => x.actor)])
+  for (const w of j.instances || [])
+    if (!w.ended) {
+      audience.add(w.actor)
+      participants.add(w.actor)
+    }
+  const paused = new Set()
   const seen = new Set()
   m.assignments = result.assignments.map((x) => {
     const role = roster.find((r) => r.title === x.role)
@@ -138,7 +164,23 @@ export function decideTeam(s, a, id, result, memory = { methods: [] }) {
     )
     seen.add(role.id)
     audience.add(role.id)
-    return { role: role.title, instruction: x.instruction.trim() }
+    const branches =
+      decision === 'adjust' && Array.isArray(x.pauseBranches) ? [...new Set(x.pauseBranches)] : []
+    if (branches.length)
+      check(
+        o.roles.some((r) => r.id === role.id),
+        '岗位已变更。',
+      )
+    for (const branch of branches) {
+      check(typeof branch === 'string' && branch, '请明确暂停范围。')
+      for (const row of selectWorkers(j, view ?? controlScope(j), role.id, branch, 'pause'))
+        paused.add(row.id)
+    }
+    return {
+      role: role.title,
+      instruction: x.instruction.trim(),
+      ...(branches.length && { pauseBranches: branches }),
+    }
   })
   for (const actor of seen) participants.add(actor)
   for (const actor of participants) {
@@ -222,22 +264,32 @@ export function decideTeam(s, a, id, result, memory = { methods: [] }) {
     } else j.addition = instruction
     for (const r of roster) {
       if (!audience.has(r.id)) continue
-      const live = j.live?.find((x) => x.actor === r.id)
-      const mid = post(s, {
-        type: 'directRole',
-        org: o.id,
-        rev: o.rev,
-        job: j.id,
-        actor: r.id,
-        text: m.order,
-        [incoming]: decision === 'adjust' ? m.files : undefined,
-        turnId: live?.turnId,
-      })
-      Object.assign(item(j.dialogue, mid), {
-        broadcast: id,
-        chief: chief.title,
-        command: commandText(instruction),
-      })
+      for (const dest of addresses(j, r.id)) {
+        const pause = paused.has(dest.instanceId)
+        const live = j.live?.find((x) => x.actor === r.id && x.instanceId === dest.instanceId)
+        const mid = post(s, {
+          type: 'directRole',
+          org: o.id,
+          rev: o.rev,
+          job: j.id,
+          actor: r.id,
+          text: m.order,
+          [incoming]: decision === 'adjust' ? m.files : undefined,
+          instanceId: dest.instanceId,
+          [routed]: { mode: pause ? 'pause' : 'broadcast', source: m },
+          turnId: live?.turnId,
+        })
+        Object.assign(item(j.dialogue, mid), {
+          broadcast: id,
+          ...(pause && {
+            mode: 'pause',
+            branch: j.instances.find((w) => w.id === dest.instanceId)?.branch,
+            targetTurn: live?.turnId,
+          }),
+          chief: chief.title,
+          command: commandText(instruction),
+        })
+      }
       actors.push(r.id)
     }
   }

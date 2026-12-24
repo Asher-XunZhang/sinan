@@ -19,7 +19,7 @@ for (const id of ['company', 'government', 'dynasty', 'military']) {
   writeFileSync(
     target + '/templates/' + id + '.yaml',
     hint +
-      '# 最高负责人为 1 级，层级取直属和项目管理路径中的最大深度。\n' +
+      '# 最高负责人在第 1 层，层级仅按直属关系计算，项目授权不改变层级。\n' +
       stringify(example(id), { lineWidth: 0 }),
   )
 }
@@ -39,12 +39,15 @@ const { metafile } = await build({
 })
 const deps = new Set(
   Object.keys(metafile.inputs)
-    .filter((x) => x.startsWith('node_modules/'))
+    // esbuild resolves linked dependencies to paths outside the checkout.
+    .map((x) => ('/' + x.replaceAll('\\', '/')).split('/node_modules/').slice(1).at(-1))
+    .filter(Boolean)
     .map((x) => {
-      const [, name, sub] = x.split('/')
+      const [name, sub] = x.split('/')
       return name.startsWith('@') ? name + '/' + sub : name
     }),
 )
+if (!deps.size) throw Error('No bundled dependencies found for third-party notices')
 const notices = [...deps].sort().map((name) => {
   const root = join('node_modules', name === 'react-compiler-runtime' ? 'react' : name)
   const license = readdirSync(root).find((f) => /^licen[cs]e(\..*)?$/i.test(f))

@@ -1,4 +1,4 @@
-import { conversationGroups, groupReceipt } from './lineage.mjs'
+import { conversationGroups, groupReceipt, preparationFor } from './lineage.mjs'
 import { check, pending } from './domain.mjs'
 
 export function removeConversation(scope, a) {
@@ -16,6 +16,7 @@ export function removeConversation(scope, a) {
 
 export function removeJob(s, o, job, a) {
   check(a.confirm === true, '请确认删除任务。')
+  check(!preparationFor(s.jobs, job)?.waiting, '组织调整尚未结束，暂不能删除原任务。')
   check(['done', 'blocked', 'failed', 'canceled'].includes(job.status), '请等待任务结束或先终止任务。')
   check((job.dialogue?.at(-1)?.id || '') === a.last, '任务对话有变化，请重新核对。')
   if (job.dialogue?.length) removeConversation(job, { ...a, job: job.id })

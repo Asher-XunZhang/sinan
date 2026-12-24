@@ -1,4 +1,4 @@
-import { conversationGroups } from '../plugins/codex-council/lib/lineage.mjs'
+import { conversationGroups, preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
 import { displayTitle, needsTitle, titleSource } from '../plugins/codex-council/lib/titles.mjs'
 
 function heading(record) {
@@ -34,7 +34,9 @@ export function timeline(o, jobs) {
         let at = Math.max(time(j), j.routingFeedback?.at || 0)
         for (const group of [messages, j.steps, j.live, j.updates, j.meetings, j.sessions])
           for (const x of group || []) at = Math.max(at, time(x))
-        return { id: j.id, ...heading(j), job: j, messages, at }
+        const preparation = preparationFor(jobs, j)
+        if (preparation) at = Math.max(at, time(preparation.audit))
+        return { id: j.id, ...heading(j), job: j, messages, at, preparation }
       })
       if (chat.length) items.unshift(threads(chat)[0])
       const current =
@@ -58,6 +60,7 @@ export function timeline(o, jobs) {
                 (j.kind === 'audit' && j.administrator && j.origin)),
           ),
         job: current,
+        preparation: items.find((part) => part.job === current)?.preparation,
         items,
         messages: items.flatMap((x) => x.messages),
         at: Math.max(...items.map((x) => x.at)),
@@ -118,6 +121,7 @@ export function projectBuckets(rows, projects = [], requests = []) {
   const pending = new Set(requests.map((r) => r.job || r.conversation).filter(Boolean))
   const groups = new Map()
   for (const row of rows) {
+    const preparations = new Map(row.items?.filter((x) => x.preparation).map((x) => [x.job, x.preparation]))
     const ids = new Set(row.executions.map((j) => j.project || j.study?.project).filter(Boolean))
     if (!ids.size) for (const m of row.chat) if (m.project) ids.add(m.project)
     if (!ids.size) ids.add(row.job ? '@organization' : '@chat')
@@ -126,8 +130,9 @@ export function projectBuckets(rows, projects = [], requests = []) {
       const approval = jobs.find(
         (j) => pending.has(j.id) || j.dialogue?.some((m) => m.status === 'confirming'),
       )
-      const running = jobs.find((j) => ['running', 'stopping'].includes(j.status))
-      const waiting = jobs.find((j) => j.status === 'queued')
+      const status = (j) => preparations.get(j)?.status || j?.status
+      const running = jobs.find((j) => ['running', 'stopping'].includes(status(j)))
+      const waiting = jobs.find((j) => status(j) === 'queued')
       const target = approval || running || waiting || jobs.at(-1)
       const needsAnswer = approval || pending.has(row.id) || row.chat.some((m) => m.status === 'confirming')
       const state = needsAnswer
@@ -136,7 +141,7 @@ export function projectBuckets(rows, projects = [], requests = []) {
           ? 'active'
           : waiting
             ? 'waiting'
-            : ['blocked', 'failed', 'interrupted'].includes(target?.status)
+            : ['blocked', 'failed', 'interrupted'].includes(status(target))
               ? 'blocked'
               : 'idle'
       if (!groups.has(id))
@@ -154,7 +159,7 @@ export function projectBuckets(rows, projects = [], requests = []) {
           idle: 0,
         })
       const group = groups.get(id)
-      group.entries.push({ row, state, target })
+      group.entries.push({ row, state, target, preparation: preparations.get(target) })
       group[state]++
     }
   }

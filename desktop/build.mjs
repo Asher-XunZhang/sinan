@@ -110,14 +110,13 @@ try {
     }
     if (process.platform === 'darwin') {
       const archive = join(out, 'Sinan-' + platform + '-' + arch + '.zip')
-      execFileSync('ditto', [
-        '-c',
-        '-k',
-        mac ? '--sequesterRsrc' : '--norsrc',
-        '--keepParent',
-        bundle,
-        archive,
-      ])
+      if (mac) {
+        execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', bundle, archive])
+      } else {
+        // ditto omits the UTF-8 flag on non-ASCII ZIP entries. Windows readers
+        // can otherwise decode the executable and parent folder as legacy text.
+        execFileSync('python3', ['-I', '-m', 'zipfile', '-c', archive, bundle])
+      }
     }
     console.log(bundle)
   }

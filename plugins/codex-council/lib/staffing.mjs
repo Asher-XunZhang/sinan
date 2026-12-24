@@ -45,6 +45,7 @@ function groups(jobs) {
     if (!job.project || !job.contextKey || !['done', 'blocked'].includes(job.status)) continue
     const actors = new Map()
     for (const x of job.instances || []) {
+      if (x.kind === 'review') continue // separate review contention from implementation capacity
       if (
         !['done', 'blocked'].includes(x.status) ||
         !x.started ||

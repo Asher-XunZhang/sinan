@@ -5,6 +5,15 @@
   position: relative;
   background: white;
 }
+.chat-stage.chat-recovery {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  overflow: auto;
+}
 .chat-side {
   width: 312px;
   flex: none;
@@ -731,6 +740,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+.process-duration,
 .process-trigger {
   font: inherit;
   font-size: 13px;

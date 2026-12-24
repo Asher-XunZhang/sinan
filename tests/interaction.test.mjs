@@ -497,6 +497,36 @@ test('history answers, stale live messages and unavailable projects cannot open 
   assert.equal(h.read().jobs.length, 1)
 })
 
+test('supplementary confirmations keep intake timing and public process off the system receipt', () => {
+  const h = setup()
+  const a = { type: 'roleMessage', org: h.org().id, actor: h.chief.id, text: '请安排任务' }
+  const id = h.act(a)
+  const process = {
+    responseTime: 28965,
+    responseTurn: { threadId: 'temp', turnId: 'intake' },
+    progress: [{ text: '核对', at: 1, progressItem: 'i' }],
+    operations: { total: 1, rows: [{ kind: 'tool', at: 2, count: 1, status: 'done' }] },
+  }
+  h.update((s) => {
+    const m = s.orgs[0].dialogue.find((x) => x.id === id)
+    Object.assign(m, process)
+    applyRoleReply(s, a, id, {
+      route: 'confirm',
+      questions: ['交付什么？'],
+      answer: '请确认',
+      assignee: h.tech.id,
+      reason: '研发',
+      delivery: 'team',
+    })
+  })
+  h.act({ type: 'confirmMessage', id, allow: true, project: h.project, values: ['交付可运行示例'] })
+  const m = h.org().dialogue.find((x) => x.id === id)
+  assert.deepEqual(m.initialProcess, process)
+  assert.equal(m.responseTime, undefined)
+  assert.equal(m.operations, undefined)
+  assert.match(m.reply, /已收到补充要求/)
+})
+
 test('a free chat asks for the project and a confirmed follow-up cannot change project underfoot', () => {
   const h = setup()
   const a = { type: 'roleMessage', org: h.org().id, actor: h.ops.id, text: '安排开发人员验证这份交付。' }

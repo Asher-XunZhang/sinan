@@ -44,13 +44,14 @@ export function trayRows(o, jobs, inbox) {
     if (row.automatic || seen.has(row.id)) continue
     const job = row.job
     const last = row.messages.at(-1)
-    const busy = job?.status === 'running' || last?.status === 'thinking'
+    const status = row.preparation?.status || job?.status
+    const busy = status === 'running' || last?.status === 'thinking'
     if (!busy && recent.length >= 2) continue
     const actor = job?.live?.[0]?.actor || last?.actor || job?.assignment?.from || job?.steps?.at(-1)?.actor
     const id = job?.id || row.id
     const card = item(busy ? 'running' : 'recent', row, id, actor, {
       job: id,
-      status: job?.status || last?.status,
+      status: status || last?.status,
     })
     if (busy) running.push(card)
     else recent.push(card)

@@ -1,3 +1,18 @@
+// Only the periodic collective review reads completed work outside the
+// project. An authorized reorganization may be a prerequisite for dispatch.
+export function backgroundReview(j) {
+  return (
+    j?.kind === 'audit' &&
+    j.automatic === true &&
+    !j.administrator &&
+    !j.study &&
+    !j.origin &&
+    !j.prepares &&
+    !j.directory &&
+    !j.write
+  )
+}
+
 // The proposer occupies one seat. Completed decisions contain one vote per
 // original seat, even if the organization has changed since the vote.
 export function tally(votes) {

@@ -1,3 +1,5 @@
+import { graphLayout } from './graph-layout.mjs'
+import { checkPreparation } from './preparation.mjs'
 import { officeReports } from './office-reports.mjs'
 import { agentDirectory } from './agent-directory.mjs'
 import { choose } from './picker.mjs'
@@ -133,6 +135,8 @@ try {
     await wait(380)
   }
   if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
+  await graphLayout(ctx, url, await state(), output)
+  await checkPreparation(ctx, url, await state(), output)
   await agentDirectory(ctx, url, await state(), output)
   await activity(ctx, url, await state())
   await officeReports(ctx, url, await state(), output)
@@ -174,6 +178,18 @@ try {
   assert.equal(await switches.first().isChecked(), false)
   assert.equal(await switches.last().isChecked(), true)
   await page.screenshot({ path: output + '/settings.png' })
+  await btn('对话偏好').click()
+  const usageSwitch = page.getByRole('switch', { name: '显示任务用量' })
+  assert.ok(!(await usageSwitch.isChecked()))
+  for (const enabled of [true, false]) {
+    const save = page.waitForResponse(
+      async (r) =>
+        r.url().endsWith('/api/action') && (await r.json()).state?.settings?.showTaskUsage === enabled,
+    )
+    await usageSwitch.click()
+    await save
+    assert.equal((await state()).settings.showTaskUsage, enabled)
+  }
   await btn('YAML 模板').click()
   const yaml = page.getByLabel('模板 YAML')
   await page.waitForFunction(() => document.querySelector('.pref-code')?.value.includes('研发总监'))
@@ -292,12 +308,12 @@ try {
   await btn('取消').click()
   await page.getByText('岗位手册', { exact: true }).click()
   await page.getByRole('dialog').getByText('完成任务后', { exact: false }).waitFor()
-  const guide=roleForm.getByText('方法论与生效范围',{exact:false}).first()
+  const guide = roleForm.getByText('方法论与生效范围', { exact: false }).first()
   await guide.focus()
   await guide.press('Enter')
-  await roleForm.getByText('角色会根据实践记录',{exact:false}).waitFor()
-  await roleForm.getByText('问题定义、分析思路',{exact:false}).waitFor()
-  await roleForm.screenshot({path:'output/playwright/methodology.png'})
+  await roleForm.getByText('角色会根据实践记录', { exact: false }).waitFor()
+  await roleForm.getByText('问题定义、分析思路', { exact: false }).waitFor()
+  await roleForm.screenshot({ path: 'output/playwright/methodology.png' })
   await guide.press('Enter')
   await btn('关闭').click()
   await card('首席执行官').click({ button: 'right' })
@@ -377,7 +393,7 @@ try {
     ['运营总监', '产品总监'],
     ['项目经理', '后端工程师'],
   ])
-    assert.deepEqual(await relationCard(a, b), await relationCard(b, a))
+    assert.notDeepEqual((await relationCard(a, b)).fields, (await relationCard(b, a)).fields)
   await connect(card('产品总监'), card('运营总监'))
   await page.getByRole('dialog').getByText('平级协作', { exact: true }).waitFor()
   assert.equal(
@@ -385,10 +401,10 @@ try {
       .getByRole('dialog')
       .getByText(/直属管理|项目管理/)
       .count(),
-    0,
+    2,
   )
   await btn('取消').click()
-  await reassign(card('后端工程师'), card('产品总监'))
+  await reassign(card('产品总监'), card('后端工程师'))
   assert.equal(await parent('后端工程师'), '产品总监')
   await btn('撤销最近一次改线').click()
   await wait(300)
@@ -397,6 +413,20 @@ try {
   assert.equal(await parent('前端工程师'), '运营总监')
   await reassign(card('研发总监'), card('前端工程师'))
   assert.equal(await parent('前端工程师'), '研发总监')
+  await page.locator('.filter-toggle').click()
+  const department = page.getByLabel('部门筛选', { exact: true })
+  await department.click()
+  const departmentItems = page.locator('.picker-list:visible [role="option"] .picker-label')
+  await departmentItems.nth(3).waitFor()
+  const names = await departmentItems.allTextContents()
+  assert.deepEqual(
+    names.map((x) => x.trim()),
+    ['全部部门', '研发部', '运营部', '产品部'],
+  )
+  await page.locator('.picker-list:visible [role="option"]').filter({ hasText: '研发部' }).click()
+  await page.locator('.layer-panel').getByText('完成').click()
+  assert.match(await page.getByLabel('移除部门筛选').innerText(), /研发部/)
+  await page.getByLabel('移除部门筛选').click()
   await page.locator('.filter-toggle').click()
   await choose(page.getByLabel('关系筛选', { exact: true }), 'mentor')
   await page.locator('.layer-panel').getByText('完成').click()
@@ -863,7 +893,11 @@ try {
   await scan.waitFor()
   await roster.getByText('执行中', { exact: true }).first().waitFor()
   await roster.getByText('待确认', { exact: true }).first().waitFor()
-  await roster.locator('[data-state="done"][title="已回复"]').filter({hasText:'已完成'}).first().waitFor()
+  await roster
+    .locator('[data-state="done"][title="已回复"]')
+    .filter({ hasText: '已完成' })
+    .first()
+    .waitFor()
   reviews.assignment = { from: head.id, to: front.id, team: true }
   reviews.steps = [
     {
@@ -876,7 +910,10 @@ try {
     },
   ]
   sample.seq++
-  await roster.locator('[data-state="waiting"][title="等待团队汇报"]').filter({hasText:'等待中'}).waitFor()
+  await roster
+    .locator('[data-state="waiting"][title="等待团队汇报"]')
+    .filter({ hasText: '等待中' })
+    .waitFor()
   await roster.getByText('执行中', { exact: true }).first().waitFor()
   const radius = await scan.evaluate((svg) => {
     const motion = svg.getAnimations()[0]
@@ -1022,6 +1059,11 @@ try {
   const progressLine = page.locator('.turn-process').filter({ hasText: '正在核对项目目录' })
   await progressLine.getByText('正在核对项目目录', { exact: true }).waitFor({ timeout: 9000 })
   assert.equal((await state()).jobs[0].dialogue[0].reply, undefined)
+  const op = progressLine.locator('[data-response^="op:"]')
+  await op.filter({ hasText: '检索历史会话 · 进行中' }).waitFor()
+  const opId = await op.getAttribute('data-response')
+  const opTurn = await op.getAttribute('data-turn')
+  assert.ok(opTurn)
   const publicText = progressLine.locator('.progress-text')
   const originalId = await publicText.getAttribute('data-response')
   assert.ok(originalId?.includes('announced'))
@@ -1077,6 +1119,13 @@ try {
   await btn('移除全部注释').click()
   await progressLine.getByText('正在核对项目目录和交付清单。', { exact: true }).waitFor()
   assert.equal(await publicText.count(), 1)
+  assert.equal(await op.innerText(), '检索历史会话 · 已完成')
+  assert.equal(await op.getAttribute('data-response'), opId)
+  assert.equal(await op.getAttribute('data-turn'), opTurn)
+  const processReceipt = (await state()).jobs[0].dialogue[0]
+  assert.equal(processReceipt.responseTurn.turnId, opTurn)
+  assert.equal(processReceipt.operations.total, 1)
+  assert.doesNotMatch(JSON.stringify(processReceipt), /never-echo|private-result/)
   const completedSeconds = await streamedSeconds()
   console.log('Elapsed seconds before / after reply', whileStreaming, completedSeconds)
   assert.ok(completedSeconds >= whileStreaming, 'elapsed time moved backwards after streaming')

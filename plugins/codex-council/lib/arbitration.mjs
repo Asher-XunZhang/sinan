@@ -1,6 +1,6 @@
 import { chain, check } from './domain.mjs'
 
-// Arbitration follows the direct tree. Rank permits consultation, never authority.
+// Consultation is limited to the common reporting tree or direct peers.
 export async function arbitrate(parties, decide, consult, excluded) {
   const lines = parties.map(({ roles, id }) => chain({ roles }, id).slice(1))
   const judges = lines[0].filter(
@@ -13,9 +13,16 @@ export async function arbitrate(parties, decide, consult, excluded) {
       (r) =>
         r.id !== judge.id &&
         r.id !== excluded &&
-        r.rank >= judge.rank &&
         !parties.some((p) => p.id === r.id) &&
-        parties.every((p) => p.roles.some((x) => x.id === r.id && x.rank >= judge.rank)),
+        parties.every((p) => {
+          const x = p.roles.find((t) => t.id === r.id),
+            leader = p.roles.find((t) => t.id === judge.id)
+          return (
+            x &&
+            leader &&
+            chain({ roles: p.roles }, x.id).some((a) => a.id === judge.id || a.parent === leader.parent)
+          )
+        }),
     )
     const menu = advisors.map((r, i) => ({
       id: 'ASK' + (i + 1),
@@ -23,7 +30,7 @@ export async function arbitrate(parties, decide, consult, excluded) {
         '咨询' +
         r.title +
         '（' +
-        (r.rank === judge.rank ? '同级' : '下级') +
+        (r.parent === judge.parent ? '同级' : '协作岗位') +
         '），请在理由中提出具体问题。',
       role: r,
     }))

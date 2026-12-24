@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import { addProgress, operationLog } from './progress.mjs'
+
 // Decode only the visible top-level string. A split escape, surrogate pair or
 // unfinished property name must never expose JSON, evidence, or routing fields.
 export function partialField(raw, field) {
@@ -167,5 +170,77 @@ export async function streamStep(
     return await run(stream.delta)
   } finally {
     stream.end()
+  }
+}
+
+// Meetings, approval and instruction turns have no work step. Keep their public
+// events on the originating job/message without creating a schedulable task.
+export async function auxiliaryTurn(store, { org, job, message, phase, role, link }, call, field) {
+  const id = randomUUID(),
+    at = Date.now()
+  const stream = streamsFor(store).start({ org, job, phase, actor: role.id, role: role.title }, id, field)
+  let ref = {},
+    visible = false,
+    closed = false
+  const bind = (turn) => {
+    if (turn?.turnId) ref = { threadId: turn.threadId, turnId: turn.turnId }
+  }
+  function update(fn) {
+    if (closed) return
+    store.update((s) => {
+      const scope = job
+        ? s.jobs.find((x) => x.id === job && x.org === org)
+        : s.orgs.find((x) => x.id === org)
+      const parent = message ? scope?.dialogue?.find((m) => m.id === message) : scope
+      if (!parent) return
+      const turns = (parent.publicTurns ??= [])
+      let row = turns.find((x) => x.id === id)
+      if (!row) {
+        row = {
+          id,
+          auxiliary: true,
+          actor: role.id,
+          role: role.title,
+          phase,
+          link,
+          at,
+          since: at,
+          active: true,
+        }
+        turns.push(row)
+      }
+      Object.assign(row, ref)
+      fn?.(row)
+      visible = true
+    })
+  }
+  const operations = operationLog((value) =>
+    update((row) => {
+      row.operations = value
+    }),
+  )
+  const hooks = {
+    onOperation: operations.record,
+    onUpdate(text, image, item) {
+      if (!image && typeof text === 'string' && text.trim()) update((row) => addProgress(row, text, item))
+    },
+    onDelta(chunk, item, kind, turnId) {
+      if (closed) return
+      if (kind === 'commentary' && !visible) update()
+      if (field || kind === 'commentary' || kind === 'progressEnd') stream.delta(chunk, item, kind, turnId)
+    },
+  }
+  try {
+    const result = await call(hooks, bind)
+    bind(result)
+    return result
+  } finally {
+    stream.end()
+    if (visible)
+      update((row) => {
+        row.active = false
+        row.duration = Date.now() - at
+      })
+    closed = true
   }
 }

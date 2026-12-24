@@ -1,14 +1,15 @@
+import { roundedPath } from './graph-layout.mjs'
 import { Popover } from '@base-ui/react/popover'
 import { Picker } from './picker'
 import React, { useState } from 'react'
 import { BaseEdge, EdgeLabelRenderer } from '@xyflow/react'
 import { GitBranch, Plus, ArrowRight, ChevronRight, SlidersHorizontal } from 'lucide-react'
 import {
+  departmentName,
   alive,
   types,
   inScope,
   relationError,
-  orderedPair,
 } from '../plugins/codex-council/lib/relations.mjs'
 import { ActionForm, IconBtn, Modal, fmt } from './common'
 
@@ -31,7 +32,6 @@ export function RelationshipForm({ o, projects, act, close, data }) {
       const next = { ...old, [k]: x }
       if (k === 'target' || k === 'source') {
         if (next.source === next.target) next.target = ''
-        Object.assign(next, orderedPair(o.roles, next.source, next.target))
       }
       return next
     })
@@ -40,7 +40,7 @@ export function RelationshipForm({ o, projects, act, close, data }) {
   const choices = Object.entries({
     ...(!draft.id ? { parent: { name: '直属管理', color: '#087967' } } : {}),
     ...types,
-  }).filter(([k]) => !relationError(k, source, target))
+  }).filter(([k]) => !relationError(k, source, target, o.roles))
   const kind = choices.some(([k]) => k === draft.kind)
     ? draft.kind
     : source?.rank === target?.rank
@@ -63,7 +63,7 @@ export function RelationshipForm({ o, projects, act, close, data }) {
       />
     </label>
   )
-  const roles = o.roles.map((r) => [r.id, r.title + ' · ' + r.rank + ' 级'])
+  const roles = o.roles.map((r) => [r.id, r.title + ' · 直属第 ' + r.rank + ' 层'])
   async function save(remove) {
     if (!remove && !kind) return
     wait(true)
@@ -114,7 +114,7 @@ export function RelationshipForm({ o, projects, act, close, data }) {
                   '」改为「' +
                   source.title +
                   '」。'
-                : '每个角色只能有一位直属上级，系统根据职级确定方向。'
+                : '每个角色只能有一位直属上级，由发起角色管理关联角色。'
               : (target
                   ? (kind === 'peer'
                       ? source.title + ' ↔ ' + target.title
@@ -123,7 +123,7 @@ export function RelationshipForm({ o, projects, act, close, data }) {
                 types[kind].hint +
                 ' 保留现有直属上级。'}
         </p>
-        {target && source.rank === target.rank && <p>两位角色同级，只能协作，不能互相管理。</p>}
+        {target && source.rank === target.rank && <p>两位角色同层。项目授权不改变直属层级。</p>}
         {!admin && (
           <>
             {select('project', '生效范围', [['', '通用关系'], ...projects.map((p) => [p.id, p.name])])}
@@ -160,16 +160,20 @@ export function RelationshipForm({ o, projects, act, close, data }) {
 }
 export function LayerBar({ o, projects, layer, setLayer, project, setProject, dept, setDept }) {
   const relationships = [
-    ['', '全部关系'],
+    ['', project ? '项目授权' : '直属层级'],
+    ['all', '全部关系'],
     ['parent', '直属管理'],
     ...Object.entries(types).map(([k, t]) => [k, t.name]),
     ['voter', '决策席位'],
   ]
+  const heads = o.roles.filter((r) => r.parent && o.roles.some((c) => c.parent === r.id))
   const departments = [
     ['', '全部部门'],
-    ...o.roles
-      .filter((r) => r.parent && o.roles.some((c) => c.parent === r.id))
-      .map((r) => [r.id, r.title]),
+    ...heads.map((r) => {
+      const name = departmentName(r)
+      const duplicate = heads.some((x) => x !== r && departmentName(x) === name)
+      return [r.id, duplicate ? name + '（' + r.title + '）' : name]
+    }),
   ]
   const filters = [
     [layer, setLayer, relationships, '关系'],
@@ -282,7 +286,12 @@ export function RelationEdge({
   const color = data.dispatch ? '#4659c2' : types[line.kind].color
   let path, xx, yy
   const dir = tx >= sx ? 1 : -1
-  if (compact) {
+  const { route, sourceHeight = 108, targetHeight = 108 } = data
+  if (route) {
+    path = roundedPath(route.points)
+    xx = route.label?.x
+    yy = route.label?.y
+  } else if (compact) {
     sx += 120
     tx += 272
     sy -= 32
@@ -290,8 +299,8 @@ export function RelationEdge({
     path = `M ${sx} ${sy} C ${outer + 12} ${sy}, ${outer + 12} ${ty}, ${tx} ${ty}`
     xx = outer
     yy = (sy + ty) / 2
-  } else if (Math.abs(ty + 108 - sy) < 68) {
-    ty += 108
+  } else if (Math.abs(ty - (sy - sourceHeight)) < 68) {
+    ty += targetHeight
     const outer = Math.max(sy, ty) + 32 + Math.min(55, Math.abs(sx - tx) * 0.085) + shift
     xx = (sx + tx) / 2
     yy = 0.125 * (sy + ty) + 0.75 * outer
@@ -299,8 +308,8 @@ export function RelationEdge({
   } else {
     const down = ty > sy
     if (!down) {
-      sy -= 108
-      ty += 108
+      sy -= sourceHeight
+      ty += targetHeight
     }
     const mid = (sy + ty) / 2 + shift
     path = `M ${sx} ${sy} C ${sx} ${mid}, ${tx} ${mid}, ${tx} ${ty}`
@@ -310,7 +319,7 @@ export function RelationEdge({
   return (
     <>
       <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
-      {!compact && data.showLabel && (
+      {!compact && data.showLabel && xx != null && (
         <EdgeLabelRenderer>
           <button
             className="lineLabel nodrag nopan"

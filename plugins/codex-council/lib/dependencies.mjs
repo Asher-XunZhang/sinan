@@ -42,7 +42,7 @@ export function projectAllowed(s, j) {
   const now = permissions(s, p)
   if ((j.networkAccess && !now.networkAccess) || (!j.ask && now.ask)) return false
   if (j.owner !== 'auto' && !executors(o, p).some((r) => r.id === j.owner)) return false
-  const issuer = j.dependency?.issuer
+  const issuer = j.delegatedBy ?? j.dependency?.issuer
   if (
     issuer &&
     !o.roles.some(
@@ -50,7 +50,11 @@ export function projectAllowed(s, j) {
         r.id === j.owner &&
         (r.parent === issuer ||
           o.links.some(
-            (l) => l.source === issuer && l.target === r.id && l.kind === 'manage' && inScope(l, p),
+            (l) =>
+              l.source === issuer &&
+              l.target === r.id &&
+              ['manage', 'delegate'].includes(l.kind) &&
+              inScope(l, p),
           )),
     )
   )

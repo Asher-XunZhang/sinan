@@ -3,7 +3,14 @@ import { ChevronRight } from 'lucide-react'
 import { elapsed, turnNow } from './process.mjs'
 import { useStreams } from './streams'
 
-const labels = { command: '运行命令', files: '修改文件', search: '检索网页', tool: '调用工具' }
+const labels = {
+  command: '运行命令',
+  files: '修改文件',
+  search: '检索网页',
+  tool: '调用工具',
+  decisions: '查询组织决议',
+  history: '检索历史会话',
+}
 const time = (at) => new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
 function Clock({ since }) {
   const [now, setNow] = useState(turnNow)
@@ -32,12 +39,12 @@ function ProgressText({ row, step, job }) {
       className="progress-text"
       ref={root}
       data-response={response}
-      data-turn={step.kind ? step.id : step.turnId || job}
+      data-turn={step.kind ? step.responseTurn?.turnId || step.id : step.turnId || step.id || job}
     />
   )
 }
 
-export function TurnProcess({ step, job, active = false, hit }) {
+export function TurnProcess({ step, job, active = false, hit, label }) {
   const streams = useStreams()
   const panel = useRef(null)
   const follow = useRef(true)
@@ -48,11 +55,13 @@ export function TurnProcess({ step, job, active = false, hit }) {
         x.progress &&
         (step.kind
           ? x.parent === step.id
-          : x.job === job &&
-            x.phase === step.phase &&
-            x.actor === step.actor &&
-            x.instanceId === step.instanceId &&
-            (!x.turnId || x.turnId === step.turnId)),
+          : step.id && step.auxiliary
+            ? x.parent === step.id
+            : x.job === job &&
+              x.phase === step.phase &&
+              x.actor === step.actor &&
+              x.instanceId === step.instanceId &&
+              (!x.turnId || x.turnId === step.turnId)),
     )
   const updates = step.progress || []
   const rows = updates.map((x) => ({
@@ -70,11 +79,12 @@ export function TurnProcess({ step, job, active = false, hit }) {
       rows.push({
         at: op.at,
         action: true,
-        body:
-          labels[op.kind] +
-          (op.count > 1 ? ' × ' + op.count : '') +
-          ' · ' +
-          { done: '已完成', error: '未成功', ended: '已结束' }[op.status],
+        seq: op.seq,
+        body: (labels[op.kind] || '调用工具') + (op.count > 1 ? ' × ' + op.count : ''),
+        result:
+          { done: '已完成', error: '未成功', ended: '已结束', running: active ? '进行中' : '未收到结果' }[
+            op.status
+          ] || '已结束',
       })
   }
   const proof = step.checks || step.evidence
@@ -100,18 +110,26 @@ export function TurnProcess({ step, job, active = false, hit }) {
   const ms = step.kind ? step.responseTime : step.duration
   const since = step.kind ? step.at : step.since
   const hasTime = Number.isFinite(ms) && ms > 0
-  if (!rows.length && !hasTime) return null
-  if (!rows.length && (step.intake || ms < 1000)) return null
+  const timing =
+    active && since && !(step.kind && Number.isFinite(ms)) ? (
+      <Clock key={since} since={since} />
+    ) : hasTime ? (
+      '用时 ' + elapsed(ms)
+    ) : null
+  const title = (
+    <>
+      {label && label + ' · '}
+      {timing || '查看过程'}
+    </>
+  )
+  if (!rows.length) {
+    if (!timing || step.intake || (!active && ms < 1000)) return null
+    return <div className="process-duration">{title}</div>
+  }
   return (
     <details className="turn-process" ref={panel} open={active || match}>
       <summary className="process-trigger">
-        {active && since && !(step.kind && Number.isFinite(ms)) ? (
-          <Clock key={since} since={since} />
-        ) : hasTime ? (
-          '用时 ' + elapsed(ms)
-        ) : (
-          '查看过程'
-        )}
+        {title}
         <ChevronRight aria-hidden="true" />
       </summary>
       <div
@@ -122,39 +140,43 @@ export function TurnProcess({ step, job, active = false, hit }) {
         }}
       >
         {limited && <small>较早的记录已省略</small>}
-        {rows.length ? (
-          rows.map((x) => (
-            <div
-              key={x.progressItem || x.item || (x.action ? x.at + ':' + x.body : x.at)}
-              data-match={!!x.matched}
-            >
-              <small>
-                <time>{time(x.at)}</time> ·{' '}
-                {x.action ? '操作与依据' : x.streaming ? '进展更新中' : '阶段进展'}
-                {x.truncated ? ' · 已节选' : ''}
-              </small>
-              {x.action ? (
-                <div
-                  data-response={[
-                    'action',
-                    job,
-                    step.id || step.actor,
-                    step.turnId,
-                    x.at,
-                    x.body.slice(0, 4),
-                  ].join(':')}
-                  data-turn={step.turnId || step.id || job}
-                >
-                  {x.body}
-                </div>
-              ) : (
-                <ProgressText row={x} step={step} job={job} />
-              )}
-            </div>
-          ))
-        ) : (
-          <small>本轮没有记录到中间进展。</small>
-        )}
+        {rows.map((x) => (
+          <div
+            key={
+              x.progressItem || x.item || (x.seq ? 'op-' + x.seq : x.action ? x.at + ':' + x.body : x.at)
+            }
+            data-match={!!x.matched}
+          >
+            <small>
+              <time>{time(x.at)}</time> ·{' '}
+              {x.action ? '操作与依据' : x.streaming ? '进展更新中' : '阶段进展'}
+              {x.truncated ? ' · 已节选' : ''}
+            </small>
+            {x.action ? (
+              <div
+                data-response={
+                  x.seq
+                    ? [
+                        'op',
+                        step.kind ? step.id : job,
+                        step.actor,
+                        step.kind ? '' : step.turnId || step.id,
+                        x.seq,
+                      ].join(':')
+                    : ['action', job, step.id || step.actor, step.turnId, x.at, x.body.slice(0, 4)].join(
+                        ':',
+                      )
+                }
+                data-turn={step.kind ? step.responseTurn?.turnId || step.id : step.turnId || step.id || job}
+              >
+                {x.body}
+                {x.result && <> · {x.result}</>}
+              </div>
+            ) : (
+              <ProgressText row={x} step={step} job={job} />
+            )}
+          </div>
+        ))}
       </div>
     </details>
   )

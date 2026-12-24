@@ -1,3 +1,4 @@
+import { wouldCycle } from '../plugins/codex-council/lib/relations.mjs'
 import { Picker } from './picker'
 import React, { useState } from 'react'
 import { Trash2, Check, Download } from 'lucide-react'
@@ -209,7 +210,9 @@ export function Batch({ o, projects, jobs, events, act, close, data }) {
   const access = op === 'grant' || op === 'revoke'
   const manager = o.roles.find((r) => r.id === parent)
   const list =
-    op === 'move' ? rows.filter((r) => manager && manager.rank < r.rank && r.parent !== manager.id) : rows
+    op === 'move'
+      ? rows.filter((r) => manager && !wouldCycle(o.roles, manager.id, r.id) && r.parent !== manager.id)
+      : rows
   const all = list.length > 0 && list.every((x) => selected.includes(x.id))
   const stale = selected.some((id) => !list.some((x) => x.id === id))
   async function submit() {

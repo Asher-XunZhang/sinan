@@ -1,3 +1,4 @@
+import { Trial } from './trial'
 import { sourceLabel } from './agent-picker'
 import { desktop, DesktopTools, TrayPanel } from './desktop'
 import { trayRows } from './tray.mjs'
@@ -20,7 +21,7 @@ import {
   reviewProgress,
 } from '../plugins/codex-council/lib/decision-trail.mjs'
 import { displayTitle } from '../plugins/codex-council/lib/titles.mjs'
-import { rootId } from '../plugins/codex-council/lib/lineage.mjs'
+import { preparationFor, rootId } from '../plugins/codex-council/lib/lineage.mjs'
 import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
 import { Sessions } from './sessions'
 import { OrganizationList } from './batch'
@@ -73,6 +74,7 @@ const tabs = [
   ['events', '组织决议', Scale],
 ]
 function Job({ j, jobs, open, act, events, nav, o, projects, talk, online }) {
+  const prep = preparationFor(jobs, j)
   const report = j.steps.find((x) => x.phase === 'report')
   const decision = events.find((e) => e.job === j.id)
   const canReplay = j.study && !['running', 'queued', 'stopping'].includes(j.status)
@@ -80,7 +82,9 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk, online }) {
     <article className="entry">
       <div className="between">
         <div className="inline">
-          <span className={'status ' + j.status}>{statuses[j.status]}</span>
+          <span className={'status ' + (prep?.status || j.status)}>
+            {prep?.label || statuses[j.status]}
+          </span>
           {j.projectName || '组织讨论'} · {j.source}
         </div>
         <time>{fmt(j.created)}</time>
@@ -208,15 +212,30 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk, online }) {
                     ? methodsOnly(decision)
                       ? '候选方法已加入手册'
                       : '组织调整已生效'
-                    : decisionState(decision, o) === '待采纳'
-                      ? '待采纳的组织方案'
-                      : '查看决议'}{' '}
+                    : decisionState(decision, o) === '等待生效'
+                      ? '组织调整待项目结束后生效'
+                      : decisionState(decision, o) === '待采纳'
+                        ? '待采纳的组织方案'
+                        : '查看决议'}{' '}
               <ArrowUpRight />
             </button>
           )}
         </div>
       )}
-      {j.message && <p className="issue">{j.message}</p>}
+      {prep ? (
+        <p>{prep.detail}</p>
+      ) : (
+        j.message && <p className="issue">{j.prerequisite?.error || j.message}</p>
+      )}
+      {prep?.stoppable && (
+        <button
+          className="btn"
+          disabled={!online}
+          onClick={() => act({ type: 'cancel', id: prep.audit.id })}
+        >
+          停止组织调整
+        </button>
+      )}
       {['running', 'queued'].includes(j.status) && (
         <div className="between">
           <div className="live-tasks">
@@ -267,7 +286,7 @@ function Job({ j, jobs, open, act, events, nav, o, projects, talk, online }) {
           key={j.id + ':' + j.dialogue?.at(-1)?.id}
           act={act}
           org={o.id}
-          row={{ job: j, title: j.goal, id: j.id, messages: j.dialogue || [] }}
+          row={{ job: j, title: j.goal, id: j.id, messages: j.dialogue || [], preparation: prep }}
         />
       </div>
       {!!j.steps.length && (
@@ -335,6 +354,7 @@ function Decision({ e, o, act, projects = [], jobs = [] }) {
       </div>
       <h3>{only ? '建议试用 ' + e.plan.methods.length + ' 条岗位方法' : e.message}</h3>
       <VoteResult e={e} />
+      {e.plan?.trial && <Trial trial={e.plan.trial} roles={e.plan.roles} />}
       {e.plan && (
         <div className="decision-scope">
           {e.plan.departures?.map((d) => (
@@ -360,11 +380,14 @@ function Decision({ e, o, act, projects = [], jobs = [] }) {
           <small>
             {state === '已执行'
               ? (e.applied ? fmt(e.applied) + ' 生效' : '已生效') + ' · 后续任务按新配置执行'
-              : state === '待采纳'
-                ? '采纳后用于后续任务'
-                : state === '已撤销'
-                  ? '调整已撤销'
-                  : '本提案未生效'}
+              : state === '等待生效'
+                ? '待运行中的项目结束后，重新核对组织版本和授权再生效'
+                : state === '待采纳'
+                  ? '采纳后用于后续任务'
+                  : state === '已撤销'
+                    ? '调整已撤销'
+                    : '本提案未生效'}
+            {e.applyError && ' · 自动调整未生效，' + e.applyError}
             {e.job && ' · 来源任务 ' + (jobs.find((j) => j.id === e.job)?.goal?.slice(0, 46) || e.job)}
           </small>
         </div>
@@ -782,6 +805,11 @@ function Pages({
                   </small>
                 </div>
                 <p>{p.goal}</p>
+                <Trial
+                  trial={o.deliveryTrials?.find((t) => t.project === p.id)}
+                  roles={o.roles}
+                  stop={(trial) => act({ type: 'stopTrial', id: p.id, trial }, '新任务已恢复常规分工。')}
+                />
                 <ProjectThreads expanded group={projectGroups.find((g) => g.id === p.id)} talk={talk} />
                 {jobs
                   .filter((j) => j.project === p.id && ['queued', 'running', 'stopping'].includes(j.status))

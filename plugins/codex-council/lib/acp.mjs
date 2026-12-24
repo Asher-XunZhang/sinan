@@ -75,7 +75,10 @@ export async function acpTurn(child, spec, prompt, signal, session, start, activ
     }
     if (!['tool_call', 'tool_call_update'].includes(u.sessionUpdate)) return
     const method = ['completed', 'failed'].includes(u.status) ? 'item/completed' : 'item/started'
-    const item = { id: u.toolCallId, type: 'tool', status: u.status }
+    if (u.kind) kinds.set(u.toolCallId, u.kind)
+    const kind = kinds.get(u.toolCallId)
+    const type = ['edit', 'delete', 'move'].includes(kind) ? 'fileChange' : 'mcpToolCall'
+    const item = { id: u.toolCallId, type, status: u.status }
     timer.observe(method, { item })
     if (u.kind === 'execute' || commands.has(u.toolCallId)) {
       const command = String(commands.get(u.toolCallId) || u.rawInput?.command || u.title || '终端')
@@ -86,10 +89,11 @@ export async function acpTurn(child, spec, prompt, signal, session, start, activ
         aggregatedOutput: u.content?.map((x) => x.content?.text || '').join('\n'),
       })
       activity?.(spec.role.title, method, { threadId: id, turnId, item })
-      if (method === 'item/completed') spec.onOperation?.(item)
     }
+    spec.onOperation?.(item, method)
   }
-  const commands = new Map()
+  const commands = new Map(),
+    kinds = new Map()
   lines.on('line', (line) => {
     if (fatal || !line.trim()) return
     try {

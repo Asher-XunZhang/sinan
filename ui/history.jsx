@@ -88,7 +88,7 @@ export function recordLabel(row) {
   const { job, messages, at } = row
   return (
     (job
-      ? (job.waitingReason || statuses[job.status]) +
+      ? (row.preparation?.label || job.waitingReason || statuses[job.status]) +
         (row.executions.length > 1 ? ' · ' + row.executions.length + ' 次执行' : '') +
         ' · ' +
         (job.projectName || '复盘')
@@ -115,11 +115,14 @@ export function DeleteRecord({ row, org, act, done, compact }) {
   const { job, messages, id, title, executions = job ? [job] : [], chat = [] } = row
   const grouped = executions.length > 1 || (job && chat.length > 0)
   const name = job ? '删除任务' : '删除对话'
-  const blocked = executions.some((j) => !['done', 'failed', 'blocked', 'canceled'].includes(j.status))
-    ? '请先结束任务'
-    : messages.some((m) => ['thinking', 'confirming', 'sending', 'waiting'].includes(m.status))
-      ? '请先处理待确认或执行中的消息'
-      : ''
+  const blocked =
+    row.preparation?.waiting ||
+    row.items?.some((x) => x.preparation?.waiting) ||
+    executions.some((j) => !['done', 'failed', 'blocked', 'canceled'].includes(j.status))
+      ? '请先结束任务'
+      : messages.some((m) => ['thinking', 'confirming', 'sending', 'waiting'].includes(m.status))
+        ? '请先处理待确认或执行中的消息'
+        : ''
   useEffect(() => {
     if (!asking) return
     const el = modal.current

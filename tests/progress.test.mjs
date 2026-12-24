@@ -51,17 +51,18 @@ test('public activity does not copy payloads or count duplicate item completions
     status: 'completed',
     aggregatedOutput: 'secret',
   }
-  log.record(item, 1000)
-  log.record({ ...item, id: '2' }, 1500)
-  log.record({ ...item, id: '2' }, 1800)
-  log.record({ ...item, id: '3', exitCode: 1 }, 4100)
+  log.record(item, 'item/completed', 1000)
+  log.record({ ...item, id: '2' }, 'item/completed', 1500)
+  log.record({ ...item, id: '2' }, 'item/completed', 1800)
+  log.record({ ...item, id: '3', exitCode: 1 }, 'item/completed', 4100)
   log.record({ type: 'reasoning', id: '4', text: 'private' })
-  assert.equal(snapshots.length, 2)
+  assert.equal(snapshots.length, 3)
   assert.equal(snapshots[0].rows[0].count, 1)
   assert.deepEqual(
     log.snapshot().rows.map((x) => [x.kind, x.status, x.count]),
     [
-      ['command', 'done', 2],
+      ['command', 'done', 1],
+      ['command', 'done', 1],
       ['command', 'error', 1],
     ],
   )
@@ -83,4 +84,28 @@ test('legacy progress fits only a unique time window and never crosses roles or 
   assert.deepEqual(result.groups.get(live), [updates[1]])
   assert.deepEqual(result.remaining, updates.slice(2))
   assert.equal(elapsed(931000), '15 分钟 31 秒')
+})
+
+test('interrupted turns keep public tool events exactly once without retaining private arguments', async () => {
+  const { preserveTurn } = await import('../plugins/codex-council/lib/progress.mjs')
+  const log = operationLog(() => {})
+  const item = { id: 'i', type: 'dynamicToolCall', tool: 'sinan_search_history', arguments: 'sensitive' }
+  log.record(item, 'item/started', 100)
+  const job = { steps: [] },
+    live = {
+      actor: 'a',
+      phase: 'propose',
+      since: 50,
+      turnId: 't',
+      threadId: 'th',
+      operations: log.snapshot(),
+      pid: 1,
+    }
+  preserveTurn(job, live, 101)
+  preserveTurn(job, live, 102)
+  log.record({ ...item, success: false }, 'item/completed', 103)
+  assert.equal(job.publicTurns.length, 1)
+  assert.equal(job.publicTurns[0].operations.rows[0].status, 'running')
+  assert.equal(log.snapshot().rows[0].status, 'error')
+  assert.doesNotMatch(JSON.stringify(job), /sensitive|pid/)
 })

@@ -1,9 +1,10 @@
+import { prepareTrial, checkTrialCommit } from './delivery-trials.mjs'
 import { stagePrinciple } from './capability-review.mjs'
 import { binding } from './agents.mjs'
 import { mayOrganize } from './authority.mjs'
 import { personal } from './methodology.mjs'
 import { bookFor, focus, samePractice } from './practice.mjs'
-import { changesOrganization, tally } from './decision.mjs'
+import { backgroundReview, changesOrganization, decisionFacts, tally } from './decision.mjs'
 import { restructure, scopes, validateMatrix } from './matrix.mjs'
 import { fillRanks, rankError, edgesKey, types } from './relations.mjs'
 import { uid, organization } from './templates.mjs'
@@ -70,6 +71,7 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
     const title = text(r.title, 36),
       duty = text(r.duty, 2000)
     const next = {
+      ...(old?.department && { department: old.department }),
       ...binding({ agent: old?.agent, model: r.model, effort: r.effort }),
       id,
       parent,
@@ -190,6 +192,7 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
   }))
   for (const p of projects) check(p.owner !== p.review, '交接后执行人和复核人冲突。')
   const links = restructure(o, proposed, projects, ids, transfer, plan.relations || [], changes)
+  const trial = prepareTrial(s, o, plan, proposed, links, ids, changes)
   const methods = []
   for (const m of plan.methods || []) {
     if (!personal(o, [m.when, m.how, m.avoid, m.verify])) continue
@@ -214,7 +217,7 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
     methods.push(draft)
     changes.push(r.title + ' · 候选方法「' + draft.when + '」')
   }
-  return { changes, roles: proposed, departures, projects, links, methods }
+  return { changes, roles: proposed, departures, projects, links, methods, ...(trial && { trial }) }
 }
 // A template has names, not permanent identifiers. Preserve existing identities and
 // require explicit role-menu operations for renames and departures.
@@ -236,6 +239,7 @@ export function applyTemplate(s, o, value, models) {
       changes.push('新增 ' + row.title)
       return next
     }
+    if (old.department && !next.department) next.department = old.department
     if (old.instanceLimit !== undefined) next.instanceLimit = old.instanceLimit
     if (data.roles.find((r) => r.title === row.title)?.canManageRules === undefined)
       next.canManageRules = old.canManageRules ?? !old.parent
@@ -244,6 +248,7 @@ export function applyTemplate(s, o, value, models) {
       changes.push('更新规则权限 · ' + row.title)
     }
     const modified = [
+      'department',
       'parent',
       'duty',
       'face',
@@ -387,7 +392,14 @@ export function applyPlan(s, o, event) {
     retired: o.retired.length,
     projects: mapping(s, o),
   }
+  checkTrialCommit(s, o, event.plan.trial)
+  if (event.plan.trial) undo.deliveryTrials = structuredClone(o.deliveryTrials || [])
   enact(s, o, event.plan)
+  if (event.plan.trial) {
+    const trial = structuredClone(event.plan.trial)
+    trial.decision = event.id
+    o.deliveryTrials = [...(o.deliveryTrials || []).filter((t) => t.project !== trial.project), trial]
+  }
   undo.methods = []
   for (const m of event.plan.methods || []) {
     if (!personal(o, [m.when, m.how, m.avoid, m.verify])) continue
@@ -426,6 +438,11 @@ export function rollback(s, o, event) {
   for (const b of Object.values(o.books || {}))
     b.methods = b.methods.filter((m) => !u.methods?.includes(m.id))
   o.retired.length = u.retired
+  if (u.deliveryTrials)
+    o.deliveryTrials = u.deliveryTrials.map((t) => ({
+      ...t,
+      used: Math.max(t.used, ...(o.deliveryTrials || []).filter((x) => x.id === t.id).map((x) => x.used)),
+    }))
   if (u.settings) Object.assign(o, u.settings)
   delete o.undo
   event.undone = true
@@ -501,6 +518,52 @@ export function assess(s, j, plan, models) {
     proposal: 'pending',
     plan: prepared,
   })
-  if (!manual && j.mode === 'auto' && o.policy.mode === 'auto') applyPlan(s, o, event)
+  if (!manual && j.mode === 'auto' && o.policy.mode === 'auto') {
+    if (backgroundReview(j) && !available(o, s)) event.deferred = true
+    else applyPlan(s, o, event)
+  }
   return event
+}
+
+// Run before granting new work, also on service restart. Applying a plan is
+// its own transaction so validation failures cannot undo a project delivery.
+export function flushDecisions(store) {
+  for (const event of store.read().events || []) {
+    if (!event.deferred) continue
+    const s = store.read()
+    const o = s.orgs.find((x) => x.id === event.org)
+    const j = s.jobs.find((x) => x.org === event.org && x.id === event.job)
+    const eligible =
+      o &&
+      backgroundReview(j) &&
+      j.status === 'done' &&
+      j.mode === 'auto' &&
+      !j.manualStructure &&
+      o.autoStructure !== false &&
+      o.policy.mode === 'auto' &&
+      o.rev === j.revision &&
+      o.rev === event.revision &&
+      event.proposal === 'pending' &&
+      decisionFacts(event)?.passed
+    // A queued, authorized staffing request may be the project's preflight.
+    // Changing rev here would invalidate that request before it could start.
+    if (
+      eligible &&
+      (!available(o, s) || s.jobs.some((x) => x.org === o.id && x.kind === 'audit' && pending(x)))
+    )
+      continue
+    try {
+      store.update((d) => {
+        const e = item(d.events, event.id)
+        if (eligible) applyPlan(d, item(d.orgs, e.org), e)
+        delete e.deferred
+      })
+    } catch (error) {
+      store.update((d) => {
+        const e = item(d.events, event.id)
+        delete e.deferred
+        e.applyError = error.message
+      })
+    }
+  }
 }

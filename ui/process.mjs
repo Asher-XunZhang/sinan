@@ -1,11 +1,15 @@
 // Old updates have no turn identifier. Associate only unambiguous intervals.
 export function indexUpdates(job) {
-  const steps = [...(job.steps || []), ...(job.live || [])]
+  const extra = [...(job.publicTurns || []), ...(job.reflections || []), job.timing?.receipt].filter(
+    (x) => x?.phase,
+  )
+  const steps = [...(job.steps || []), ...(job.live || []), ...extra]
   const groups = new Map(),
     remaining = []
   for (const update of job.updates || []) {
     const matches = steps.filter((step) => {
       if (
+        (update.threadId && step.threadId && update.threadId !== step.threadId) ||
         step.instanceId !== update.instanceId ||
         update.image ||
         step.actor !== update.actor ||
@@ -27,7 +31,8 @@ export function indexUpdates(job) {
     if (!groups.has(step)) groups.set(step, [])
     groups.get(step).push(update)
   }
-  return { groups, remaining }
+  const processes = extra.filter((x) => x.active || x.operations || x.progress?.length || groups.has(x))
+  return { groups, remaining, processes }
 }
 export function elapsed(ms) {
   const seconds = Math.floor(Math.max(ms, 0) / 1000)

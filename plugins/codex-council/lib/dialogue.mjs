@@ -1,6 +1,6 @@
 import { auditJobs, timelineSummary, timingGuide } from './timeline.mjs'
 import { auditRecord, auditQuestion, auditResponse } from './audit-followup.mjs'
-import { roleTrail } from './lineage.mjs'
+import { roleTrail, preparationFor } from './lineage.mjs'
 import { decisionContext, decisionAccess } from './decision-trail.mjs'
 import { incoming } from './uploads.mjs'
 import { supports, conversationRole } from './agents.mjs'
@@ -11,10 +11,11 @@ import { historyAccess } from './history.mjs'
 import { continuationProject } from './relations.mjs'
 import { annotated, annotations, needsConfirmation } from './annotations.mjs'
 import { roleRequest, applyRoleReply, intakeMemory } from './intent.mjs'
-import { operationLog } from './progress.mjs'
-import { streamsFor } from './replies.mjs'
+import { addProgress, operationLog } from './progress.mjs'
+import { auxiliaryTurn, streamsFor } from './replies.mjs'
 import { uid } from './templates.mjs'
 import { check, item } from './domain.mjs'
+import { controlScope } from './handoff.mjs'
 import { executiveRequest, decideTeam } from './team.mjs'
 import { executive } from './governance.mjs'
 import { taskSessions } from './sessions.mjs'
@@ -56,6 +57,28 @@ export function endOrders(j) {
     if (m.status === 'sending') m.status = 'unknown'
   }
 }
+// Only the internal router may address a pending instance before turn/start.
+// A caller posting a direct user command still needs the exact live turn.
+// The chat window is bounded. Retain the chain of an in-flight control
+// even if unrelated messages arrive while a worker is paused.
+export function removableMessage(scope, origin) {
+  const protectedIds = new Set([origin?.id, origin?.group, origin?.relay, origin?.notice].filter(Boolean))
+  for (const w of scope.instances || []) if (!w.ended && w.pauseSource) protectedIds.add(w.pauseSource)
+  const messages = scope.dialogue
+  for (let i = messages.length - 1; i >= 0; --i) {
+    const m = messages[i]
+    if (
+      protectedIds.has(m.id) ||
+      ['thinking', 'waiting', 'sending', 'confirming', 'deferred'].includes(m.status)
+    ) {
+      protectedIds.add(m.id)
+      for (const parent of [m.parentMessage, m.relay, m.notice, m.broadcast])
+        if (parent) protectedIds.add(parent)
+    }
+  }
+  return messages.findIndex((m) => !protectedIds.has(m.id) && !protectedIds.has(m.group))
+}
+export const routed = Symbol('task-scoped delivery')
 export function post(s, a) {
   const { o, j, role, scope } = recipient(s, a)
   check(a.rev === o.rev, '组织配置已更新，请刷新页面后重新操作。')
@@ -78,16 +101,17 @@ export function post(s, a) {
     a.instanceId !== undefined && j?.instances?.find((w) => w.id === a.instanceId && w.actor === role.id)
   if (a.instanceId !== undefined) {
     check(worker && ['askRole', 'directRole'].includes(a.type), '请选择本任务中的正确实例。')
-    if (order)
+    if (order && a[routed]) check(!worker.ended && worker.status !== 'stopping', '该实例已停止。')
+    else if (order)
       check(
         !worker.ended &&
           worker.status === 'running' &&
           j.live?.some((x) => x.instanceId === worker.id && x.turnId === a.turnId && x.turnId),
         '实例当前没有可调整的执行轮次。',
       )
-  } else if (order)
+  } else if (order && !a[routed])
     check(!j?.instances?.some((w) => w.actor === role.id && !w.ended), '请选择具体执行实例。')
-  if (order && j?.live?.some((x) => x.actor === role.id))
+  if (order && !a[routed] && j?.live?.some((x) => x.actor === role.id))
     check(supports(role, 'steer'), '当前 Agent 不支持插入指令。')
   if (team) check(j && ['queued', 'running'].includes(j.status), '请选择排队或运行中的任务。')
   const m = {
@@ -141,7 +165,8 @@ export function post(s, a) {
   m.approachVersion = writingVersion(o, role, j || m)
   if (order) {
     check(
-      !needsConfirmation([m.text, ...(refs || []).map((x) => x.annotation)].join(' ')),
+      a[routed]?.mode === 'pause' ||
+        !needsConfirmation([m.text, ...(refs || []).map((x) => x.annotation)].join(' ')),
       '需要先确认，请用普通发送。',
     )
     check(j && ['queued', 'running'].includes(j.status), '只能向排队或执行中的任务下达指令。')
@@ -177,9 +202,7 @@ export function post(s, a) {
     m.status = 'thinking'
   }
   if (messages.length >= 300) {
-    const old = messages.findIndex(
-      (x) => !['thinking', 'waiting', 'sending', 'confirming'].includes(x.status),
-    )
+    const old = removableMessage(scope, a[routed]?.source)
     check(old !== -1, '待处理的消息过多，请稍后再试。')
     messages.splice(old, 1)
   }
@@ -191,8 +214,12 @@ export function post(s, a) {
       m.text,
     )
   ) {
-    const reason =
-      j.status === 'blocked'
+    const prep = preparationFor(s.jobs, j)
+    const reason = prep?.waiting
+      ? prep.stoppable
+        ? prep.label + '，项目尚未开工。请点击「停止组织调整」取消本次调整。'
+        : prep.detail
+      : j.status === 'blocked'
         ? '本次任务已因阻塞结束，没有仍在运行的角色，无需中止。'
         : j.status === 'stopping'
           ? '任务正在停止，请等待角色退出。'
@@ -214,9 +241,17 @@ export function instruction(m) {
       m.id +
       '。' +
       m.text +
-      '。请核对本岗位是否受影响。不要重复执行他人的任务，必要时协调排期或依权限转交，保持原有权限与返回格式。'
+      '。这是知会，不能据此暂停或替换任务。请核对影响，不重复执行他人的任务，必要时协调排期或依权限转交，保持原有权限与返回格式。'
     )
-  if (m.relay) return '\n' + m.chief + '转交给你的本轮安排。遵守当前权限和复核要求，说明执行结果。' + m.text
+  if (m.relay)
+    return (
+      '\n转交编号 ' +
+      m.id +
+      '。' +
+      m.chief +
+      '转交给你的本轮安排。遵守当前权限和复核要求，说明执行结果。' +
+      m.text
+    )
   return (
     '\n指令编号 ' +
     m.id +
@@ -236,6 +271,7 @@ export function questions(store, root, open = taskSessions, queue) {
     if (team) a = { ...a, actor: executive(item(store.read().orgs, a.org)).id }
     const state = store.read()
     const { o, j, scope, role } = recipient(state, a)
+    const view = team ? controlScope(j) : undefined
     const question = item(scope.dialogue, id)
     const thread = scope.dialogue.filter(
       (m) =>
@@ -247,6 +283,7 @@ export function questions(store, root, open = taskSessions, queue) {
     check(thread.includes(question), '消息与收件岗位不匹配。')
     if (question.status !== 'thinking' || controller.signal.aborted) return
     const worker = j?.instances?.find((w) => w.id === question.instanceId)
+    const prep = preparationFor(state.jobs, j)
     const visible = (x) => !worker || (x.instanceId || x.workerId) === worker.id
     const context = {
       当前实例: worker,
@@ -260,11 +297,11 @@ export function questions(store, root, open = taskSessions, queue) {
       duty: role.duty,
       task: j && {
         goal: j.goal,
-        status: j.outcome || j.status,
+        status: prep?.status || j.outcome || j.status,
         reflecting: j.status === 'running' && !!j.outcome,
         project: j.projectName,
         live: j.live?.filter(visible).map(({ role, phase, task }) => ({ role, phase, task })),
-        message: j.message,
+        message: prep ? prep.label + '。' + prep.detail : j.prerequisite?.error || j.message,
         steps: j.steps
           .filter((x) => x.actor === role.id && visible(x))
           .slice(-6)
@@ -330,14 +367,7 @@ export function questions(store, root, open = taskSessions, queue) {
         onDelta: stream.delta,
         onOperation: ops.record,
         onUpdate: (text, image, progressItem) => {
-          if (image || typeof text !== 'string' || !text.trim()) return
-          record((m) => {
-            if (m.progress?.length >= 30) m.olderProgress = true
-            m.progress = [
-              ...(m.progress || []),
-              { at: Date.now(), text: text.slice(0, 2000), truncated: text.length > 2000, progressItem },
-            ].slice(-30)
-          })
+          if (!image) record((m) => addProgress(m, text, progressItem))
         },
         ...(team
           ? executiveRequest(
@@ -370,11 +400,24 @@ export function questions(store, root, open = taskSessions, queue) {
           spec.prompt
       }
       auditQuestion(spec, audit)
-      const output = await pool.run(conversational ? assessConversation(spec) : spec, controller.signal)
+      // Keep the public response identity separate from m.turnId (an order's delivery receipt).
+      const bindResponse = ({ threadId, turnId } = {}) => {
+        if (threadId && turnId)
+          record((m) => {
+            m.responseTurn = { threadId, turnId }
+          })
+      }
+      const output = await pool.run(
+        conversational ? assessConversation(spec) : spec,
+        controller.signal,
+        bindResponse,
+      )
       controller.signal.throwIfAborted()
       record((m) => {
         const info = auditResponse(output, audit)
         if (info) m.assessment = info
+        if (output.threadId && output.turnId)
+          m.responseTurn = { threadId: output.threadId, turnId: output.turnId }
         m.responseTime = Math.max(0, Date.now() - started)
         if (ops.snapshot()) m.operations = ops.snapshot()
       })
@@ -393,7 +436,11 @@ export function questions(store, root, open = taskSessions, queue) {
               undefined,
               controller.signal,
             )
-            return approvals.run({ ...spec, cwd: root }, controller.signal)
+            return auxiliaryTurn(
+              store,
+              { org: a.org, job: a.job, message: id, phase: 'authorization', role: spec.role },
+              (hooks, bind) => approvals.run({ ...spec, ...hooks, cwd: root }, controller.signal, bind),
+            )
           }
           const outcome = await consider(store, a, id, output, run, controller.signal)
           controller.signal.throwIfAborted()
@@ -408,7 +455,7 @@ export function questions(store, root, open = taskSessions, queue) {
       }
       if (team) {
         controller.signal.throwIfAborted()
-        const applied = store.update((s) => decideTeam(s, a, id, output, memory))
+        const applied = store.update((s) => decideTeam(s, a, id, output, memory, view))
         if (applied) {
           if (applied.replace) queue.cancel(applied.job)
           for (const actor of applied.actors) queue.deliver(applied.job, actor)

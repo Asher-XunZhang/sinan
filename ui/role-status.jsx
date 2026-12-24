@@ -47,8 +47,15 @@ export function awaitingReport(job, actor) {
     !!job.live?.some((x) => downstream.has(x.actor) && !['learn', 'reflect', 'timing'].includes(x.phase))
   )
 }
-function describe({ live, last, step, job, actor, participant, pending, label }) {
+function describe({ live, last, step, job, actor, participant, pending, label, preparation }) {
   if (pending) return ['pending', '待确认']
+  if (preparation && (preparation.audit.administrator === actor || job.owner === actor)) {
+    const { status, audit, label } = preparation
+    if (status === 'running' && audit.administrator === actor) return ['running', label]
+    if (status === 'canceled' || status === 'done') return [status, label]
+    if (!preparation.waiting || status === 'interrupted') return ['blocked', label]
+    return ['waiting', label]
+  }
   const active = job?.status === 'running' && !job.outcome
   const workers = active ? job.instances?.filter((w) => w.actor === actor && !w.ended) || [] : []
   if (last?.status === 'confirming') return ['pending', '待确认']

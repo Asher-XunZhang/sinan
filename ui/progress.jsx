@@ -1,7 +1,10 @@
+import { CommandChain } from './trial'
 import { intervals, auditJobs } from '../plugins/codex-council/lib/timeline.mjs'
+import { preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
 import React, { useEffect, useState } from 'react'
 import { Circle, CircleAlert, CircleCheck, Clock3 } from 'lucide-react'
 import { phases, statuses } from './common'
+import { TaskMeter } from './task-meter'
 import './progress.css'
 const reasons = {
   instance: '等同岗名额',
@@ -146,7 +149,7 @@ function Timeline({ job }) {
   )
 }
 // Summarize transitions, never echo the instruction or the reply.
-function KeyEvents({ job }) {
+function KeyEvents({ job, preparation }) {
   const [all, showAll] = useState(false)
   const events = []
   const add = (at, state, title, note, branch) => events.push({ at, state, title, note, branch })
@@ -207,7 +210,8 @@ function KeyEvents({ job }) {
     }
     if (!job.live?.length && job.waitingReason) add(undefined, 'wait', job.waitingReason, '等待中')
   }
-  if (job.ended)
+  if (job.ended && preparation) add(job.ended, 'record', '已发起组织调整', preparation.label)
+  else if (job.ended)
     add(job.ended, job.status === 'done' ? 'done' : 'problem', statuses[job.status] || '执行结束')
   events.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity))
   const { rows, nav } = usePage(events)
@@ -266,9 +270,17 @@ function KeyEvents({ job }) {
 }
 function ProgressDetail({ job, path, jobs }) {
   const audit = job.kind === 'audit'
-  const choices = audit ? [job, ...auditJobs(jobs, job)] : [...path].reverse()
+  const choices = audit
+    ? [job, ...auditJobs(jobs, job)]
+    : path
+        .flatMap((x) => {
+          const prep = preparationFor(jobs, x)
+          return prep ? [x, prep.audit] : [x]
+        })
+        .reverse()
   const [id, view] = useState(null)
-  const selected = choices.find((x) => x.id === id) || job
+  const current = choices[0]
+  const selected = choices.find((x) => x.id === id) || current
   const [branches, switchView] = useState(false)
   return (
     <section className="progress-detail">
@@ -278,12 +290,18 @@ function ProgressDetail({ job, path, jobs }) {
             <select
               aria-label={audit ? '复盘依据' : '执行轮次'}
               value={selected.id}
-              onChange={(e) => view(e.target.value === job.id ? null : e.target.value)}
+              onChange={(e) => view(e.target.value === current.id ? null : e.target.value)}
             >
               {choices.map((x, i) => (
                 <option key={x.id} value={x.id}>
-                  {audit ? (i ? '任务 ' + i : '本次复盘') : '第 ' + (choices.length - i) + ' 轮'} ·{' '}
-                  {x.created ? when(x.created, true) : ''} ·{' '}
+                  {audit
+                    ? i
+                      ? '任务 ' + i
+                      : '本次复盘'
+                    : x.kind === 'audit'
+                      ? '组织调整'
+                      : '第 ' + (path.indexOf(x) + 1) + ' 轮'}{' '}
+                  · {x.created ? when(x.created, true) : ''} ·{' '}
                   {(x.shortTitle || x.goal || x.projectName || '').slice(0, 42)} · {x.id}
                 </option>
               ))}
@@ -303,16 +321,22 @@ function ProgressDetail({ job, path, jobs }) {
         </div>
       </div>
       <div className="time-body" key={selected.id + branches}>
-        {branches ? <Timeline job={selected} /> : <KeyEvents job={selected} />}
+        <CommandChain job={selected} />
+        {branches ? (
+          <Timeline job={selected} />
+        ) : (
+          <KeyEvents job={selected} preparation={preparationFor(jobs, selected)} />
+        )}
       </div>
     </section>
   )
 }
-export function TaskProgress({ job, pending, path = [job], jobs = [] }) {
+export function TaskProgress({ job, pending, path = [job], jobs = [], showUsage = false }) {
   const [open, toggle] = useState(false)
+  const prep = preparationFor(jobs, job)
   const live = job.live || [],
     latest = job.steps?.at(-1)
-  const active = ['running', 'queued'].includes(job.status)
+  const active = prep?.waiting || ['running', 'queued'].includes(job.status)
   const x = live.find((s) => s.phase !== 'waiting') || live[0]
   const queue = live.find((s) => s.phase === 'waiting' && s !== x)
   const upstream = job.dependencyWaits?.find((w) => !w.end)
@@ -324,45 +348,49 @@ export function TaskProgress({ job, pending, path = [job], jobs = [] }) {
       : dispute
         ? dispute.target + ' · 分工协商中'
         : null
-  const text =
-    job.waitingReason ||
-    (job.status === 'queued'
-      ? '已排队，等待执行'
-      : x
-        ? [x.role, action(x)].filter(Boolean).join(' · ') +
-          (live.length > 1 ? ' 等 ' + live.length + ' 项' : '')
-        : job.outcome
-          ? '交付结论已记录，正在复盘'
-          : latest?.returnForCorrection
-            ? '复核已退回，等待执行人修正'
-            : '正在衔接下一步')
-  const next =
-    wait ||
-    (x?.phase === 'criteria'
-      ? '确定验收条件后执行'
-      : x?.phase === 'dispatch'
-        ? '下一步按分工执行'
-        : x?.phase === 'review'
-          ? '按复核结论处理'
-          : x?.phase === 'work' && job.review && job.review !== 'none'
-            ? '提交后复核'
-            : x?.phase === 'waiting'
-              ? '就绪后继续'
-              : null)
+  const text = prep?.waiting
+    ? prep.label
+    : job.waitingReason ||
+      (job.status === 'queued'
+        ? '已排队，等待执行'
+        : x
+          ? [x.role, action(x)].filter(Boolean).join(' · ') +
+            (live.length > 1 ? ' 等 ' + live.length + ' 项' : '')
+          : job.outcome
+            ? '交付结论已记录，正在复盘'
+            : latest?.returnForCorrection
+              ? '复核已退回，等待执行人修正'
+              : '正在衔接下一步')
+  const next = prep?.waiting
+    ? prep.detail
+    : wait ||
+      (x?.phase === 'criteria'
+        ? '确定验收条件后执行'
+        : x?.phase === 'dispatch'
+          ? '下一步按分工执行'
+          : x?.phase === 'review'
+            ? '按复核结论处理'
+            : x?.phase === 'work' && job.review && job.review !== 'none'
+              ? '提交后复核'
+              : x?.phase === 'waiting'
+                ? '就绪后继续'
+                : null)
+  const actionLabel = pending ? '待你确认' : prep?.status === 'interrupted' ? '待核对' : '无需操作'
   const summary = active
-    ? [text, next, pending ? '待你确认' : '无需操作'].filter(Boolean).join(' · ')
+    ? [text, next, actionLabel].filter(Boolean).join(' · ')
     : job.kind === 'audit'
       ? '查看复盘进度和任务时间线'
       : '查看任务进度'
   return (
-    <div className="chat-progress" data-active={active}>
+    <div className="chat-progress" data-active={active} data-meter={showUsage}>
       <button type="button" aria-expanded={open} onClick={() => toggle(!open)} title={summary}>
         <span role="status" aria-live="polite">
           {active ? [text, next].filter(Boolean).join(' · ') : summary}
         </span>
-        {active && <b>{pending ? '待你确认' : '无需操作'}</b>}
+        {active && <b>{actionLabel}</b>}
         <span aria-hidden>{open ? '⌃' : '⌄'}</span>
       </button>
+      {showUsage && <TaskMeter key={job.id} job={job} jobs={jobs} />}
       {open && <ProgressDetail job={job} path={path} jobs={jobs} />}
     </div>
   )

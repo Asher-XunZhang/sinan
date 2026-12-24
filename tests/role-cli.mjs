@@ -236,6 +236,16 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (route === 'answer') {
         if (text === '进展如何？' && existsSync(turnFile('stream-check'))) {
           const context = { threadId: p.threadId, turnId }
+          const operation = {
+            id: 'history-01',
+            type: 'dynamicToolCall',
+            tool: 'sinan_search_history',
+            arguments: { query: 'never-echo' },
+          }
+          emit({
+            method: 'item/started',
+            params: { ...context, item: { ...operation, status: 'inProgress' } },
+          })
           const item = { type: 'agentMessage', phase: 'commentary', id: 'announced' }
           emit({ method: 'item/started', params: { ...context, item } })
           const tell = (delta) =>
@@ -243,6 +253,18 @@ for await (const line of createInterface({ input: process.stdin })) {
           tell('正在核对项目目录')
           for (let n = 0; n < 300 && !existsSync(turnFile('stream-continue')); n++)
             await new Promise((done) => setTimeout(done, 50))
+          emit({
+            method: 'item/completed',
+            params: {
+              ...context,
+              item: {
+                ...operation,
+                status: 'completed',
+                success: true,
+                contentItems: [{ text: 'private-result' }],
+              },
+            },
+          })
           tell('和交付清单。')
           for (let n = 0; n < 300 && !existsSync(turnFile('stream-finish')); n++)
             await new Promise((done) => setTimeout(done, 50))

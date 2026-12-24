@@ -14,7 +14,10 @@ export function savedTemplate(s, id, models) {
 export function configure(s, o, a, models) {
   const config = (s.settings ??= { revision: 0 })
   check(a.revision === config.revision, '设置已更新，请重新打开设置后再保存。')
-  if (a.section === 'composer') {
+  if (a.section === 'taskUsage') {
+    check(typeof a.enabled === 'boolean', '请选择是否显示任务用量。')
+    config.showTaskUsage = a.enabled
+  } else if (a.section === 'composer') {
     check(['enter', 'modifier'].includes(a.sendKey), '请选择发送快捷键。')
     config.sendKey = a.sendKey
   } else if (a.section === 'permissions') {

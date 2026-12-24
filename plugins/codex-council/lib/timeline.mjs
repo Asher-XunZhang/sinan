@@ -1,3 +1,4 @@
+import { scheduleEvidence } from './schedule-evidence.mjs'
 // Shared by the task view, review evidence and read-only decision tool.
 // Never infer idle time or resource contention from gaps between receipts.
 const finite = Number.isFinite
@@ -29,6 +30,19 @@ export function intervals(job, now = Date.now()) {
   }
   return rows.sort((a, b) => a.start - b.start)
 }
+// Union per cause. A waiter may overlap other useful work, so these are
+// contention signals, not a prediction of time saved.
+export function waitEvidence(job) {
+  const waits = new Map()
+  for (const { start, end, wait, cause } of intervals(job)) {
+    if (!wait || end <= start) continue
+    const row = waits.get(cause) ?? { end: start, ms: 0 }
+    row.ms += Math.max(0, end - Math.max(row.end, start))
+    row.end = Math.max(row.end, end)
+    waits.set(cause, row)
+  }
+  return waits.size ? Object.fromEntries([...waits].map(([k, v]) => [k, v.ms])) : undefined
+}
 export const auditWindow = 40
 export function auditJobs(jobs, audit) {
   const allowed = jobs.filter((x) => x.org === audit.org && x.kind === 'work')
@@ -36,7 +50,11 @@ export function auditJobs(jobs, audit) {
     return audit.timelineJobs.map((id) => allowed.find((x) => x.id === id)).filter(Boolean)
   const cutoff = audit.started ?? audit.created
   return allowed
-    .filter((x) => !finite(cutoff) || (x.ended ?? x.created) <= cutoff)
+    .filter(
+      (x) =>
+        !['running', 'stopping', 'queued', 'interrupted'].includes(x.status) &&
+        (!finite(cutoff) || (x.ended ?? x.created) <= cutoff),
+    )
     .sort(
       (a, b) =>
         Number(!!audit.reviewOf?.includes(b.id)) - Number(!!audit.reviewOf?.includes(a.id)) ||
@@ -71,6 +89,8 @@ export function timelinePage(job, offset) {
     分支: x.branch,
     岗位: x.role,
     实例: x.instanceNumber ?? x.number,
+    实例编号: x.instanceId ?? (x.capacityWaits ? x.id : undefined),
+    复核对象: x.reviewOf,
     阶段: cause ? '等待' : x.phase,
     状态: x.status,
     起止毫秒: [start, end],
@@ -83,6 +103,8 @@ export function timelinePage(job, offset) {
   }))
   return {
     ...timelineSummary(job, rows),
+    实施并行: scheduleEvidence(job),
+    复核并行: scheduleEvidence(job, 'review'),
     分支时间线: items,
     下一页: offset + items.length < rows.length ? offset + items.length : null,
   }

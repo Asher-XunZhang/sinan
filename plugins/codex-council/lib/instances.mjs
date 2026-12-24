@@ -12,7 +12,15 @@ export function instancePool(store) {
     store.update((s) => {
       const j = item(s.jobs, h.job)
       const row = item(j.instances, h.id)
+      if (row.pauseSource && Object.hasOwn(patch, 'pauseSource') && !patch.pauseSource) {
+        const m = j.dialogue?.find((x) => x.id === row.pauseSource)
+        if (m) m.resumeRequested = Date.now()
+      }
       Object.assign(row, patch)
+      if (patch.status === 'paused' && row.pauseSource) {
+        const m = j.dialogue?.find((m) => m.id === row.pauseSource)
+        if (m) m.pauseConfirmed = Date.now()
+      }
     })
   }
   function finishWait(h, end = Date.now()) {
@@ -54,7 +62,10 @@ export function instancePool(store) {
       job: j.id,
       org: j.org,
       actor: role.id,
-      key: j.org + '/' + role.id,
+      // A delivery keeps its lease while awaiting a reviewer. Two roles may
+      // review one another, so never wait for a nested delivery lease. All
+      // actual turns still share the same role and global limits in slots().
+      key: JSON.stringify([j.org, role.id, meta.reviewOf ? 'review' : 'delivery']),
       waits: [],
       limit: capacity(role),
       controller,
@@ -81,7 +92,9 @@ export function instancePool(store) {
         role: role.title,
         branch: meta.branch,
         task: meta.task,
+        ...(meta.reviewOf && { kind: 'review', reviewOf: meta.reviewOf, attempt: meta.attempt }),
         assignedBy: meta.assignedBy,
+        route: meta.route,
         limit: h.limit,
         capacityWaits: [],
         created: Date.now(),
@@ -107,6 +120,7 @@ export function instancePool(store) {
       pump()
       await h.ready.promise
       h.signal.throwIfAborted()
+      if (h.pause) await checkpoint(id, signal)
       const result = await execute({ workerId: id, workerNumber: row.number })
       h.signal.throwIfAborted()
       await checkpoint(id, signal)
@@ -136,7 +150,7 @@ export function instancePool(store) {
       // through the same queue, preserving the original ID and first start.
       h.owned = false
       h.ready = Promise.withResolvers()
-      change(h, { status: 'paused' })
+      change(h, { status: 'paused', interrupting: false })
       pump()
       await h.pause.promise
       h.signal.throwIfAborted()
@@ -145,7 +159,28 @@ export function instancePool(store) {
     }
     return AbortSignal.any([signal, h.signal])
   }
-  function control({ org, job, instanceId, operation, model }, models = []) {
+  // A pause cancels the current work turn only. Keep the lifetime signal
+  // separate so a user stop, shutdown or job cancellation always wins.
+  async function interruptible(id, signal, run) {
+    const h = handles.get(id)
+    for (;;) {
+      const lifetime = await checkpoint(id, signal)
+      lifetime.throwIfAborted()
+      if (h.pause) continue
+      const turn = new AbortController()
+      h.turn = turn
+      try {
+        const result = await run(AbortSignal.any([lifetime, turn.signal]))
+        return result
+      } catch (error) {
+        lifetime.throwIfAborted()
+        if (!turn.signal.aborted || error.unconfirmedInterrupt) throw error
+      } finally {
+        if (h.turn === turn) delete h.turn
+      }
+    }
+  }
+  function control({ org, job, instanceId, operation, model, turnId }, models = [], source) {
     const h = handles.get(instanceId)
     check(
       h &&
@@ -167,16 +202,41 @@ export function instancePool(store) {
     } else if (operation === 'stop') {
       change(h, { status: 'stopping' })
       h.controller.abort(new Error('已停止当前实例。'))
+    } else if (operation === 'interrupt') {
+      if (turnId)
+        check(
+          item(store.read().jobs, job).live?.some(
+            (x) => x.instanceId === instanceId && x.turnId === turnId,
+          ),
+          '轮次已变化，未中断。',
+        )
+      check(!h.pause || !h.turn?.signal.aborted, '该实例正在暂停。')
+      if (h.pause && !h.turn) throw Error('该实例已请求暂停。')
+      h.pause ??= Promise.withResolvers()
+      change(h, {
+        ...finishWait(h),
+        status: h.owned ? 'pausing' : 'paused',
+        interrupting: !!h.turn,
+        pauseSource: source,
+        pausedByUser: !source,
+      })
+      h.turn?.abort(new Error('暂停本轮实施。'))
     } else if (operation === 'pause' && !h.pause) {
       h.pause = Promise.withResolvers()
       change(h, { ...finishWait(h), status: h.owned ? 'pausing' : 'paused', pausedByUser: true })
     } else if (operation === 'resume' && h.pause) {
+      check(!h.turn?.signal.aborted, '暂停尚未确认，请稍候。')
       const p = h.pause
       h.pause = null
-      change(h, { status: h.owned ? 'running' : 'queued' })
+      change(h, {
+        status: h.owned ? 'running' : 'queued',
+        interrupting: false,
+        pausedByUser: false,
+        pauseSource: undefined,
+      })
       p.resolve()
       pump()
     } else throw Error('实例状态已变化，请刷新后重试。')
   }
-  return { run, control, checkpoint }
+  return { run, control, checkpoint, interruptible }
 }

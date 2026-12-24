@@ -1,3 +1,5 @@
+import { receiptRows } from './task-usage.mjs'
+
 // Comparisons are local to one role, project, model, effort and phase. A token
 // change is a signal to investigate, never evidence that the work was correct.
 const measured = (n) => Number.isSafeInteger(n) && n > 0
@@ -96,16 +98,8 @@ export function stageUsage(j) {
     total += n
     stages[phase] = (stages[phase] || 0) + n
   }
-  for (const x of j.steps) if (!x.advisory) add(x.phase, x.tokens)
-  for (const a of Object.values(j.applications || {}))
-    for (const x of a.steps) if (!x.automatic) add('authorization', x.tokens)
-  for (const x of j.routing || []) add('routing', x.tokens)
-  if (j.timing?.receipt) add('timing', j.timing.receipt.tokens)
-  for (const x of j.reflections || []) if (!x.local) add('reflect', x.tokens)
-  for (const m of j.meetings || []) {
-    if (!['confirmed', 'resolved'].includes(m.status)) complete = false
-    for (const x of m.lines) add('meeting', x.tokens)
-  }
+  for (const [phase, row] of receiptRows(j)) add(phase, row.tokens)
+  if (j.meetings?.some((m) => !['confirmed', 'resolved'].includes(m.status))) complete = false
   return { total, stages, complete: complete && total > 0 }
 }
 

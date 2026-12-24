@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t d" width="1480" height="1180" viewBox="0 0 1480 1180"><title id="t">司南 · 会话与持久化修改前后对比</title><desc id="d">从单行快照和岗位知会，到重新决策、按实例控制与独立回执。对照范围从问题发生时的客户端到本地验收版。</desc><style>text{font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif} .code{font-family:"SF Mono",Menlo,monospace}</style>
+<rect x="0" y="0" width="1480" height="1180" rx="0" fill="#F4F7F8" stroke="none" stroke-width="1.5"/>
+<g transform="translate(46 34) scale(0.46875)"><rect width="128" height="128" rx="30" fill="#00786A"/><g transform="translate(64 64) rotate(39) scale(2)"><path fill="#fff" d="M-10.3 0-2.1-22Q0-27 2.1-22L10.3 0Z"/><path fill="#FFCA55" d="M-10.3 0-2.1 22Q0 27 2.1 22L10.3 0Z"/><circle r="4.4" fill="#00786A"/></g></g>
+<text class="" x="124" y="77" font-size="42" font-weight="650" text-anchor="start" fill="#142F3A">司南    会话、派工与持久化</text>
+<text class="" x="1432" y="73" font-size="23" font-weight="500" text-anchor="end" fill="#4E6673">从一次委托到一次可核查的执行</text>
+<rect x="44" y="132" width="682" height="934" rx="24" fill="#FFF" stroke="#C9D9DC" stroke-width="1.5"/>
+<rect x="70" y="157" width="108" height="36" rx="18" fill="#F0F5F7" stroke="none" stroke-width="1.5"/>
+<text class="" x="124" y="182" font-size="19" font-weight="600" text-anchor="middle" fill="#4E6673">修改前</text>
+<text class="" x="196" y="184" font-size="27" font-weight="650" text-anchor="start" fill="#142F3A">按岗位通知，整份状态保存</text>
+<path d="M70 215h630" fill="none" stroke="#C9D9DC" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<text class="code" x="72" y="258" font-size="21" font-weight="600" text-anchor="start" fill="#4E6673">01</text>
+<text class="" x="121" y="258" font-size="23" font-weight="600" text-anchor="start" fill="#4E6673">用户补充要求</text>
+<text class="code" x="72" y="517" font-size="21" font-weight="600" text-anchor="start" fill="#4E6673">02</text>
+<text class="" x="121" y="517" font-size="23" font-weight="600" text-anchor="start" fill="#4E6673">执行中临时调整</text>
+<text class="code" x="72" y="856" font-size="21" font-weight="600" text-anchor="start" fill="#4E6673">03</text>
+<text class="" x="121" y="856" font-size="23" font-weight="600" text-anchor="start" fill="#4E6673">本地 SQLite 存储</text>
+<rect x="754" y="132" width="682" height="934" rx="24" fill="#FFF" stroke="#96CCBC" stroke-width="1.5"/>
+<rect x="780" y="157" width="108" height="36" rx="18" fill="#E2F5EE" stroke="none" stroke-width="1.5"/>
+<text class="" x="834" y="182" font-size="19" font-weight="600" text-anchor="middle" fill="#006F61">修改后</text>
+<text class="" x="906" y="184" font-size="27" font-weight="650" text-anchor="start" fill="#142F3A">按执行、实例和轮次关联</text>
+<path d="M780 215h630" fill="none" stroke="#C9D9DC" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<text class="code" x="782" y="258" font-size="21" font-weight="600" text-anchor="start" fill="#006F61">01</text>
+<text class="" x="831" y="258" font-size="23" font-weight="600" text-anchor="start" fill="#006F61">用户补充要求</text>
+<text class="code" x="782" y="517" font-size="21" font-weight="600" text-anchor="start" fill="#006F61">02</text>
+<text class="" x="831" y="517" font-size="23" font-weight="600" text-anchor="start" fill="#006F61">执行中临时调整</text>
+<text class="code" x="782" y="856" font-size="21" font-weight="600" text-anchor="start" fill="#006F61">03</text>
+<text class="" x="831" y="856" font-size="23" font-weight="600" text-anchor="start" fill="#006F61">本地 SQLite 存储</text>
+<rect x="72" y="282" width="284" height="84" rx="12" fill="#F0F5F7" stroke="none" stroke-width="1.5"/>
+<text class="" x="214" y="315" font-size="24" font-weight="600" text-anchor="middle" fill="#142F3A">原对话</text>
+<text class="" x="214" y="346" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">初次请求与预分工</text>
+<path d="M357 324H405" fill="none" stroke="#4E6673" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M398 318l7 6 -7 6" fill="none" stroke="#4E6673" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<rect x="407" y="282" width="290" height="84" rx="12" fill="#FFF2E3" stroke="none" stroke-width="1.5"/>
+<text class="" x="552" y="315" font-size="24" font-weight="600" text-anchor="middle" fill="#98501B">确认后开工</text>
+<text class="" x="552" y="346" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">仍可能沿用旧分工</text>
+<path d="M86 399v55" fill="none" stroke="#98501B" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<text class="" x="104" y="416" font-size="22" font-weight="500" text-anchor="start" fill="#142F3A">确认要在组织里新增岗位，原安排却可能继续让</text>
+<text class="" x="104" y="451" font-size="22" font-weight="500" text-anchor="start" fill="#142F3A">研发团队在应用内开发“角色管理”。</text>
+<rect x="782" y="282" width="264" height="84" rx="12" fill="#F0F5F7" stroke="none" stroke-width="1.5"/>
+<text class="" x="914" y="315" font-size="24" font-weight="600" text-anchor="middle" fill="#142F3A">原对话与消息</text>
+<text class="" x="914" y="346" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">确认内容和补充要求</text>
+<path d="M1047 324H1090" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M1083 318l7 6 -7 6" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<rect x="1092" y="282" width="315" height="84" rx="12" fill="#E2F5EE" stroke="none" stroke-width="1.5"/>
+<text class="" x="1249.5" y="315" font-size="24" font-weight="600" text-anchor="middle" fill="#006F61">重新决策</text>
+<text class="" x="1249.5" y="346" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">模型选择负责人和参会方</text>
+<path d="M1249 367V392" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M1243 385l6 7 6 -7" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<rect x="782" y="395" width="625" height="67" rx="12" fill="#EDF4FE" stroke="none" stroke-width="1.5"/>
+<text class="" x="1094" y="421" font-size="21" font-weight="600" text-anchor="middle" fill="#28599E">需要新增岗位时，先取得有效决议</text>
+<text class="" x="1094" y="448" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">原执行 → 组织决议 → 同一对话下的新执行</text>
+<rect x="72" y="540" width="254" height="84" rx="12" fill="#F0F5F7" stroke="none" stroke-width="1.5"/>
+<text class="" x="199" y="573" font-size="24" font-weight="600" text-anchor="middle" fill="#142F3A">追加指令</text>
+<text class="" x="199" y="604" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">转交给主管</text>
+<path d="M327 582H374" fill="none" stroke="#4E6673" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M367 576l7 6 -7 6" fill="none" stroke="#4E6673" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<rect x="376" y="540" width="321" height="84" rx="12" fill="#FFF2E3" stroke="none" stroke-width="1.5"/>
+<text class="" x="536.5" y="573" font-size="24" font-weight="600" text-anchor="middle" fill="#98501B">后端工程师</text>
+<text class="" x="536.5" y="604" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">岗位收到知会</text>
+<path d="M536 625v25H219v29M536 650v29" fill="none" stroke="#98501B" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 7"/>
+<rect x="72" y="681" width="293" height="84" rx="12" fill="#F0F5F7" stroke="none" stroke-width="1.5"/>
+<text class="" x="218.5" y="714" font-size="24" font-weight="600" text-anchor="middle" fill="#142F3A">后端 #01</text>
+<text class="" x="218.5" y="745" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">是否暂停？</text>
+<rect x="392" y="681" width="305" height="84" rx="12" fill="#F0F5F7" stroke="none" stroke-width="1.5"/>
+<text class="" x="544.5" y="714" font-size="24" font-weight="600" text-anchor="middle" fill="#142F3A">后端 #02</text>
+<text class="" x="544.5" y="745" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">是否继续？</text>
+<text class="" x="385" y="808" font-size="22" font-weight="500" text-anchor="middle" fill="#98501B">仅凭岗位已收到，无法确认具体实例是否停下。</text>
+<rect x="782" y="540" width="266" height="84" rx="12" fill="#F0F5F7" stroke="none" stroke-width="1.5"/>
+<text class="" x="915" y="573" font-size="24" font-weight="600" text-anchor="middle" fill="#142F3A">当前会话的模型</text>
+<text class="" x="915" y="604" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">决定谁停、谁继续</text>
+<path d="M1049 582H1091" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M1084 576l7 6 -7 6" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<rect x="1093" y="540" width="314" height="84" rx="12" fill="#E2F5EE" stroke="none" stroke-width="1.5"/>
+<text class="" x="1250" y="573" font-size="24" font-weight="600" text-anchor="middle" fill="#006F61">司南调度器</text>
+<text class="" x="1250" y="604" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">核对权限、分支和目标轮次</text>
+<path d="M1250 625v25H922M1250 650h12" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M922 650V677" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M916 670l6 7 6 -7" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M1262 650V677" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<path d="M1256 670l6 7 6 -7" fill="none" stroke="#006F61" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="none"/>
+<rect x="782" y="681" width="280" height="84" rx="12" fill="#FFF2E3" stroke="none" stroke-width="1.5"/>
+<text class="" x="922" y="714" font-size="24" font-weight="600" text-anchor="middle" fill="#98501B">后端 #01 · 已暂停</text>
+<text class="" x="922" y="745" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">接口分支 · 收到中断确认</text>
+<rect x="1127" y="681" width="280" height="84" rx="12" fill="#E2F5EE" stroke="none" stroke-width="1.5"/>
+<text class="" x="1267" y="714" font-size="24" font-weight="600" text-anchor="middle" fill="#006F61">后端 #02 · 执行中</text>
+<text class="" x="1267" y="745" font-size="19" font-weight="500" text-anchor="middle" fill="#4E6673">回放分支 · 独立会话</text>
+<text class="" x="1094" y="808" font-size="22" font-weight="500" text-anchor="middle" fill="#006F61">指令关联来源消息、决策轮次、实例和执行回执。</text>
+<rect x="72" y="878" width="625" height="106" rx="12" fill="#F0F5F7" stroke="none" stroke-width="1.5"/>
+<text class="" x="385" y="917" font-size="25" font-weight="600" text-anchor="middle" fill="#142F3A">board  ·  一行 JSON</text>
+<text class="" x="385" y="958" font-size="21" font-weight="500" text-anchor="middle" fill="#4E6673">组织、项目、对话、步骤、指令与回执</text>
+<text class="" x="385" y="1025" font-size="22" font-weight="500" text-anchor="middle" fill="#4E6673">一条进度变化也要重新序列化整份状态。</text>
+<rect x="782" y="878" width="195" height="106" rx="12" fill="#E2F5EE" stroke="none" stroke-width="1.5"/>
+<text class="" x="879.5" y="918" font-size="24" font-weight="650" text-anchor="middle" fill="#006F61">entities</text>
+<text class="" x="879.5" y="956" font-size="19" font-weight="500" text-anchor="middle" fill="#142F3A">组织、项目、执行</text>
+<rect x="997" y="878" width="195" height="106" rx="12" fill="#E2F5EE" stroke="none" stroke-width="1.5"/>
+<text class="" x="1094.5" y="918" font-size="24" font-weight="650" text-anchor="middle" fill="#006F61">parts</text>
+<text class="" x="1094.5" y="956" font-size="19" font-weight="500" text-anchor="middle" fill="#142F3A">消息、分支、回执</text>
+<rect x="1212" y="878" width="195" height="106" rx="12" fill="#E2F5EE" stroke="none" stroke-width="1.5"/>
+<text class="" x="1309.5" y="918" font-size="24" font-weight="650" text-anchor="middle" fill="#006F61">SQL 视图</text>
+<text class="" x="1309.5" y="956" font-size="19" font-weight="500" text-anchor="middle" fill="#142F3A">关联查询与追溯</text>
+<text class="" x="1094" y="1025" font-size="22" font-weight="500" text-anchor="middle" fill="#006F61">只写变更记录和状态元数据，同一事务一起生效。</text>
+<text class="" x="48" y="1117" font-size="21" font-weight="650" text-anchor="start" fill="#142F3A">读图说明</text>
+<text class="" x="166" y="1117" font-size="20" font-weight="500" text-anchor="start" fill="#4E6673">左侧为问题发生时的行为，右侧为本地验收版。暂停与继续取自独立的三分支实测，图中仅画两个后端实例。</text>
+<text class="" x="48" y="1151" font-size="20" font-weight="500" text-anchor="start" fill="#4E6673">对话保留用户意图，一次对话可有多次执行。实例负责具体工作，每个模型会话可有多轮交互。</text>
+</svg>

@@ -5,6 +5,9 @@ import { staffingEvidence, calibrate, dispatchSignals } from '../plugins/codex-c
 import { intervals, timelineSummary, timelinePage } from '../plugins/codex-council/lib/timeline.mjs'
 import { saveApproach } from '../plugins/codex-council/lib/methodology.mjs'
 import { auditRecord, auditResponse } from '../plugins/codex-council/lib/audit-followup.mjs'
+import { confirmOrder, relayOrders, controlScope } from '../plugins/codex-council/lib/handoff.mjs'
+import { decideTeam } from '../plugins/codex-council/lib/team.mjs'
+import { steering } from '../plugins/codex-council/lib/steering.mjs'
 import { post } from '../plugins/codex-council/lib/dialogue.mjs'
 import { seed } from '../plugins/codex-council/lib/domain.mjs'
 function setup() {
@@ -248,4 +251,160 @@ test('an exclusive request waits for every active sibling after the newest one f
   gate.resolve()
   await Promise.all([a, next])
   assert.deepEqual(events, ['1', '2', '3'])
+})
+
+function activeTeam() {
+  const x = setup(),
+    { s, o, j } = x
+  const [ceo, tech, , , fe, be, pm] = o.roles
+  j.links = o.links.filter((l) => l.kind === 'manage')
+  j.instances = [fe, be, be].map((r, i) => ({
+    id: 'worker' + i,
+    number: i + 1,
+    actor: r.id,
+    role: r.title,
+    status: 'running',
+    branch: '1.1.' + i,
+    assignedBy: tech.id,
+    route: [ceo.title, tech.title, r.title],
+  }))
+  j.live = j.instances.map((w) => ({ ...w, instanceId: w.id, turnId: 'turn-' + w.id, phase: 'work' }))
+  j.steps.push({ actor: tech.id, phase: 'dispatch', assignments: [{ role: fe.id }, { role: be.id }] })
+  const id = post(s, {
+    type: 'directRole',
+    org: o.id,
+    job: j.id,
+    actor: ceo.id,
+    rev: o.rev,
+    text: '请立即调整，先讨论再继续',
+  })
+  const source = j.dialogue[0]
+  source.status = 'sending'
+  const audience = confirmOrder(j, source, 'ceo', 'coordinate')
+  return { ...x, id, ceo, tech, fe, be, pm, audience }
+}
+test('CEO sends notices to each current worker turn, includes the matrix manager and keeps relays distinct', async () => {
+  const { j, s, be, fe, tech, pm, audience } = activeTeam()
+  const seen = []
+  const inbox = steering(
+    { read: () => s, update: (fn) => fn(s) },
+    j.id,
+    {
+      async steer(live, text) {
+        seen.push([live.instanceId, live.turnId, text])
+      },
+    },
+    '.',
+    new AbortController().signal,
+  )
+  for (const actor of audience) inbox.deliver(actor)
+  await inbox.drain()
+  assert.deepEqual(
+    seen.map((x) => x.slice(0, 2)),
+    j.live.map((x) => [x.instanceId, x.turnId]),
+  )
+  assert.ok(audience.includes(pm.id))
+  const m = j.dialogue.find((x) => x.actor === tech.id)
+  m.status = 'sending'
+  confirmOrder(j, m, 'tech', 'coordinate')
+  const orders = [be, fe].map((x) => ({
+    message: m.id,
+    target: x.title,
+    task: '保留成果，按新接口调整',
+    mode: 'adjust',
+    branch: '*',
+  }))
+  assert.deepEqual(new Set(relayOrders(s, j, tech, 'tech', orders)), new Set([fe.id, be.id]))
+  assert.deepEqual(relayOrders(s, j, tech, 'tech', orders), [])
+  for (const actor of [fe, be]) inbox.deliver(actor.id)
+  await inbox.drain()
+  assert.equal(seen.length, 6)
+  assert.ok(seen.slice(3).every((x) => x[2].includes('新接口')))
+})
+
+test('no implicit pause from wording, notices, a supervisor or ambiguous branch, no control of a new turn', () => {
+  const { j, s, tech, ceo, be, id } = activeTeam()
+  const request = {
+    message: id,
+    target: tech.title,
+    task: '先暂停',
+    mode: 'pause',
+    branch: '*',
+    after: 'independent',
+  }
+  assert.deepEqual(relayOrders(s, j, ceo, 'ceo', [request]), [])
+  const note = j.dialogue.find((m) => m.actor === tech.id)
+  note.status = 'sending'
+  confirmOrder(j, note, 'tech', 'coordinate')
+  assert.deepEqual(
+    relayOrders(s, j, tech, 'tech', [{ ...request, target: be.title, message: note.id }]),
+    [],
+  )
+  assert.deepEqual(relayOrders(s, j, ceo, 'ceo', [{ ...request, mode: 'adjust', branch: '' }]), [tech.id])
+  const forwarded = j.dialogue.find((m) => m.relay === id)
+  forwarded.status = 'sending'
+  confirmOrder(j, forwarded, 'manager', 'coordinate')
+  const action = { ...request, message: forwarded.id, target: be.title, branch: '' }
+  assert.deepEqual(relayOrders(s, j, tech, 'manager', [action]), [])
+  const view = controlScope(j)
+  j.live[1].turnId = 'new-turn'
+  action.branch = j.instances[1].branch
+  assert.deepEqual(relayOrders(s, j, tech, 'manager', [action], view), [])
+  assert.match(forwarded.deliveryError, /轮次/)
+  assert.equal(j.dialogue.filter((m) => m.mode === 'pause').length, 0)
+  assert.deepEqual(relayOrders(s, j, tech, 'manager', [action, action]), [be.id])
+  assert.deepEqual(
+    j.dialogue.filter((m) => m.mode === 'pause').map((m) => m.instanceId),
+    ['worker1'],
+  )
+})
+
+test('a team adjustment broadcasts to every instance, pausing just the selected implementation', () => {
+  const { s, j, ceo, be, o } = activeTeam()
+  const action = {
+    type: 'teamRequest',
+    actor: ceo.id,
+    org: o.id,
+    rev: o.rev,
+    job: j.id,
+    text: '按新计划调整，先暂停接口',
+  }
+  const id = post(s, action)
+  const view = controlScope(j)
+  const result = {
+    decision: 'adjust',
+    order: '核对约定',
+    reply: '正在安排',
+    topic: '接口',
+    assignments: [{ role: be.title, instruction: '保留进度', pauseBranches: [j.instances[1].branch] }],
+  }
+  decideTeam(s, action, id, result, undefined, view)
+  const sent = j.dialogue.filter((m) => m.broadcast === id && m.instanceId)
+  assert.deepEqual(sent.map((m) => m.instanceId).sort(), ['worker0', 'worker1', 'worker2'])
+  assert.deepEqual(
+    sent.filter((m) => m.mode === 'pause').map((x) => x.targetTurn),
+    ['turn-worker1'],
+  )
+})
+test('an unconfirmed interrupt cannot mark a worker paused or automatically retry it', async () => {
+  const { s, j, r, o } = setup()
+  const fleet = instancePool({ read: () => s, update: (fn) => fn(s) })
+  const started = Promise.withResolvers(),
+    lifetime = new AbortController()
+  let runs = 0
+  const job = fleet.run(j, r, { branch: '1', task: 'write' }, lifetime.signal, ({ workerId }) =>
+    fleet.interruptible(workerId, lifetime.signal, async (signal) => {
+      runs++
+      started.resolve(workerId)
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      throw Object.assign(Error('未能确认中断'), { unconfirmedInterrupt: true })
+    }),
+  )
+  const worker = await started.promise
+  const action = { org: o.id, job: j.id, instanceId: worker, operation: 'interrupt' }
+  fleet.control(action)
+  assert.throws(() => fleet.control({ ...action, operation: 'resume' }), /尚未确认/)
+  await assert.rejects(job, /未能确认中断/)
+  assert.equal(runs, 1)
+  assert.equal(j.instances[0].status, 'blocked')
 })

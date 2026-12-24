@@ -1,4 +1,15 @@
 // Shared by UI and runner. Direction is always provider -> recipient, except symmetric peer links.
+// The manager ID identifies a subtree. Its human-facing name is independent of that ID.
+export function departmentName({ department, title }) {
+  if (department) return department
+  if (title === '参谋长') return '参谋部'
+  const name = title.replace(/(部长|处长|局长|科长|组长|主任|经理|总监|主管|负责人)$/u, (suffix) =>
+    ['部长', '处长', '局长', '科长', '组长'].includes(suffix) ? suffix[0] : '',
+  )
+  if (!name) return title + '团队'
+  if (/(中心|办公室|工作室|事业群|团队|小组|部|处|局|科|组|省|院|室|委员会)$/u.test(name)) return name
+  return name + (name === title ? '团队' : '部')
+}
 export const types = {
   manage: { name: '项目管理', color: '#356cda', hint: '收到上级任务后，可跨部门向该成员下发工作并验收。' },
   delegate: {
@@ -12,99 +23,112 @@ export const types = {
   audit: { name: '监督审计', color: '#ce5362', hint: '交付后只读检查风险和证据，可阻止通过。' },
 }
 export const alive = (l, now = Date.now()) => !l.suspended && (!l.until || l.until > now)
-export function orderedPair(roles, source, target) {
-  const i = roles.findIndex((r) => r.id === source),
-    j = roles.findIndex((r) => r.id === target)
-  if (i < 0 || j < 0) return { source, target }
-  return (roles[i].rank - roles[j].rank || i - j) > 0
-    ? { source: target, target: source }
-    : { source, target }
-}
+// The caller chooses direction. Neither visual depth nor roster order grants authority.
+
 export function rankError(source, target) {
   if (!target?.parent) return '最高负责人不能由其他角色管理。'
-  if (source.rank === target.rank) return '同级角色不能互相管理，可以建立平级协作关系。'
-  if (source.rank > target.rank) return '只有上级才能管理下级。'
+  if (source.id === target.id) return '不能向自己汇报。'
   return ''
 }
-export function relationError(kind, source, target) {
+export function wouldCycle(roles, source, target) {
+  const byId = new Map(roles.map((r) => [r.id, r.parent]))
+  for (let i = 0; source && i <= roles.length; i++, source = byId.get(source))
+    if (source === target) return true
+  return false
+}
+export function relationError(kind, source, target, roles) {
   if (!source || !target) return ''
   if (source.id === target.id) return '关系两端必须是不同角色。'
   if (!target.parent) return '最高负责人不能作为被管理或被调整的一方。'
-  if (kind === 'parent' || kind === 'manage') {
-    const issue = rankError(source, target)
-    if (issue) return issue
-    if (kind === 'manage' && !source.parent) return '最高负责人默认统筹，请选择其他项目负责人。'
-    if (kind === 'parent' && target.parent === source.id) return '已经是当前上级。'
-  }
+  if (kind === 'manage' && !source.parent) return '最高负责人默认统筹，请选择其他项目负责人。'
+  if (kind === 'parent' && target.parent === source.id) return '已经是当前上级。'
+  if (roles && ['parent', 'manage', 'delegate'].includes(kind) && wouldCycle(roles, source.id, target.id))
+    return '不能向自己的上级回派，关系将形成循环。'
   if (kind === 'peer' && source.rank !== target.rank) return '平级协作只适用于同级角色。'
-  if (kind === 'delegate' && (!target.parent || source.rank > target.rank)) return '不能向上级委派任务。'
   return ''
 }
 
-// A role has one direct parent. Other managers add paths, never another
-// parent. Process every incoming edge before propagating the longest depth.
-export function fillRanks(roles, links = [], now = Date.now()) {
-  const members = new Map(roles.map((r) => [r.id, r]))
-  const queue = roles.filter((r) => r.parent === null)
-  if (queue.length !== 1 || members.size !== roles.length)
+// An authority graph is checked per scope. A path in another project cannot close a cycle here.
+function traverse(roles, edges, depth) {
+  const next = new Map(roles.map((r) => [r.id, new Set()])),
+    degree = new Map(roles.map((r) => [r.id, 0]))
+  const root = roles.find((r) => r.parent === null)
+  if (!root || roles.filter((r) => r.parent === null).length !== 1 || next.size !== roles.length)
     throw Error('需要唯一的最高负责人和互不重复的角色。')
-  const next = new Map(roles.map((r) => [r.id, new Set()]))
-  const degree = new Map(roles.map((r) => [r.id, 0]))
-  function edge(source, target) {
-    if (!members.has(source) || !members.has(target)) throw Error('管理关系引用了不存在的角色。')
-    if (target === queue[0].id) throw Error('最高负责人不能由其他角色管理。')
-    if (next.get(source).has(target)) return
+  for (const { source, target } of edges) {
+    if (!next.has(source) || !next.has(target)) throw Error('管理关系引用了不存在的角色。')
+    if (target === root.id) throw Error('最高负责人不能由其他角色管理。')
+    if (next.get(source).has(target)) continue
     next.get(source).add(target)
     degree.set(target, degree.get(target) + 1)
   }
-  for (const r of roles) if (r.parent !== null) edge(r.parent, r.id)
-  for (const l of links) if (l?.kind === 'manage' && alive(l, now)) edge(l.source, l.target)
-  const rank = new Map([[queue[0].id, 1]])
-  for (let i = 0; i < queue.length; i++) {
-    const { id } = queue[i]
-    for (const child of next.get(id)) {
-      rank.set(child, Math.max(rank.get(child) || 0, rank.get(id) + 1))
-      degree.set(child, degree.get(child) - 1)
-      if (!degree.get(child)) queue.push(members.get(child))
+  const queue = [root.id],
+    levels = new Map([[root.id, 1]])
+  for (let i = 0; i < queue.length; i++)
+    for (const id of next.get(queue[i])) {
+      degree.set(id, degree.get(id) - 1)
+      if (!degree.get(id)) {
+        queue.push(id)
+        levels.set(id, levels.get(queue[i]) + 1)
+      }
     }
-  }
-  if (queue.length !== roles.length) throw Error('直属或项目管理关系形成了循环。')
-  for (const r of roles) r.rank = rank.get(r.id)
+  if (queue.length !== roles.length) throw Error('直属或项目派工关系形成了循环。')
+  if (depth) for (const r of roles) r.rank = levels.get(r.id)
+}
+const commandEdge = (l) => ['manage', 'delegate'].includes(l.kind)
+export function fillRanks(roles, links = [], now = Date.now()) {
+  const tree = roles.filter((r) => r.parent !== null).map((r) => ({ source: r.parent, target: r.id }))
+  traverse(roles, tree, true)
+  const scoped = new Map(),
+    common = []
+  for (const l of links)
+    if (l && commandEdge(l) && alive(l, now)) {
+      if (!l.project) common.push(l)
+      else {
+        if (!scoped.has(l.project)) scoped.set(l.project, [])
+        scoped.get(l.project).push(l)
+      }
+    }
+  if (common.length) traverse(roles, [...tree, ...common])
+  for (const edges of scoped.values()) traverse(roles, [...tree, ...common, ...edges])
 }
 export function refreshTree(o, now = Date.now()) {
   fillRanks(o.roles, o.links, now)
+  delete o.rankExpiry
   for (const r of o.roles) r.canManageRules ??= !r.parent
   Object.assign(
     o.roles.find((r) => !r.parent),
     { canManageOrg: true, canImproveResponse: true },
   )
   const byId = new Map(o.roles.map((r) => [r.id, r]))
-  let expiry = Infinity
   for (const l of o.links) {
-    if (l.kind === 'manage') {
-      if (l.until > now) expiry = Math.min(expiry, l.until)
-      continue
-    }
+    if (commandEdge(l)) continue
     const error = relationError(l.kind, byId.get(l.source), byId.get(l.target))
     if (error) l.suspended = error
     else delete l.suspended
   }
-  if (expiry === Infinity) delete o.rankExpiry
-  else o.rankExpiry = expiry
 }
-// Older versions accepted cyclic project management lines. Keep these
-// records editable without letting them block startup or affect assignments.
+// Preserve the original IDs and historical snapshots. Never silently enable a previously suspended grant.
 export function loadTree(o) {
-  try {
-    refreshTree(o)
-  } catch (error) {
-    fillRanks(o.roles)
-    const roles = new Map(o.roles.map((r) => [r.id, r]))
-    for (const l of o.links)
-      if (l.kind === 'manage' && alive(l) && roles.get(l.source)?.rank >= roles.get(l.target)?.rank)
-        l.suspended = '旧管理线与当前层级冲突，请重新设置。'
-    refreshTree(o)
+  fillRanks(o.roles)
+  const accepted = []
+  for (const l of o.links) {
+    if (!commandEdge(l) || !alive(l)) continue
+    try {
+      const from = o.roles.find((r) => r.id === l.source),
+        to = o.roles.find((r) => r.id === l.target)
+      const issue = relationError(l.kind, from, to, o.roles)
+      if (issue) {
+        l.suspended = issue
+        continue
+      }
+      fillRanks(o.roles, [...accepted, l])
+      accepted.push(l)
+    } catch {
+      l.suspended = '旧派工关系存在循环或岗位失效，请重新设置。'
+    }
   }
+  refreshTree(o)
 }
 export const inScope = (l, p, now = Date.now()) =>
   alive(l, now) &&
@@ -187,9 +211,5 @@ export function score(j, now = Date.now()) {
 // A missing flag is the pre-permission format. The chief can explicitly delegate away this right.
 export const mayEditRules = (role) => !!role && (role.canManageRules ?? !role.parent) === true
 export function ruleEditor(o) {
-  const roles = o.rankExpiry && o.rankExpiry <= Date.now() ? o.roles.map((r) => ({ ...r })) : o.roles
-  if (roles !== o.roles) fillRanks(roles, o.links)
-  return roles
-    .filter(mayEditRules)
-    .reduce((leader, r) => (!leader || r.rank < leader.rank ? r : leader), undefined)
+  return o.roles.find((r) => !r.parent && mayEditRules(r)) || o.roles.find(mayEditRules)
 }

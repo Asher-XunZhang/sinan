@@ -160,14 +160,15 @@ function connect(cwd) {
     else current.receive(m)
   })
   const ready = rpc('initialize', {
-    clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.9.3' },
+    clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.10.0' },
     capabilities: { experimentalApi: true },
   }).then(() => send({ method: 'initialized', params: {} }))
-  async function turn(params, signal, onStart, onUpdate, onDelta, onRequest, onActivity) {
+  async function turn(params, signal, onStart, onUpdate, onDelta, onRequest, onActivity, onUsage) {
     signal.throwIfAborted()
     const { threadId } = params
     check(!active.has(threadId), '该岗位的上一轮仍在执行。')
     let text,
+      completed = false,
       grace,
       total,
       waitingAtTimeout = false
@@ -177,7 +178,8 @@ function connect(cwd) {
     waiter.promise.catch(() => {})
     const requests = new Map(),
       files = new Map(),
-      commentary = new Set()
+      commentary = new Set(),
+      published = new Set()
     const current = {
       ...waiter,
       buffer: [],
@@ -211,13 +213,17 @@ function connect(cwd) {
         }
         if ((p.turnId || p.turn?.id) !== current.id) return
         monitor.observe(method, p)
+        if (method === 'turn/completed' && p.turn.items?.length) onActivity?.(method, p)
         if (
           method === 'item/commandExecution/outputDelta' ||
           ((method === 'item/started' || method === 'item/completed') &&
             (p.item?.type === 'commandExecution' || p.item?.type === 'fileChange'))
         )
           onActivity?.(method, p)
-        if (method === 'item/completed' && ['webSearch', 'mcpToolCall'].includes(p.item?.type))
+        if (
+          ['item/started', 'item/completed'].includes(method) &&
+          ['webSearch', 'mcpToolCall', 'dynamicToolCall'].includes(p.item?.type)
+        )
           onActivity?.(method, p)
         if (method === 'item/started' && p.item?.type === 'fileChange') files.set(p.item.id, p.item.changes)
         // Only an explicitly public commentary item may bypass the structured answer decoder.
@@ -241,20 +247,51 @@ function connect(cwd) {
           onUpdate?.('生成图片', p.item.savedPath)
         if (method === 'thread/tokenUsage/updated') {
           // A turn can involve several tool calls. "last" alone misses earlier model responses.
-          total = p.tokenUsage?.total
+          const next = p.tokenUsage?.total
+          if (
+            Number.isSafeInteger(next?.totalTokens) &&
+            next.totalTokens >= (total?.totalTokens ?? before?.totalTokens ?? 0)
+          ) {
+            const reading = usageDelta(before, next)
+            if (next.totalTokens !== total?.totalTokens && reading.tokens) {
+              try {
+                onUsage?.({ threadId, turnId: current.id, ...reading })
+              } catch (error) {
+                console.warn('本轮实时用量未能保存，将在结算时核对。', error.message)
+              }
+            }
+            total = next
+          }
         }
         if (
           method === 'item/completed' &&
           p.item?.type === 'agentMessage' &&
           p.item.phase === 'commentary' &&
-          p.item.text
-        )
+          p.item.text &&
+          !published.has(p.item.id)
+        ) {
+          // Older providers can omit the id on multiple different updates.
+          if (p.item.id) published.add(p.item.id)
           onUpdate?.(p.item.text, undefined, p.item.id)
+        }
         if (method === 'item/completed' && commentary.delete(p.item?.id))
           onDelta?.('', p.item.id, 'progressEnd')
         if (method === 'item/completed' && p.item?.type === 'agentMessage' && p.item.phase !== 'commentary')
           text = p.item.text
         if (method === 'turn/completed') {
+          // Some providers coalesce individual notifications into the final turn.
+          for (const event of p.turn.items || []) {
+            if (
+              event.type === 'agentMessage' &&
+              event.phase === 'commentary' &&
+              event.text &&
+              !published.has(event.id)
+            ) {
+              if (event.id) published.add(event.id)
+              onUpdate?.(event.text, undefined, event.id)
+            }
+          }
+          completed = true
           if (p.turn.status === 'interrupted' && deadline.aborted && !signal.aborted)
             waiter.reject(
               Object.assign(deadline.reason, {
@@ -307,6 +344,12 @@ function connect(cwd) {
         threadId,
         turnId: turn.id,
       }
+    } catch (error) {
+      if (signal.aborted && !completed)
+        throw Object.assign(new Error('未能确认原轮次已经停止，请先检查实际运行状态。', { cause: error }), {
+          unconfirmedInterrupt: true,
+        })
+      throw error
     } finally {
       monitor.stop()
       cancel.removeEventListener('abort', interrupt)
@@ -530,9 +573,14 @@ export function codexSessions(job, root, record = () => {}, open = connect, stop
           }
         : spec.onRequest,
       (method, p) => {
-        activity?.(role.title, method, p)
-        if (method === 'item/completed') spec.onOperation?.(p.item)
+        if (method === 'turn/completed') {
+          for (const event of p.turn.items) spec.onOperation?.(event, 'item/completed')
+          return
+        }
+        if (p.item?.type !== 'dynamicToolCall') activity?.(role.title, method, p)
+        if (method === 'item/started' || method === 'item/completed') spec.onOperation?.(p.item, method)
       },
+      spec.onUsage,
     )
     if (background && stamp === version()) {
       for (const [k, v] of Object.entries(background)) parts.set(k, v)

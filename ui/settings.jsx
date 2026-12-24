@@ -454,6 +454,29 @@ function Composer({ config, act }) {
           ? '按 Enter 发送，按 Shift + Enter 换行。'
           : '按 Ctrl / ⌘ + Enter 发送，按 Enter 换行。'}
       </p>
+      <label className="pref-line">
+        <span>
+          <b>显示任务用量</b>
+          <small>
+            在角色对话的进度栏显示本次委托累计的 Token
+            用量，点开可看明细。按模型回传更新，适用于本机所有组织。
+          </small>
+        </span>
+        <input
+          role="switch"
+          type="checkbox"
+          aria-label="显示任务用量"
+          checked={config.showTaskUsage === true}
+          onChange={(e) =>
+            act({
+              type: 'settings',
+              revision: config.revision,
+              section: 'taskUsage',
+              enabled: e.target.checked,
+            })
+          }
+        />
+      </label>
     </>
   )
 }
@@ -480,7 +503,7 @@ function OrganizationRules({ o, act }) {
       <p>
         <b>{owner ? '复盘维护人 · ' + owner.title : '尚未授权规则维护人'}</b>
         <br />
-        全员共读一份正文。编辑角色时可授予「管理组织规则」。复盘由层级最高的授权者维护，同级按成员顺序选择一人。缺席时可能增加一次只读模型调用。对话中若缺少管理权，可沿直属关系逐级申请。上级只能授予自己持有的权限，可限本次或长期有效。
+        全员共读一份正文。编辑角色时可授予「管理组织规则」。复盘优先由获授权的最高负责人维护，否则按成员顺序选择一位授权者。缺席时可能增加一次只读模型调用。对话中若缺少管理权，可沿直属关系逐级申请。上级只能授予自己持有的权限，可限本次或长期有效。
       </p>
       {review && (
         <p>

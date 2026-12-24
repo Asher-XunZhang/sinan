@@ -1,3 +1,5 @@
+import { wouldCycle } from '../plugins/codex-council/lib/relations.mjs'
+import { departmentName } from '../plugins/codex-council/lib/relations.mjs'
 import { Handbook, Share } from './handbook'
 import { sourceLabel } from './agent-picker'
 import { supports, agentName } from '../plugins/codex-council/lib/agents.mjs'
@@ -415,6 +417,14 @@ export function Forms({
             ) : (
               area('duty', '职责', '角色负责什么，如何验收')
             )}
+            {edit &&
+              !chief &&
+              (d.department || o.roles.some((r) => r.parent === d.id)) &&
+              field('department', '部门名称（选填）', {
+                required: false,
+                maxLength: 36,
+                placeholder: departmentName({ title: d.title }),
+              })}
             {edit && d.duty !== data.duty && (
               <p>职责变更后启用新的岗位手册。仅更换上级、模型或名称会保留当前手册。</p>
             )}
@@ -422,9 +432,7 @@ export function Forms({
               select(
                 'parent',
                 '直属上级',
-                roles.filter(
-                  ([id]) => id !== d.id && (!edit || o.roles.find((r) => r.id === id).rank < data.rank),
-                ),
+                roles.filter(([id]) => id !== d.id && (!edit || !wouldCycle(o.roles, id, d.id))),
               )}
             {!chief && (
               <label>
@@ -624,7 +632,7 @@ export function Forms({
                 {o.autoStructure === false
                   ? '已关闭自动调整架构。即使选择自动执行，方案也会保留到你手动采纳。'
                   : d.mode === 'auto'
-                    ? '通过后自动调整岗位、人数、模型、上下级和协作关系。CEO 和锁定角色保留原配置。'
+                    ? '通过后自动调整岗位、人数、模型、上下级和协作关系，也可按项目限次试验分工。CEO 和锁定角色保留原配置。'
                     : '通过后由你确认是否执行。'}
                 岗位学习无需表决。
               </p>

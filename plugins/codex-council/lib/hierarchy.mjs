@@ -1,3 +1,4 @@
+import { teamCandidates } from './relations.mjs'
 import { dispatchSignals } from './staffing.mjs'
 import { renderSections } from './prompt-sections.mjs'
 import { mayCombine, contextKey } from './collaboration.mjs'
@@ -5,46 +6,106 @@ import { item } from './domain.mjs'
 import { dispatchRoster } from './review-routing.mjs'
 
 const stop = (summary) => ({ status: 'blocked', summary })
-const brief = (out) => ({
+export const brief = (out) => ({
   role: out.role,
   branch: out.branch,
   instance: out.instanceNumber,
   status: out.status,
   summary: out.summary?.slice(0, 1800),
 })
-function validate(parts, allowed) {
+// New plans address work items, legacy after entries still wait for the whole role.
+export function dependencies(parts, part) {
+  return parts.filter((p, i) => (part.needs || []).includes(i + 1) || (part.after || []).includes(p.role))
+}
+// Sequential handoffs to the same coordinator are not simultaneous replicas.
+export function orderedBefore(parts, earlier, later, seen = new Set()) {
+  if (seen.has(later)) return false
+  seen.add(later)
+  return dependencies(parts, later).some(
+    (dep) => dep === earlier || orderedBefore(parts, earlier, dep, seen),
+  )
+}
+export function validate(parts, allowed) {
   if (
     !Array.isArray(parts) ||
-    parts.length > 4 ||
+    parts.length > 32 ||
     new Set(parts.map((p) => JSON.stringify([p?.role, p?.task?.trim?.().replace(/\s+/g, ' ')]))).size !==
       parts.length
   )
-    return '同层派工重复或超出每次四项的限制。'
+    return '同层派工重复或超出本轮分工上限。'
   const checked = new Set()
   function valid(p, path) {
     if (
       !p ||
-      path.has(p.role) ||
+      path.has(p) ||
       !allowed.some((x) => x.id === p.role) ||
-      !p.task?.trim() ||
+      typeof p.task !== 'string' ||
+      !p.task.trim() ||
       p.task.length > 4000
     )
       return false
     if (checked.has(p)) return true
-    const deps = p.after || []
     if (
-      !Array.isArray(deps) ||
-      !deps.every(
-        (id) =>
-          parts.some((r) => r.role === id) &&
-          parts.filter((r) => r.role === id).every((dep) => valid(dep, new Set([...path, p.role]))),
-      )
+      !Array.isArray(p.needs ?? []) ||
+      !(p.needs ?? []).every((i) => Number.isInteger(i) && i > 0 && i <= parts.length) ||
+      !Array.isArray(p.after ?? []) ||
+      !(p.after ?? []).every((id) => parts.some((x) => x?.role === id))
     )
       return false
+    if (!dependencies(parts, p).every((dep) => valid(dep, new Set([...path, p])))) return false
     checked.add(p)
     return true
   }
   if (!parts.every((p) => valid(p, new Set()))) return '派工越级、任务内容无效或前置依赖不成立。'
+}
+
+// Both project-managed and hierarchical teams use the same dependency graph.
+export function runParts({ j, store, parts, roles, branch }, dispatchPart) {
+  const promises = new Map()
+  function run(part) {
+    if (promises.has(part)) return promises.get(part)
+    const child = item(roles, part.role)
+    const dispatch = async () => {
+      const number = branch + '.' + (parts.indexOf(part) + 1)
+      const inputs = dependencies(parts, part)
+      const waiting = inputs.length
+      const record = (done) =>
+        store.update((s) => {
+          const job = item(s.jobs, j.id)
+          job.dependencyWaits ||= []
+          if (!done)
+            job.dependencyWaits.push({
+              branch: number,
+              actor: child.id,
+              role: child.title,
+              at: Date.now(),
+              upstream: inputs.map((x) => item(roles, x.role).title),
+              upstreamBranches: inputs.map((x) => branch + '.' + (parts.indexOf(x) + 1)),
+            })
+          else {
+            const row = job.dependencyWaits.findLast((w) => w.branch === number && !w.end)
+            if (row) row.end = Date.now()
+          }
+        })
+      if (waiting) record(false)
+      let deps
+      try {
+        deps = await Promise.all(inputs.map(run))
+      } finally {
+        if (waiting) record(true)
+      }
+      if (deps.some((d) => d.status !== 'done'))
+        return stop('前置工作受阻，未执行 ' + child.title + ' 的分工。')
+      return dispatchPart(part, number, deps, child)
+    }
+    const promise = dispatch().catch((e) => ({
+      ...stop(child.title + ' 的分支未完成，' + String(e.message).slice(-500)),
+      role: child.title,
+    }))
+    promises.set(part, promise)
+    return promise
+  }
+  return Promise.all(parts.map(run))
 }
 
 // A manager releases its own model slot before waiting for children.
@@ -72,9 +133,31 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       }
     return ids
   }
-  // The conversation already selected the team. Preserve this choice without
-  // asking the root to decide again. Subsequent branches use the frozen links.
-  const selected = j.assignment?.team ? j.owner : null
+  // A joint decision may need more than one authorized team. Participation itself grants nothing.
+  const solo = j.deliveryTrial?.mode === 'direct'
+  const selected = j.assignment?.team || solo ? j.owner : null
+  const joint = !!(
+    !solo &&
+    selected &&
+    j.assignment.from === ceo.id &&
+    j.direction?.opening &&
+    j.agreement?.id === j.direction.id
+  )
+  const approval = [...new Set([...(j.assignment?.signers || []), ...(j.deliveryTrial?.signers || [])])]
+  const guidance = []
+  const guide = j.deliveryTrial?.guide
+  if (guide) {
+    const adviser = item(roles, guide)
+    const result = await stage(
+      adviser,
+      'mentor',
+      '提供本项目共用的技术或专业指导，明确接口、依赖、适用边界、风险及验收方法，已有约定仅补充差异。' +
+        context(guide, j.goal),
+      { branch: '1', task: j.goal },
+    )
+    if (result.status !== 'done') return 'blocked'
+    guidance.push({ role: adviser.title, summary: result.summary.slice(0, 1800) })
+  }
   let remaining = 32
   async function visit(
     leader,
@@ -104,19 +187,21 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
     }
     const root = leader === ceo
     const canWork = root && !selected && !['parent', 'adaptive', leader.id].includes(j.review)
-    const forwarded = root && selected && selected !== ceo.id
+    const combined = root && joint && (selected === ceo.id || outgoing(ceo).some((r) => r.id === selected))
+    const forwarded = root && !combined && selected && selected !== ceo.id
     const allowed = forwarded
       ? [item(roles, selected)]
       : outgoing(leader).filter((x) => !path.includes(x.id) && x.id !== j.review)
     const packet = JSON.stringify({ 任务: task, 汇报路径: route, 上游交付: prior, 本项允许修改: write })
     async function work() {
-      if (instance && !allowed.length && broker.fleet) {
+      if ((solo || (instance && !allowed.length)) && broker.fleet) {
         return broker.fleet.run(j, leader, meta, signal, (worker) =>
           deliver(leader, task, { ...meta, ...worker, single: false }, write, prior),
         )
       }
       return deliver(leader, task, meta, write, prior)
     }
+    if (solo && !root) return work()
     if (!allowed.length) {
       if (leader.id === selected)
         return root ? summarize([stop('接单岗位已无可派工成员。')]) : stop('接单岗位已无可派工成员。')
@@ -154,6 +239,26 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           }
         }
       }
+      // Functional sign-off is separate from the coordinator's handoff and mandatory reviews.
+      if (root && approval.length && results.every((x) => x.status === 'done')) {
+        const packageSummary = JSON.stringify(results.map(brief))
+        const receipts = await Promise.all(
+          approval.map(async (actor) => {
+            const approver = item(roles, actor)
+            const receipt = await stage(
+              approver,
+              'accept',
+              '按本人职责对合入后的项目做专业签收，列出实际核验、依据和缺口。本轮只读，不代其他岗位签收，不重复派工，不替代独立复核。尚待其他人签收或组织收尾不属于本人的专业阻塞。' +
+                instruction +
+                context(actor, task) +
+                packageSummary,
+              { ...meta, professional: true, deliveries: results.map(brief) },
+            )
+            return { role: approver.title, status: receipt.status, summary: receipt.summary }
+          }),
+        )
+        results = [...results, ...receipts]
+      }
       const delivery = results.map(brief)
       const blocked = results.some((r) => r.status !== 'done')
       const result = await stage(
@@ -164,6 +269,9 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           : '你负责本层验收。对照本项任务检查各交付的依赖、证据和风险，明确需上级协调的阻塞项。') +
           (j.review === 'adaptive'
             ? '依据独立复核证据作最终判断。核对高风险和未覆盖项，不重复执行已有充分证据的常规测试。'
+            : '') +
+          (approval.length && !root
+            ? '你只检查本层交付与交接。专业签收将另行执行，不可代签或因后续签收尚未开始判为受阻。'
             : '') +
           instruction +
           context(leader.id, task) +
@@ -176,6 +284,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
     }
     const candidates = allowed.map((r) => ({
       ...item(options, r.id),
+      本次新增岗位: j.addedRoles?.includes(r.id) || undefined,
       同岗并发上限: r.instanceLimit || 2,
       同岗等待参照: signals.get(r.id),
       路径: forwarded
@@ -191,47 +300,117 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
         .jobs.flatMap((x) => x.live || [])
         .filter((x) => x.actor === r.id).length,
     }))
-    const decision = forwarded
-      ? { assignments: [{ role: selected, task, write }] }
-      : await broker.plan(j, reachable(leader, ancestors), () =>
-          stage(
-            leader,
-            'dispatch',
-            (leader.id === selected
-              ? '收件人选择了团队分工。请按本次要求在授权候选中派工，不能改为本人执行。'
-              : root
-                ? '你接收用户目标，按职责和历史结果选择授权范围内的交付负责人。' +
-                  (canWork
-                    ? '本人最适合且符合复核要求时可返回空 assignments 自行执行。'
-                    : '请从下列候选中派工。')
-                : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
-              style.dispatch +
-              (signals.size
-                ? '同岗等待参照为当前配置下每实例平均等待名额秒数，未满 minJobs 不据此调整。结合任务是否独立、验收成本及排队原因判断分工，不能凭阈值自动扩缩或突破上限。'
-                : '') +
-              (j.review === 'adaptive'
-                ? '把技术指导、验收标准和边界写入分工。若有合适的独立验收岗位，不要亲自承担常规执行。'
-                : '') +
-              '可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
-              'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。独立任务必须并行，after 填空数组。仅真正依赖其他同层交付时才在 after 填同层 role ID。' +
-              '同一执行岗位可分配多项不同功能。parallel 仅在范围独立、可同时验收且预计缩短交付时间时为 true。先约定接口样例和文件归属。共享迁移或外部写入由一个实例负责。依赖某岗位时等待其全部同层交付。勿拆分同一修复。' +
-              'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
-              context(leader.id, task) +
-              '本层范围 ' +
-              packet +
-              '候选 ' +
-              dispatchRoster(candidates),
-            meta,
+    const propose = (correction = '') =>
+      forwarded
+        ? { assignments: [{ role: selected, task, write }] }
+        : broker.plan(j, reachable(leader, ancestors), () =>
+            stage(
+              leader,
+              'dispatch',
+              (combined
+                ? '你是本次开工讨论的召集人。核对各方意见是否真正一致，按用户目标和既有裁定消解口径差异。reason 写唯一可执行的交付约定（选题、接口、入口、验收边界与先后顺序），该约定会同步给各分支。按下列实际可调度岗位检查能否覆盖全部需求。参会、提出建议和专业签收都不会启动实施。必须在 assignments 明确派出核心交付，不能只派辅助、打包、协调或取证。在符合用户协作要求时能由原团队完成就只派该团队，需要其他团队时直接并行分派不同职责。依赖最终产物的工作可用 needs，切勿让某项等待尚未派出的工作。不要让下级自己搜集调度日志，组织、实例与并行证据由系统提供给最终汇报人。原交付负责人为' +
+                  item(roles, selected).title +
+                  (selected === ceo.id
+                    ? '，需按实际权限向下分配。'
+                    : '，必须在分工中保留并说明其交付责任。')
+                : leader.id === selected
+                  ? '收件人选择了团队分工。请按本次要求在授权候选中派工，不能改为本人执行。'
+                  : root
+                    ? '你接收用户目标，按职责和历史结果选择授权范围内的交付负责人。' +
+                      (canWork
+                        ? '本人最适合且符合复核要求时可返回空 assignments 自行执行。'
+                        : '请从下列候选中派工。')
+                    : '你对本项交付负责。只有本职可独立完成且无需下发时才用空 assignments 亲自执行。专业实现应下发给相应岗位。') +
+                style.dispatch +
+                (root && j.requiredParallelLeads
+                  ? '用户明确要求多条指挥链同时实施。为可独立检查的真实交付选不同负责人，由各自派工，不能把全部实施交给一名主管后仅由他人签收。先约定接口和范围，不用虚构任务、等待或重复验证制造时间重叠。'
+                  : '') +
+                (j.deliveryTrial
+                  ? '按批准的分工试验协调任务，验收条件不能降低。' + JSON.stringify(j.deliveryTrial)
+                  : '') +
+                (signals.size
+                  ? '同岗等待参照为当前配置下每实例平均等待名额秒数，未满 minJobs 不据此调整。结合任务是否独立、验收成本及排队原因判断分工，不能凭阈值自动扩缩或突破上限。'
+                  : '') +
+                (j.review === 'adaptive'
+                  ? '把技术指导、验收标准和边界写入分工。若有合适的独立验收岗位，不要亲自承担常规执行。'
+                  : '') +
+                '共享接口、文件路径、加载顺序和交互约定写在共同决议中，明确由谁接入、何时联合验收。下级沿用已定约定，不另起一套。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
+                'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。给每项说明对应需求、难度、工期估计、接口与唯一写入范围、交接及验收。独立任务并行，needs 填空数组。依赖具体工作时 needs 填前置工作在本次数组的序号（从1开始），包括同岗的独立子项。仅依赖某岗全部工作时 after 填同层 role ID，其余填空数组。' +
+                '同一执行岗位可分配多项不同功能。若用户要求展示新增岗位的多实例，须给该新岗位分配至少两项独立、可并行的工作（同一 role 分列），并保留其他岗位的真实并行工作。parallel 仅在范围独立、可同时验收且预计缩短交付时间时为 true。先约定接口样例和文件归属。优先拆出可独立验证、没有前置依赖的分支，按同岗并发上限派工。上限为 1 时不能依靠创建多个实例并行，可按职责把独立部分交给有能力且有授权的其他岗位。共享迁移或外部写入由一个实例负责。核对可用实例和复核负荷，避免形式并行。勿拆分同一修复。' +
+                'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
+                context(leader.id, task) +
+                '本层范围 ' +
+                packet +
+                '候选 ' +
+                dispatchRoster(candidates) +
+                '同一调度岗位不要并发拆成多个分支。已安排在合入后单独进行专业签收的岗位为 ' +
+                JSON.stringify(approval.map((id) => item(roles, id).title)) +
+                '，请勿再为其安排重复签收任务。可将各自的专业验收准备与实施同步进行。' +
+                correction,
+              meta,
+            ),
+          )
+    function issue(parts) {
+      const error = validate(parts, allowed)
+      if (error) return error
+      for (const p of parts)
+        for (const q of parts) {
+          if (q === p || p.role !== q.role || orderedBefore(parts, p, q) || orderedBefore(parts, q, p))
+            continue
+          if (outgoing(item(roles, p.role)).length)
+            return '同一主管不能并发带领多个分支，请合并其工作或标明实际先后依赖。'
+          if (p.parallel === false || q.parallel === false)
+            return '同岗位非独立工作请合为一项，明确单一负责人。'
+        }
+      if (root && j.requiredParallelLeads) {
+        // A single team can still fan out through subordinate managers.
+        const below = parts.some((p) =>
+          [...reachable(item(roles, p.role), path)].some((id) =>
+            outgoing(item(roles, id)).some((x) => !path.includes(x.id) && x.id !== j.review),
           ),
         )
-    const parts = decision.assignments
-    const problem = validate(parts, allowed)
+        const separate = parts.some(
+          (p) =>
+            outgoing(item(roles, p.role)).length &&
+            parts.some(
+              (q) => p.role !== q.role && !orderedBefore(parts, p, q) && !orderedBefore(parts, q, p),
+            ),
+        )
+        if (!below && !separate)
+          return '当前计划只覆盖一条实施指挥链。请由不同的获授权负责人并行分派有独立成果的工作，明确各自下属、文件边界和验收。'
+      }
+      if (combined && selected !== ceo.id && !parts.some((p) => p.role === selected))
+        return '共同分工未包含已选定的交付负责人。'
+    }
+    let decision = await propose()
+    let parts = decision.assignments,
+      problem = issue(parts)
+    if (problem && !forwarded && (j.direction?.opening || (root && j.requiredParallelLeads))) {
+      store.update((s) => {
+        const last = item(s.jobs, j.id).steps.findLast(
+          (x) => x.phase === 'dispatch' && x.actor === leader.id && x.branch === branch,
+        )
+        if (last) last.rejectedPlan = problem
+      })
+      decision = await propose('上一份分工没有派发，请重新规划一次。' + problem)
+      parts = decision.assignments
+      problem = issue(parts)
+    }
     if (problem) return summarize([stop(problem)])
+    if (combined) {
+      if (!decision.reason?.trim()) return summarize([stop('缺少讨论后的交付约定。')])
+      store.update((s) => {
+        const job = item(s.jobs, j.id)
+        if (job.agreement?.id !== j.agreement.id) throw Error('讨论结论已更新，未使用原分工。')
+        job.deliveryPlan = {
+          meeting: j.agreement.id,
+          actor: leader.id,
+          decision: decision.reason.slice(0, 2000),
+          branches: parts.map((p) => p.role),
+        }
+      })
+    }
     const repeated = (part) => parts.some((p) => p !== part && p.role === part.role)
-    if (parts.some((p) => repeated(p) && p.parallel === false))
-      return summarize([stop('同岗位非独立工作请合为一项，明确单一负责人。')])
-    if (parts.some((p) => repeated(p) && outgoing(item(roles, p.role)).length))
-      return summarize([stop('同层多实例只允许分配给执行岗位。')])
     if (!parts.length && canWork) return summarize([await work()])
     if (!parts.length)
       return root
@@ -241,84 +420,50 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           : work()
     if (parts.length > remaining) return summarize([stop('本轮已达到分工上限，请缩小任务范围。')])
     remaining -= parts.length
-    const promises = new Map()
-    function run(part) {
-      if (promises.has(part)) return promises.get(part)
-      const child = item(roles, part.role)
-      const dispatch = async () => {
-        const number = branch + '.' + (parts.indexOf(part) + 1)
-        const waiting = part.after?.length
-        const record = (done) =>
-          store.update((s) => {
-            const job = item(s.jobs, j.id)
-            job.dependencyWaits ||= []
-            if (!done)
-              job.dependencyWaits.push({
-                branch: number,
-                actor: child.id,
-                role: child.title,
-                at: Date.now(),
-                upstream: part.after.map((id) => item(roles, id).title),
-              })
-            else {
-              const row = job.dependencyWaits.findLast((w) => w.branch === number && !w.end)
-              if (row) row.end = Date.now()
-            }
-          })
-        if (waiting) record(false)
-        let deps
-        try {
-          deps = await Promise.all(parts.filter((p) => part.after?.includes(p.role)).map(run))
-        } finally {
-          if (waiting) record(true)
-        }
-        if (deps.some((d) => d.status !== 'done'))
-          return stop('前置工作受阻，未执行 ' + child.title + ' 的分工。')
-        const permitted = write && part.write !== false
-        const concurrent =
-          !outgoing(child).length &&
-          !j.restart &&
-          (part.parallel === true || (part.parallel === undefined && repeated(part)))
-        return broker.request({
-          j,
-          stage,
-          signal,
-          manager: leader,
-          target: child,
-          concurrent,
-          task: part.task,
-          branch: number,
-          write: permitted,
-          via: item(candidates, child.id).路径,
-          prior: [...prior, ...deps.map(brief)].slice(-6),
-          reach: reachable(child, path),
-          alternatives: forwarded
-            ? []
-            : allowed.filter((r) => !parts.some((x) => x.role === r.id) && !outgoing(r).length),
-          run: (target, task, inputs, caseId) =>
-            visit(
-              target,
-              task,
-              path,
-              number,
-              permitted,
-              inputs,
-              item(candidates, target.id).路径,
-              caseId,
-              single && parts.length === 1 && !caseId,
-              dependsOnPrior || deps.length > 0,
-              concurrent && target.id === child.id,
-            ),
-        })
+    const results = await runParts({ j, store, parts, roles, branch }, (part, number, deps, child) => {
+      // Do not authorize delayed dependents using a revoked edge.
+      if (!forwarded) {
+        const state = store.read(),
+          org = state.orgs.find((x) => x.id === j.org),
+          project = state.projects.find((x) => x.id === j.project && x.org === j.org)
+        if (!org || !project || !teamCandidates(org, project, leader.id).some((x) => x.id === child.id))
+          return stop('派工授权已失效，未启动 ' + child.title)
       }
-      const promise = dispatch().catch((e) => ({
-        ...stop(child.title + ' 的分支未完成，' + String(e.message).slice(-500)),
-        role: child.title,
-      }))
-      promises.set(part, promise)
-      return promise
-    }
-    return summarize(await Promise.all(parts.map(run)))
+      const permitted = write && part.write !== false
+      const concurrent = !outgoing(child).length && !j.restart && (part.parallel === true || repeated(part))
+      return broker.request({
+        j,
+        stage,
+        signal,
+        manager: leader,
+        target: child,
+        concurrent,
+        task: part.task,
+        branch: number,
+        write: permitted,
+        via: item(candidates, child.id).路径,
+        prior: [...prior, ...deps.map(brief)],
+        reach: reachable(child, path),
+        alternatives: forwarded
+          ? []
+          : allowed.filter((r) => !parts.some((x) => x.role === r.id) && !outgoing(r).length),
+        run: (target, task, inputs, caseId) =>
+          visit(
+            target,
+            task,
+            path,
+            number,
+            permitted,
+            inputs,
+            item(candidates, target.id).路径,
+            caseId,
+            single && parts.length === 1 && !caseId,
+            dependsOnPrior || deps.length > 0,
+            concurrent && target.id === child.id,
+          ),
+      })
+    })
+    return summarize(results)
   }
-  return (await visit(ceo, j.goal, [], '1', j.write)).status
+  return (await visit(ceo, j.goal, [], '1', j.write, guidance)).status
 }

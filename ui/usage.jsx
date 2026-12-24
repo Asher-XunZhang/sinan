@@ -206,7 +206,7 @@ export function Usage({ job, jobs }) {
         <details className="local-usage">
           <summary>
             用量明细 · {label}
-            {total ? (complete ? ' ' : ' 已记录 ') + number(total) + ' tokens' : '用量缺失'}
+            {!total ? ' · 用量缺失' : !complete && ' · 部分记录'}
           </summary>
           <div className="usage-columns">
             {total > 0 && <Stages title={label + (complete ? '' : '（部分记录）')} stages={stages} />}

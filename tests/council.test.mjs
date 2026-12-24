@@ -8,6 +8,7 @@ import {
   change,
   claim,
   nextJob,
+  queueReason,
   finish,
   schedule,
   chain,
@@ -23,8 +24,10 @@ import { decideTeam } from '../plugins/codex-council/lib/team.mjs'
 import { confer } from '../plugins/codex-council/lib/meeting.mjs'
 import { arbitrate } from '../plugins/codex-council/lib/arbitration.mjs'
 import { scheduler } from '../plugins/codex-council/lib/runner.mjs'
-import { prepare } from '../plugins/codex-council/lib/governance.mjs'
+import { assess, flushDecisions, prepare, seats } from '../plugins/codex-council/lib/governance.mjs'
 import { decisionFacts } from '../plugins/codex-council/lib/decision.mjs'
+import { preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
+import { timeline, projectBuckets } from '../ui/history.mjs'
 import { openStore } from '../plugins/codex-council/lib/store.mjs'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { parse } from 'yaml'
@@ -38,7 +41,7 @@ const models = [
   { name: 'model-b', levels: ['medium'] },
 ]
 const done = { status: 'done', summary: 'checked' }
-function harness(t) {
+function harness(t, inspectCriteria) {
   const dir = realpathSync(mkdtempSync(tmpdir() + '/sinan-test-'))
   let db = openStore(dir, models),
     q
@@ -62,12 +65,13 @@ function harness(t) {
       ...opts,
     })
   const enqueue = (id) => act({ type: 'run', id })
-  const start = (run, history, reflect) =>
+  const start = (run, history, reflect, discussion) =>
     (q = scheduler(
       db,
       dir,
-      async (spec, signal) => {
+      async (spec, signal, notify) => {
         if (spec.phase === 'criteria') {
+          inspectCriteria?.(spec)
           assert.equal(spec.write, false)
           assert.equal(spec.networkAccess, false)
           assert.notEqual(spec.cwd, dir)
@@ -93,7 +97,7 @@ function harness(t) {
             ...result,
           }
         }
-        if (spec.phase !== 'reflect') return run(spec, signal)
+        if (spec.phase !== 'reflect') return run(spec, signal, notify)
         const j = state().jobs.find((j) => j.id === spec.jobId)
         const steps = reflectionGroups(state(), j, j.outcome).get(spec.role.id)
         if (reflect) return reflect(spec, steps, signal)
@@ -101,6 +105,7 @@ function harness(t) {
       },
       models,
       history,
+      discussion,
     ))
   const drain = async () => {
     q.tick()
@@ -455,36 +460,36 @@ test('rank and root checks apply to imported drafts, manual changes, matrix link
   data.roles[2].parent = data.roles[2].title
   assert.throws(() => create(data), /循环/)
   assert.throws(() => create({ ...example('blank'), directory: 'bad' }), /不支持/)
-  assert.throws(() => h.act({ type: 'move', parent: a.id, id: b.id }), /同级/)
-  assert.throws(() => h.act({ type: 'role', ...a, parent: b.id }), /同级/)
-  assert.throws(() => h.act({ type: 'link', kind: 'manage', source: a.id, target: b.id }), /同级/)
   assert.throws(() => h.act({ type: 'link', kind: 'manage', source: worker.id, target: chief.id }), /最高/)
   assert.throws(() => h.act({ type: 'link', kind: 'peer', source: a.id, target: worker.id }), /同级/)
   const proposal = structuredClone(slate(o))
   proposal.roster.find((r) => r.id === b.id).parent = a.id
-  assert.throws(() => prepare(h.state(), o, proposal, models), /同级/)
+  assert.equal(prepare(h.state(), o, proposal, models).roles.find((x) => x.id === b.id).rank, 3)
   assert.deepEqual(h.org(), o)
   h.act({ type: 'move', parent: chief.id, id: worker.id })
-  assert.equal(h.org().roles[4].rank, 4)
+  assert.equal(h.org().roles[4].rank, 2)
   assert.equal(h.org().roles[4].parent, chief.id)
+  h.act({ type: 'move', parent: a.id, id: b.id })
+  assert.equal(h.org().roles.find((r) => r.id === b.id).rank, 3)
+  assert.throws(() => h.act({ type: 'move', parent: b.id, id: a.id }), /下属/)
 })
-test('the longest active management path wins across shortcuts, descendants and expiry', (t) => {
+test('project management never changes reporting depth, including descendants and expiry', (t) => {
   const h = harness(t),
     o = h.org()
   const [root, lead, , , engineer, , pm] = o.roles
   assert.equal(engineer.parent, lead.id)
   assert.equal(lead.rank, 2)
   assert.equal(pm.rank, 3)
-  assert.equal(engineer.rank, 4)
+  assert.equal(engineer.rank, 3)
   const child = h.act({ type: 'role', parent: engineer.id, title: '实习生', duty: '学习' })
   const active = structuredClone(h.org())
-  assert.equal(active.roles.find((r) => r.id === child).rank, 5)
+  assert.equal(active.roles.find((r) => r.id === child).rank, 4)
   active.roles.reverse()
   const edge = active.links.find((l) => l.target === engineer.id)
   edge.until = 200
   active.links.push({ kind: 'mentor', source: child, target: root.id })
   refreshTree(active, 199)
-  assert.equal(active.roles.find((r) => r.id === child).rank, 5)
+  assert.equal(active.roles.find((r) => r.id === child).rank, 4)
   refreshTree(active, 200)
   assert.equal(active.roles.find((r) => r.id === child).rank, 4)
   const cycle = { kind: 'manage', source: child, target: lead.id }
@@ -495,7 +500,7 @@ test('the longest active management path wins across shortcuts, descendants and 
   h.act({ type: 'unlink', id: edge.id })
   assert.equal(h.org().roles.find((r) => r.id === child).rank, 4)
   h.act({ type: 'undo', id: h.state().events[0].id })
-  assert.equal(h.org().roles.find((r) => r.id === child).rank, 5)
+  assert.equal(h.org().roles.find((r) => r.id === child).rank, 4)
 })
 test('YAML edits retain stable identities and scoped links, guard the root and support undo', (t) => {
   const h = harness(t)
@@ -641,8 +646,8 @@ test('an authorized response method requires another delivery, and disappears fr
   }
   const one = run()
   assert.equal(one.learning.tokens, 579)
-  assert.equal(responseMemory(h.org(),one,text).methods.length,0)
-  const [candidate] = responseMemory(h.org(), {project}, text).methods
+  assert.equal(responseMemory(h.org(), one, text).methods.length, 0)
+  const [candidate] = responseMemory(h.org(), { project }, text).methods
   assert.ok(candidate.candidate && !candidate.good && candidate.actor === tech.id)
   const two = run(candidate.id)
   assert.equal(two.learning.passed, 1)
@@ -1095,7 +1100,7 @@ test('real scheduler keeps reviewer snapshot, learns from review, retires bad me
   h.enqueue(id)
   await h.drain()
   assert.equal(recall(h.org(), worker, { project: 'other' }, 'work').methods.length, 0)
-  assert.equal(book().methods[0].verified,2)
+  assert.equal(book().methods[0].verified, 2)
   assert.ok(h.state().jobs[0].reflections.some((x) => x.actor === worker.id && x.local))
   assert.ok(!h.state().jobs[1].reflections.some((x) => x.local))
   assert.equal(recall(h.org(), peer, { project: id }, 'work').methods.length, 0)
@@ -1127,7 +1132,7 @@ test('deleting a manager promotes all direct children, clears incident links and
   assert(!next.roles.some((r) => r.parent === lead.id))
   for (const r of o.roles.filter((r) => r.parent === lead.id))
     assert.equal(next.roles.find((x) => x.id === r.id).parent, root.id)
-  assert.equal(next.roles.find((r) => r.id === member.id).rank, 4)
+  assert.equal(next.roles.find((r) => r.id === member.id).rank, 2)
   h.act({ type: 'undo', id: next.undo.event })
   assert.deepEqual(h.org().roles, before.roles)
   assert.deepEqual(h.org().links, before.links)
@@ -1291,6 +1296,127 @@ test('a 2/3 majority survives a declined, superseded or manually executed propos
       h.org().links.some((l) => l.id === edge.id),
       !changed,
     )
+  }
+})
+test('periodic review and a later project run together, only the accepted roster waits for idle', async (t) => {
+  const h = harness(t)
+  const project = h.project()
+  h.act({ type: 'policy', mode: 'auto', every: 20 })
+  const audit = h.act({ type: 'audit' })
+  h.update((s) => Object.assign(s.jobs[0], { automatic: true, source: '周期' }))
+  const hold = Promise.withResolvers(),
+    proposal = Promise.withResolvers()
+  const q = h.start(async ({ phase }, signal) => {
+    if (phase === 'propose') {
+      await proposal.promise
+      return slate(h.org())
+    }
+    if (phase === 'vote') return { approve: true, reason: 'yes' }
+    if (phase === 'work') {
+      signal.addEventListener('abort', () => hold.resolve(), { once: true })
+      await hold.promise
+    }
+    return done
+  })
+  try {
+    q.tick()
+    const work = h.enqueue(project)
+    assert.equal(queueReason(h.state(), h.state().jobs[0]), undefined)
+    q.tick()
+    assert.deepEqual(
+      h.state().jobs.map((x) => x.status),
+      ['running', 'running'],
+    )
+    proposal.resolve()
+    for (let i = 0; i < 200 && pending(h.state().jobs.find((x) => x.id === audit)); i++) await sleep(5)
+    const event = h.state().events.find((x) => x.job === audit)
+    assert.equal(event?.deferred, true, JSON.stringify(h.state().jobs.map((j) => [j.status, j.message])))
+    assert.equal(h.org().roles.length, 9)
+    assert.equal(h.state().jobs.find((x) => x.id === work).status, 'running')
+    hold.resolve()
+    await h.drain()
+    q.tick()
+    assert.equal(h.state().events.find((x) => x.id === event.id).proposal, 'accepted')
+    assert.equal(h.org().roles.length, 10)
+    assert.equal(h.state().jobs.find((x) => x.id === work).status, 'done')
+  } finally {
+    hold.resolve()
+    proposal.resolve()
+  }
+})
+test('queued periodic reviews do not fence work, but administrative and interrupted jobs still do', (t) => {
+  const h = harness(t),
+    project = h.project()
+  const audit = h.act({ type: 'audit' })
+  const work = h.enqueue(project)
+  const s = structuredClone(h.state())
+  const a = s.jobs.find((x) => x.id === audit),
+    w = s.jobs.find((x) => x.id === work)
+  Object.assign(a, { automatic: true, status: 'running' })
+  assert.equal(nextJob(s), work)
+  a.administrator = a.owner
+  assert.equal(nextJob(s), undefined)
+  delete a.administrator
+  a.status = 'interrupted'
+  assert.equal(nextJob(s), undefined)
+  a.status = 'queued'
+  w.status = 'running'
+  assert.equal(nextJob(s), audit)
+  a.automatic = false
+  assert.equal(nextJob(s), undefined)
+})
+test('restarting retains a deferred vote, but revocation, a new revision or failed validation prevent application', async (t) => {
+  for (const mode of ['resume', 'revoke', 'stale', 'invalid']) {
+    await t.test(mode, async (t) => {
+      const h = harness(t)
+      const p = h.project()
+      h.act({ type: 'policy', mode: 'auto', every: 10 })
+      const review = h.act({ type: 'audit' }),
+        work = h.enqueue(p)
+      const plan = slate(h.org())
+      h.update((s) => {
+        const j = claim(s, review)
+        j.automatic = true
+        claim(s, work)
+        j.steps = seats(s.orgs[0]).map((r, i) => ({
+          actor: r.id,
+          role: r.title,
+          phase: i ? 'vote' : 'propose',
+          approve: true,
+          summary: 'agree',
+        }))
+        const e = assess(s, j, plan, models)
+        assert.ok(e.deferred)
+        if (mode === 'invalid') e.plan.projects = []
+        finish(s, review, 'done')
+      })
+      h.reset()
+      const q = h.start(async () => assert.fail('must not replay model calls'))
+      q.tick()
+      const event = () => h.state().events.find((x) => x.job === review && x.plan)
+      assert.equal(event().deferred, true)
+      if (mode === 'revoke') {
+        h.act({ type: 'autoStructure', enabled: false, version: 0 })
+        h.act({ type: 'autoStructure', enabled: true, version: 1 })
+      }
+      if (mode === 'stale') h.update((s) => s.orgs[0].rev++)
+      h.act({ type: 'resolve', id: work })
+      if (mode === 'resume') {
+        const waiting = h.act({ type: 'audit' })
+        const snapshot = structuredClone(h.state())
+        flushDecisions({
+          read: () => snapshot,
+          update: () => assert.fail('queued review must keep its revision'),
+        })
+        h.act({ type: 'cancel', id: waiting })
+      }
+      q.tick()
+      q.tick()
+      assert.equal(event().deferred, undefined)
+      assert.equal(event().proposal, mode === 'resume' ? 'accepted' : 'pending')
+      assert.equal(h.org().roles.length, mode === 'resume' ? 10 : 9)
+      if (mode === 'invalid') assert.ok(event().applyError)
+    })
   }
 })
 test('periodic collective decision hires two, hands off the project, rollback restores queued owner', async (t) => {
@@ -1499,7 +1625,7 @@ test('YAML templates keep names and authority without broadening scoped or tempo
   assert.equal(h.state().orgs.at(-1).links.at(-1).suspended, '旧管理线待核对')
 })
 import { teamFor } from '../plugins/codex-council/lib/relations.mjs'
-test('two managers on separate projects share one engineer; withdrawing scoped authority blocks only later claims', async (t) => {
+test('two managers share one engineer; revoked scope stops waiting work and leaves the other project intact', async (t) => {
   const h = harness(t),
     [ceo, lead, other, , eng, be, pm] = h.org().roles
   const a = h.project({ manager: pm.id })
@@ -1521,15 +1647,11 @@ test('two managers on separate projects share one engineer; withdrawing scoped a
   await h.drain()
   assert.deepEqual(events, [
     ['mentor', pm.id],
-    ['work', eng.id],
-    ['review', lead.id],
     ['accept', other.id],
     ['report', ceo.id],
   ])
-  const delivery = h.state().jobs[0].cooperation.delivered[0]
-  assert.equal(delivery.owner, other.id)
-  assert.deepEqual(delivery.review, [lead.id])
-  assert.equal(delivery.joint, false)
+  assert.equal(h.state().jobs[0].status, 'blocked')
+  assert.equal(h.state().jobs[0].cooperation.delivered.length, 0)
   h.enqueue(b)
   await h.drain()
   assert.equal(h.state().jobs[0].status, 'blocked')
@@ -1546,13 +1668,17 @@ test('a single delegation, review deduplication, independent audit veto and feed
   const p = h.project({ manager: pm.id, write: true })
   for (const [kind, source, target] of [
     ['delegate', eng, be],
-    ['delegate', be, eng],
+
     ['peer', eng, be],
     ['review', lead, be],
     ['review', qa, be],
     ['audit', security, be],
   ])
     h.act({ type: 'link', project: p, source: source.id, target: target.id, kind })
+  assert.throws(
+    () => h.act({ type: 'link', project: p, source: be.id, target: eng.id, kind: 'delegate' }),
+    /循环/,
+  )
   const phases = []
   h.start(async ({ phase, role, write }) => {
     phases.push(phase)
@@ -1658,7 +1784,8 @@ test('all phases recall their own improvements, portable methods and scopes surv
   }
   assert.equal(h.org().books[ceo.id].history[0].lesson, 'private-lesson')
   assert.ok(
-    !recall(h.org(), ceo, { project: 'another' }, 'report').methods.length && recall(h.org(), ceo, { project }, 'report').methods.some((x) => x.how === 'report-2'),
+    !recall(h.org(), ceo, { project: 'another' }, 'report').methods.length &&
+      recall(h.org(), ceo, { project }, 'report').methods.some((x) => x.how === 'report-2'),
   )
   assert.deepEqual(
     recall(h.org(), manager, { project }, 'dispatch').methods.map((c) => c.how),
@@ -1913,8 +2040,8 @@ test('all roles independently learn from selected evidence, even if a separate r
   assert.ok(!JSON.stringify(h.state()).includes('cover missing fields'))
   assert.equal(h.org().roles.length, 9)
   assert.equal(h.org().sources?.length || 0, 0)
-  assert.deepEqual(recall(h.org(),worker,{project:'new-project'},'work').methods,[])
-  const methods=()=>h.org().books[worker.id].methods.filter(x=>x.project==='@pending')
+  assert.deepEqual(recall(h.org(), worker, { project: 'new-project' }, 'work').methods, [])
+  const methods = () => h.org().books[worker.id].methods.filter((x) => x.project === '@pending')
   assert.ok(methods()[0].candidate)
   assert.equal(methods()[0].good, 0)
   assert.equal(h.org().links.length, 2)
@@ -2776,7 +2903,7 @@ test('one elected rule maintainer shares a document, individual approaches evolv
   assert.deepEqual(writers, Array(4).fill(tech.id))
   assert.equal(h.org().rulebook.text, '用户正在手动编辑')
   assert.equal(h.org().books[worker.id].projects['@pending'].methodology.version, 4)
-  assert.equal(h.org().books[worker.id].methodology,undefined)
+  assert.equal(h.org().books[worker.id].methodology, undefined)
   assert.equal(h.org().books[worker.id].methods.length, 1)
   const { pack } = await import('../plugins/codex-council/lib/portable.mjs')
   const pkg = pack(h.state(), h.org().id)
@@ -3582,4 +3709,1444 @@ test('a staffing reference is voted on, reused in dispatch and revised only with
   assert.equal(next.calibrations[0].high, 20)
   assert.equal(votes, 4)
   assert.equal(h.org().roles.find((x) => x.id === be.id).instanceLimit, undefined)
+})
+
+test(
+  'CEO passes the adjustment to the manager who interrupts only affected turns, protects snapshots and resumes only on explicit controls',
+  { timeout: 6000 },
+  async (t) => {
+    const h = harness(t)
+    const [ceo, tech, , , fe, be] = h.org().roles
+    const directory = join(h.dir, 'teams')
+    mkdirSync(directory)
+    const p = h.project({ directory, owner: 'auto', review: 'none', write: true })
+    const turns = new Map(),
+      aborted = [],
+      resumed = [],
+      unrelated = Promise.withResolvers()
+    let command
+    const q = h.start(async (spec, signal, notify) => {
+      const { phase, role, cwd, instanceId } = spec
+      if (phase === 'dispatch') {
+        if (role.id === ceo.id) return split({ ...tech, write: true })
+        return {
+          assignments: [fe, be, be].map((r, i) => ({
+            role: r.id,
+            task: '独立功能' + i,
+            write: true,
+            parallel: true,
+            after: [],
+          })),
+        }
+      }
+      if (phase === 'coordinate') {
+        const turnId = 'steer-' + role.id
+        notify({ turnId })
+        if (role.id === ceo.id)
+          return {
+            turnId,
+            receipt: '请主管判断实施影响',
+            handoffs: [
+              {
+                message: command,
+                target: tech.title,
+                mode: 'adjust',
+                branch: '',
+                after: 'independent',
+                task: '选择受影响的分支先暂停实施，保留现状。',
+              },
+            ],
+          }
+        assert.equal(role.id, tech.id)
+        const task = h.state().jobs[0]
+        const mid = task.dialogue.find((m) => m.actor === tech.id && m.relay === command).id
+        const handoffs = [fe, be].map((target) => {
+          const branch = task.instances.find((w) => w.actor === target.id).branch
+          assert.ok(spec.prompt.includes(branch))
+          return {
+            message: mid,
+            target: target.title,
+            mode: 'pause',
+            branch,
+            after: 'independent',
+            task: '保留已有代码，三方确认后再继续。',
+          }
+        })
+        return { turnId, receipt: '仅暂停受影响的两条分支', handoffs }
+      }
+      if (phase === 'work') {
+        assert.ok(instanceId)
+        notify({ turnId: instanceId + '-' + turns.has(instanceId) })
+        if (!turns.has(instanceId)) {
+          turns.set(instanceId, cwd)
+          writeFileSync(join(cwd, instanceId + '.txt'), 'partial')
+          if (h.state().jobs[0].instances.find((w) => w.id === instanceId).task === '独立功能2') {
+            await unrelated.promise
+            signal.throwIfAborted()
+            writeFileSync(join(cwd, instanceId + '.txt'), 'complete')
+            return done
+          }
+          await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+          aborted.push(instanceId)
+          // A late success must not cross the pause fence.
+          return { ...done, summary: 'late completion' }
+        }
+        assert.match(spec.prompt, /上轮因暂停/)
+        assert.equal(cwd, turns.get(instanceId))
+        assert.deepEqual(readdirSync(cwd), [instanceId + '.txt'])
+        resumed.push(instanceId)
+        writeFileSync(join(cwd, instanceId + '.txt'), 'complete')
+      }
+      return done
+    })
+    const job = h.enqueue(p)
+    const wait = async (fn) => {
+      for (let i = 0; i < 300; i++) {
+        if (fn()) return
+        await sleep(4)
+      }
+      const j = h.state().jobs[0]
+      assert.fail(
+        JSON.stringify([
+          j.status,
+          j.message,
+          j.instances?.map((x) => x.status),
+          j.dialogue?.map((m) => [m.kind, m.mode, m.status, m.error, m.deliveryError]),
+        ]),
+      )
+    }
+    q.tick()
+    await wait(() => turns.size === 3)
+    command = h.act({ type: 'directRole', job, actor: ceo.id, text: '调整，先停实施，等讨论' })
+    q.deliver(job, ceo.id)
+    await wait(() => h.state().jobs[0].instances?.filter((w) => w.status === 'paused').length === 2)
+    const j = h.state().jobs[0]
+    assert.equal(new Set(aborted).size, 2)
+    assert.equal(j.live.length, 1)
+    assert.equal(j.live[0].task, '独立功能2')
+    assert.equal(
+      j.dialogue.filter((m) => m.mode === 'pause' && m.status === 'sent' && m.pauseConfirmed).length,
+      2,
+    )
+    assert.equal(j.steps.filter((x) => x.phase === 'work').length, 0)
+    assert.deepEqual(readdirSync(directory), [])
+    unrelated.resolve()
+    for (const w of j.instances.filter((w) => w.status === 'paused'))
+      q.control({ job, instanceId: w.id, operation: 'resume', org: j.org })
+    await h.drain()
+    assert.equal(new Set(resumed).size, 2)
+    const messages = h.state().jobs[0].dialogue
+    const manager = messages.find((m) => m.relay === command && m.actor === tech.id)
+    for (const paused of messages.filter((m) => m.mode === 'pause')) {
+      assert.equal(paused.parentMessage, manager.id)
+      assert.equal(paused.issuerTurn, manager.turnId)
+      assert.ok(paused.targetTurn && paused.branch)
+      assert.ok(paused.resumeRequested >= paused.pauseConfirmed)
+    }
+    assert.equal(h.state().jobs[0].status, 'done')
+    assert.equal(readdirSync(directory).length, 3)
+    assert.ok(h.state().jobs[0].steps.every((x) => x.summary !== 'late completion'))
+  },
+)
+
+test('clarification reopens the original decision, holds execution for selected departments and records the new owner', async (t) => {
+  const h = harness(t)
+  const [chief, tech, ops, product, fe] = h.org().roles
+  const project = h.project({ owner: 'auto', review: 'none' })
+  const original = { type: 'roleMessage', actor: chief.id, org: h.org().id, text: '请团队做一个小项目' }
+  const id = h.act(original)
+  h.update((s) =>
+    applyRoleReply(s, original, id, {
+      route: 'confirm',
+      answer: '请确认',
+      questions: ['目标？'],
+      delivery: 'team',
+      assignee: tech.id,
+      reason: '初步按软件功能理解',
+    }),
+  )
+  h.act({
+    type: 'confirmMessage',
+    id,
+    values: ['团队自选题目'],
+    supplement: '保留协作证据',
+    project,
+    allow: true,
+  })
+  let statements = 0,
+    reconsidered = 0,
+    worked = 0
+  const consult = [tech.id, product.id, ops.id]
+  const discuss = (...args) =>
+    confer(...args, () => ({
+      close: async () => {},
+      run: async (spec) => {
+        assert.equal(spec.write, false)
+        statements++
+        return { statement: spec.role.title + '同意选题甲', conflict: false }
+      },
+    }))
+  h.start(
+    async (spec) => {
+      if (spec.outputSchema.properties.consult) {
+        reconsidered++
+        assert.equal(spec.write, false)
+        assert.match(spec.prompt, /团队自选题目/)
+        assert.match(spec.prompt, /保留协作证据/)
+        return {
+          assignee: chief.id,
+          delivery: 'team',
+          consult,
+          topic: '选题与验收',
+          reason: '需要多部门共同选题',
+        }
+      }
+      if (spec.phase === 'dispatch') {
+        assert.equal(statements, 6)
+        assert.match(spec.prompt, /同意选题甲/)
+        return spec.role.id === chief.id ? { ...split(tech), reason: '同意选题甲' } : split(fe)
+      }
+      if (spec.phase === 'work') worked++
+      return done
+    },
+    undefined,
+    undefined,
+    discuss,
+  )
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.equal(j.status, 'done', j.message)
+  assert.equal(j.owner, chief.id)
+  assert.equal(j.meetings[0].status, 'confirmed')
+  assert.equal(j.assignment.reconsider, undefined)
+  assert.equal(j.originMessage, id)
+  assert.equal(h.org().dialogue.find((m) => m.id === id).assignment.to, chief.id)
+  assert.equal(reconsidered, 1)
+  assert.equal(worked, 1)
+})
+
+test('failed opening discussion cannot start implementation and ordinary assignment needs no second decision', async (t) => {
+  const h = harness(t)
+  const [chief, tech, ops] = h.org().roles
+  const project = h.project({ owner: 'auto', review: 'none' })
+  const original = { type: 'roleMessage', actor: chief.id, org: h.org().id, project, text: '请协同验收' }
+  const id = h.act(original)
+  h.update((s) =>
+    applyRoleReply(s, original, id, {
+      route: 'assign',
+      evidence: original.text,
+      delivery: 'team',
+      assignee: tech.id,
+      reason: '共同确定',
+      consult: [tech.id, ops.id],
+      topic: '交付条件',
+    }),
+  )
+  let ran = 0
+  const discuss = (...args) =>
+    confer(...args, () => ({
+      close: async () => {},
+      run: async () => {
+        throw Error('未能取得意见')
+      },
+    }))
+  h.start(
+    async (spec) => {
+      if (spec.phase !== 'reflect') ran++
+      return done
+    },
+    undefined,
+    undefined,
+    discuss,
+  )
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.equal(j.status, 'blocked')
+  assert.match(j.message, /未能取得意见/)
+  assert.equal(ran, 0)
+})
+
+test('only an applied prerequisite can start implementation, preserving root and forking independent writers after accepted inputs', async (t) => {
+  for (const manual of [true, false]) {
+    const blind = [],
+      reviews = []
+    const h = harness(t, (spec) => blind.push(spec.prompt))
+    const [ceo, tech, , , fe] = h.org().roles
+    if (manual)
+      h.update((s) => {
+        s.orgs[0].autoStructure = false
+      })
+    const directory = join(h.dir, 'implementation')
+    mkdirSync(directory)
+    const project = h.project({ directory, owner: 'auto', write: true, review: 'adaptive' })
+    const action = {
+      type: 'roleMessage',
+      actor: ceo.id,
+      org: h.org().id,
+      conversation: '12345678-1234-1234-1234-123456789abc',
+      text: '请完成小项目并展示岗位协作',
+    }
+    const id = h.act(action)
+    h.update((s) =>
+      applyRoleReply(s, action, id, {
+        route: 'confirm',
+        questions: ['是否增员？'],
+        answer: '请确认',
+        delivery: 'team',
+        assignee: tech.id,
+        reason: '初步拟定',
+      }),
+    )
+    const first = h.act({
+      type: 'confirmMessage',
+      id,
+      allow: true,
+      values: ['在组织内实际增设一个新岗位并同时派两项独立任务'],
+      project,
+    }).next
+    const ready = Promise.withResolvers()
+    const workers = []
+    let planning = 0,
+      proposals = 0
+    let observed
+    h.start(async (spec) => {
+      if (spec.outputSchema.properties.beforeWork) {
+        planning++
+        if (planning === 1) assert.match(spec.prompt, /当前名册中的岗位均已存在/)
+        else assert.match(spec.prompt, /新增岗位并发上限/)
+        return {
+          assignee: tech.id,
+          delivery: 'team',
+          reason: '交给技术团队',
+          consult: [],
+          topic: '',
+          beforeWork: planning === 1,
+          newRoleConcurrency: planning === 1 ? 2 : 0,
+          blocked: planning === 1 ? '待增员' : '',
+          organizationGoal: planning === 1 ? '增加验收员' : '',
+        }
+      }
+      if (spec.phase === 'propose') {
+        const { jobs } = h.state()
+        const parent = jobs.find((x) => x.id === first)
+        assert.equal(parent.prerequisite.newRoleConcurrency, 2)
+        assert.match(spec.prompt, /同时处理至少 2 项独立工作/)
+        if (++proposals === 1)
+          return {
+            keep: false,
+            reason: '先给一个名额',
+            roster: [...h.org().roles.slice(1), { ...fe, id: 'new-qa', title: '验收员', instanceLimit: 1 }],
+            handoffs: [],
+          }
+        assert.match(spec.prompt, /前一份提案/)
+        const row = timeline(h.org(), jobs).find((x) => x.job === parent)
+        const preparation = preparationFor(jobs, parent)
+        assert.equal(preparation.status, 'running')
+        assert.equal(row.preparation.audit.id, spec.jobId)
+        assert.equal(projectBuckets([row])[0].active, 1)
+        assert.throws(() => h.act({ type: 'resumeWork', id: first }), /组织调整/)
+        assert.throws(() => h.act({ type: 'deleteJob', id: first, confirm: true, last: '' }), /组织调整/)
+        const msg = h.act({ ...action, conversation: undefined, job: first, text: '停止任务' })
+        observed = h
+          .state()
+          .jobs.find((x) => x.id === first)
+          .dialogue.find((x) => x.id === msg).reply
+        return {
+          keep: false,
+          reason: '按要求补足能力',
+          roster: [
+            ...h.org().roles.slice(1),
+            { ...fe, id: 'new-qa', title: '验收员', duty: '检查实际项目的用户入口', instanceLimit: 2 },
+          ],
+          handoffs: [],
+        }
+      }
+      if (spec.phase === 'dispatch') {
+        const qa = h.org().roles.find((r) => r.title === '验收员')
+        return {
+          assignments: [
+            { role: fe.id, task: '准备基准', write: true, parallel: true, after: [] },
+            ...['场景一', '场景二'].map((task) => ({
+              role: qa.id,
+              task,
+              write: true,
+              parallel: true,
+              after: [fe.id],
+            })),
+          ],
+        }
+      }
+      if (spec.phase === 'reviewPlan') return { reviewer: tech.id, reviewReason: '复核分支' }
+      if (spec.phase === 'review') reviews.push(spec.prompt)
+      if (spec.phase === 'work') {
+        if (spec.role.id === fe.id) writeFileSync(join(spec.cwd, 'input.txt'), 'ready')
+        else {
+          assert.equal(readFileSync(join(spec.cwd, 'input.txt'), 'utf8'), 'ready')
+          workers.push(spec.cwd)
+          if (workers.length === 2) ready.resolve()
+          await Promise.race([ready.promise, sleep(150)])
+          writeFileSync(join(spec.cwd, spec.instanceNumber + '.txt'), 'checked')
+        }
+      }
+      return done
+    })
+    await h.drain()
+    const { jobs, events } = h.state()
+    const origin = jobs.find((j) => j.id === first)
+    const decision = jobs.find((j) => j.origin === first)
+    assert.equal(origin.status, 'blocked')
+    assert.equal(proposals, 2)
+    assert.match(observed, /停止组织调整/)
+    assert.ok(decision)
+    if (manual) {
+      assert.equal(events.find((e) => e.job === decision.id).proposal, 'pending')
+      assert.equal(preparationFor(jobs, origin).status, 'blocked')
+      assert.equal(origin.prerequisite.next, undefined)
+      assert.equal(planning, 1)
+      assert.deepEqual(readdirSync(directory), [])
+      continue
+    }
+    assert.equal(planning, 2)
+    const next = jobs.find((j) => j.preparedBy === decision.id)
+    assert.equal(origin.prerequisite.next, next.id)
+    assert.throws(() => h.act({ type: 'resumeWork', id: first }), /已.*派工/)
+    assert.equal(timeline(h.org(), jobs).find((r) => r.id === action.conversation).job.id, next.id)
+    assert.equal(next.followUp, origin.id)
+    assert.equal(next.conversationRoot, action.conversation)
+    assert.equal(next.originMessage, id)
+    assert.equal(next.status, 'done', next.message)
+    assert.equal(next.requiredNewRole, 2)
+    assert.equal(next.addedRoles.length, 1)
+    const pair = next.instances.filter((x) => x.actor === next.addedRoles[0])
+    assert.equal(pair.length, 2)
+    assert.ok(pair.every((x) => x.limit === 2))
+    assert.ok(Math.max(...pair.map((x) => x.started)) < Math.min(...pair.map((x) => x.ended)))
+    assert.equal(blind.length, 3)
+    assert.equal(reviews.length, 3)
+    const initial = next.steps.find((s) => s.phase === 'work')
+    for (const prompt of blind) {
+      assert.match(prompt, /本次只验收当前分支/)
+      assert.ok(!prompt.includes(initial.instanceId) && !prompt.includes(next.decisionId))
+    }
+    for (const prompt of reviews) {
+      assert.ok(prompt.includes(next.decisionId) && prompt.includes(initial.instanceId))
+      assert.match(prompt, /本分支合入路径/)
+    }
+    assert.equal(next.instances.filter((x) => x.actor === next.addedRoles[0]).length, 2)
+    assert.equal(new Set(workers).size, 2)
+    assert.ok(!workers.includes(directory))
+    assert.deepEqual(readdirSync(directory).sort(), ['1.txt', '2.txt', 'input.txt'])
+    h.reset()
+    assert.equal(h.state().jobs.filter((j) => j.preparedBy === decision.id).length, 1)
+  }
+})
+
+test('organization reviews persist every public operation and commentary in its original turn across restart', async (t) => {
+  const h = harness(t)
+  const id = h.act({ type: 'audit' })
+  let captured
+  h.start(async (spec, signal, notify) => {
+    if (spec.phase !== 'propose') return spec.phase === 'vote' ? { approve: true, reason: 'agree' } : done
+    const ref = { threadId: 'ephemeral-thread', turnId: 'audit-01' }
+    notify(ref)
+    for (let n = 0; n < 28; n++) {
+      const op = {
+        id: 'o' + n,
+        type: n === 27 ? 'commandExecution' : 'dynamicToolCall',
+        tool: n < 24 ? 'sinan_read_decisions' : 'sinan_search_history',
+        arguments: { secret: 'sensitive' },
+        command: 'do-not-persist',
+      }
+      spec.onOperation(op, 'item/started')
+      if (n === 0)
+        captured = h
+          .state()
+          .jobs.find((x) => x.id === id)
+          .live.find((x) => x.turnId === ref.turnId).operations
+      spec.onOperation({ ...op, status: 'completed', success: true }, 'item/completed')
+      spec.onOperation({ ...op, status: 'completed' }, 'item/completed')
+    }
+    spec.onUpdate('核对组织决议', undefined, 'c1')
+    spec.onUpdate('核对组织决议', undefined, 'c1')
+    spec.onUpdate('检查历史结论', undefined, 'c2')
+    return { ...ref, keep: true, reason: 'stable', roster: [], handoffs: [] }
+  })
+  await h.drain()
+  assert.equal(captured.rows[0].status, 'running')
+  h.reset()
+  const job = h.state().jobs.find((x) => x.id === id)
+  assert.equal(job.updates.length, 2)
+  assert.ok(job.updates.every((x) => x.threadId === 'ephemeral-thread' && x.turnId === 'audit-01'))
+  const ops = job.steps.find((x) => x.turnId === 'audit-01').operations
+  assert.equal(ops.total, 28)
+  assert.deepEqual(
+    ops.rows.map((x) => x.kind),
+    [...Array(24).fill('decisions'), ...Array(3).fill('history'), 'command'],
+  )
+  assert.ok(ops.rows.every((x) => x.status === 'done'))
+  assert.doesNotMatch(JSON.stringify(ops), /sensitive|do-not-persist/)
+})
+import { currentTrial, trialEvidence, startTrial } from '../plugins/codex-council/lib/delivery-trials.mjs'
+import { validate, dependencies } from '../plugins/codex-council/lib/hierarchy.mjs'
+import { teamCandidates } from '../plugins/codex-council/lib/relations.mjs'
+test('project authority has a direction and lifetime independent of direct depth', (t) => {
+  const h = harness(t),
+    [, , , , a, b, pm] = h.org().roles
+  const x = h.project({ owner: 'auto' }),
+    y = h.project({ owner: 'auto' })
+  const edge = (p, source, target, kind = 'manage') =>
+    h.act({
+      type: 'link',
+      project: p,
+      source: source.id,
+      target: target.id,
+      kind,
+      until: Date.now() + 30000,
+    })
+  edge(x, a, b)
+  edge(y, b, a, 'delegate')
+  assert.throws(() => edge(x, b, a, 'delegate'), /循环/)
+  const candidates = (p, r, at) =>
+    teamCandidates(
+      h.org(),
+      h.state().projects.find((j) => j.id === p),
+      r.id,
+      at,
+    ).map((x) => x.id)
+  assert.deepEqual(candidates(x, a), [b.id])
+  assert.deepEqual(candidates(y, a), [])
+  assert.deepEqual(candidates(x, a, Date.now() + 31000), [])
+  h.reset()
+  assert.equal(h.org().roles.find((x) => x.id === b.id).rank, 3)
+  assert.deepEqual(candidates(y, b), [a.id])
+  assert.equal(h.org().roles.find((x) => x.id === pm.id).rank, 3)
+  const legacy = structuredClone(h.org())
+  legacy.links.push({ kind: 'delegate', source: b.id, target: a.id, project: x })
+  loadTree(legacy)
+  assert.match(legacy.links.at(-1).suspended, /循环/)
+})
+test('same-role dependency waits only for the chosen item, never accepts self-dependencies', () => {
+  const p = [1, 2, 3, 4, 5].map((i) => ({ role: 'a', task: String(i), needs: i === 5 ? [2] : [] }))
+  const allow = [{ id: 'a' }]
+  assert.equal(validate(p, allow), undefined)
+  assert.deepEqual(dependencies(p, p[4]), [p[1]])
+  for (const bad of [0, 2, 5, 6, 1.5]) {
+    p[1].needs = [bad]
+    assert.match(validate(p, allow), /依赖/)
+  }
+})
+test('a same-level coordinator can dispatch five real branches; one handoff does not serialize unrelated work', async (t) => {
+  const h = harness(t),
+    [, , ops, product, fe, be, pm, design, writer] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'none' })
+  for (const r of [design, writer])
+    h.act({ type: 'link', project: p, kind: 'manage', source: pm.id, target: r.id })
+  const active = new Set(),
+    doneSet = new Set()
+  let peak = 0,
+    observed
+  const roles = [fe, be, fe, design, writer]
+  h.start(async (spec) => {
+    if (spec.phase === 'dispatch') {
+      if (spec.role.id !== pm.id) return split(ops)
+      return {
+        assignments: roles.map((r, i) => ({
+          role: r.id,
+          parallel: true,
+          task: 'piece-' + i,
+          write: false,
+          needs: i === 4 ? [1] : [],
+        })),
+      }
+    }
+    if (spec.phase === 'work') {
+      const k = Number(
+        spec.prompt.match(/具体工作":"piece-(\d)/)?.[1] ?? spec.prompt.match(/piece-(\d)/)?.[1],
+      )
+      active.add(k)
+      peak = Math.max(peak, active.size)
+      if (k === 4) observed = doneSet.has(0) && !doneSet.has(2)
+      await sleep(k === 2 ? 125 : 10)
+      active.delete(k)
+      doneSet.add(k)
+    }
+    return done
+  })
+  const id = h.enqueue(p)
+  h.update((s) => {
+    s.jobs[0].owner = pm.id
+    s.jobs[0].assignment = { team: true, to: pm.id, from: s.orgs[0].roles[0].id }
+  })
+  await h.drain()
+  const j = h.state().jobs.find((x) => x.id === id)
+  assert.equal(j.status, 'done', j.message)
+  assert.equal(j.steps.filter((x) => x.phase === 'work').length, 5)
+  assert.ok(peak >= 2)
+  assert.equal(observed, true)
+  assert.deepEqual(j.dependencyWaits[0].upstreamBranches, ['1.1.1'])
+})
+function proposedTrial(o, p, extra = {}) {
+  const [, , ops, product, , , pm] = o.roles
+  return {
+    keep: false,
+    reason: '检验实际交付等待',
+    roster: o.roles.filter((r) => r.parent),
+    relations: [],
+    handoffs: [],
+    trials: [
+      {
+        action: 'start',
+        project: p,
+        lead: pm.id,
+        guide: ops.id,
+        signers: [product.id],
+        baseline: [],
+        hypothesis: '移交调度可以减少等待',
+        criteria: '同等质量，整体周期下降',
+        rollback: '有漏验就停止',
+        limit: 1,
+        ...extra,
+      },
+    ],
+  }
+}
+test('voted trial is scoped, bounded, separately signed, reusable after restart and reversible', async (t) => {
+  const h = harness(t),
+    [chief, , ops, product, fe, , pm] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'none' })
+  h.act({ type: 'policy', mode: 'auto', every: 30 })
+  let seen = false
+  h.start(async (spec) => {
+    if (spec.phase === 'propose') {
+      assert.ok(spec.outputSchema.required.includes('trials'))
+      return proposedTrial(h.org(), p)
+    }
+    if (spec.phase === 'vote') return { approve: true, reason: '仅试行一次' }
+    if (spec.phase === 'dispatch') {
+      if (spec.role.id === pm.id) seen = spec.prompt.includes('共用接口')
+      return split(spec.role.id === pm.id ? fe : ops)
+    }
+    if (spec.phase === 'mentor') return { ...done, summary: '共用接口' }
+    if (spec.phase === 'accept' && spec.role.id === product.id)
+      return { status: 'blocked', summary: '专业签收未通过' }
+    return done
+  })
+  h.act({ type: 'audit' })
+  await h.drain()
+  const event = h.state().events.find((e) => e.plan?.trial)
+  assert.equal(event?.proposal, 'accepted', JSON.stringify(h.state().events[0]))
+  const trial = h.org().deliveryTrials[0]
+  assert.ok(currentTrial(h.org(), h.state().projects[0]))
+  const explicit = h.act({ type: 'run', id: p, owner: fe.id })
+  await h.drain()
+  assert.equal(h.state().jobs.find((j) => j.id === explicit).deliveryTrial, undefined)
+  const id = h.enqueue(p)
+  await h.drain()
+  const j = h.state().jobs.find((x) => x.id === id)
+  assert.equal(j.deliveryTrial?.id, trial.id)
+  assert.equal(j.owner, pm.id)
+  assert.equal(seen, true)
+  assert.equal(j.steps.filter((x) => x.phase === 'mentor').length, 1)
+  assert.deepEqual(
+    j.steps.filter((x) => x.professional).map((x) => x.actor),
+    [product.id],
+  )
+  assert.equal(j.status, 'blocked')
+  assert.equal(trialEvidence(h.state(), h.org())[0].results.length, 1)
+  assert.throws(
+    () =>
+      prepare(h.state(), h.org(), proposedTrial(h.org(), p, { action: 'adopt', trial: trial.id }), models),
+    /基线/,
+  )
+  h.reset()
+  assert.equal(h.org().deliveryTrials[0].used, 1)
+  assert.equal(currentTrial(h.org(), h.state().projects[0]), undefined)
+  h.act({ type: 'undo', id: event.id })
+  assert.deepEqual(h.org().deliveryTrials, [])
+  assert.equal(h.state().jobs.find((x) => x.id === id).deliveryTrial.id, trial.id)
+})
+import { applyPlan } from '../plugins/codex-council/lib/governance.mjs'
+test('scope changes, missing evidence and late negative feedback prevent adopting stale trials', (t) => {
+  const h = harness(t),
+    [, , , , fe, , pm] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'adaptive' })
+  const complete = () => {
+    const id = h.enqueue(p)
+    h.update((s) => {
+      const j = claim(s, id)
+      startTrial(s, j)
+      j.started -= 1000
+      j.steps.push({
+        actor: fe.id,
+        role: fe.title,
+        phase: 'work',
+        status: 'done',
+        summary: 'verified',
+        tokens: 100,
+        at: Date.now(),
+      })
+      finish(s, id, 'done')
+      j.cooperation.verified = true
+      j.cooperation.tokens = 100
+    })
+    return id
+  }
+  const baseline = complete()
+  function plan(extra) {
+    const o = h.org()
+    return {
+      id: 'decision',
+      org: o.id,
+      revision: o.rev,
+      plan: prepare(h.state(), o, proposedTrial(o, p, extra), models),
+    }
+  }
+  const start = plan({ baseline: [baseline] })
+  h.update((s) => applyPlan(s, s.orgs[0], start))
+  const t0 = h.org().deliveryTrials[0]
+  const other = structuredClone(h.org())
+  other.roles.find((r) => r.id === pm.id).instanceLimit = 1
+  assert.equal(currentTrial(other, h.state().projects[0]), undefined)
+  other.roles = h.org().roles
+  other.links = []
+  assert.equal(currentTrial(other, h.state().projects[0]), undefined)
+  const result = complete()
+  const event = plan({ action: 'adopt', trial: t0.id })
+  h.update((s) => {
+    s.jobs.find((x) => x.id === result).routingFeedback = { kind: 'miss' }
+  })
+  assert.throws(() => h.update((s) => applyPlan(s, s.orgs[0], event)), /独立验证|试验结果/)
+  h.update((s) => {
+    delete s.jobs.find((x) => x.id === result).routingFeedback
+  })
+  h.update((s) => applyPlan(s, s.orgs[0], event))
+  assert.equal(h.org().deliveryTrials[0].state, 'adopted')
+  h.act({ type: 'stopTrial', id: p, trial: t0.id })
+  assert.equal(currentTrial(h.org(), h.state().projects[0]), undefined)
+  assert.throws(() => h.act({ type: 'stopTrial', id: p, trial: t0.id }), /已变化/)
+})
+test('management over a role cannot interrupt another coordinator’s active worker', (t) => {
+  const h = harness(t),
+    [, head, , , fe, , pm] = h.org().roles
+  const job = h.enqueue(h.project({ owner: 'auto', review: 'none' }))
+  h.update((s) => {
+    const j = claim(s, job)
+    j.instances = [
+      {
+        id: 'w',
+        actor: fe.id,
+        role: fe.title,
+        assignedBy: pm.id,
+        branch: '1.1',
+        status: 'running',
+        number: 1,
+      },
+    ]
+    j.live = [{ instanceId: 'w', phase: 'work', turnId: 'T', actor: fe.id, branch: '1.1' }]
+    j.dialogue = [{ id: 'o', actor: head.id, status: 'sent', kind: 'order', turnId: 'Z' }]
+    const pause = { message: 'o', mode: 'pause', target: fe.title, branch: '1.1', task: '等新方案' }
+    assert.deepEqual(relayOrders(s, j, head, 'Z', [pause]), [])
+    assert.match(j.dialogue[0].deliveryError, /实际派工人/)
+    j.dialogue[0].actor = pm.id
+    assert.deepEqual(relayOrders(s, j, pm, 'Z', [pause]), [fe.id])
+    assert.equal(j.dialogue.at(-1).targetTurn, 'T')
+  })
+})
+
+test('a bounded single-executor trial never delegates the work, retains independent review and expires', async (t) => {
+  const h = harness(t),
+    [, head, , , fe] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'parent' })
+  h.act({ type: 'policy', mode: 'auto', every: 30 })
+  h.start(async (spec) => {
+    if (spec.phase === 'propose')
+      return proposedTrial(h.org(), p, { mode: 'direct', lead: fe.id, guide: '', signers: [] })
+    if (spec.phase === 'vote') return { approve: true, reason: '试行' }
+    return done
+  })
+  h.act({ type: 'audit' })
+  await h.drain()
+  const id = h.enqueue(p)
+  await h.drain()
+  const j = h.state().jobs.find((x) => x.id === id)
+  assert.equal(j.deliveryTrial?.mode, 'direct')
+  assert.equal(j.status, 'done', j.message)
+  assert.deepEqual(
+    j.steps.filter((x) => x.phase === 'work').map((x) => x.actor),
+    [fe.id],
+  )
+  assert.ok(j.steps.some((x) => x.phase === 'review' && x.actor === head.id))
+  assert.equal(j.instances.length, 1)
+  assert.equal(currentTrial(h.org(), h.state().projects[0]), undefined)
+})
+test('project scheduler dispatches independent replicas, awaits only the selected item and preserves membership', async (t) => {
+  const h = harness(t),
+    [, , , , fe, be, pm] = h.org().roles
+  const p = h.project({ owner: 'auto', manager: pm.id, review: 'none' })
+  const started = []
+  let mark, unlock
+  const begun = new Promise((r) => (mark = r)),
+    gate = new Promise((r) => (unlock = r))
+  h.start(async (spec) => {
+    if (spec.phase === 'dispatch')
+      return {
+        reason: '试验',
+        assignments: [fe, fe, be].map((r, i) => ({
+          role: r.id,
+          task: '独立项' + i,
+          parallel: true,
+          needs: i === 2 ? [1] : [],
+        })),
+      }
+    if (spec.phase === 'work') {
+      started.push(spec.role.id)
+      if (spec.role.id === be.id) mark()
+      else if (started.length === 2) await gate
+    }
+    return done
+  })
+  h.enqueue(p)
+  const drained = h.drain()
+  try {
+    await Promise.race([begun, drained])
+  } finally {
+    unlock()
+  }
+  await drained
+  const j = h.state().jobs[0]
+  assert.ok(started.includes(be.id))
+  assert.equal(j.status, 'done', j.message)
+  assert.deepEqual(j.dependencyWaits[0].upstreamBranches, ['1.1'])
+  assert.equal(j.instances.filter((x) => x.actor === fe.id).length, 2)
+  assert.ok(j.instances.every((x) => x.assignedBy === pm.id))
+})
+
+test('handoffs preserve complete reproduction commands or explicitly request missing evidence', async () => {
+  const { evidence } = await import('../plugins/codex-council/lib/collaboration.mjs')
+  const command = 'node -e ' + JSON.stringify('console.log("复核")'.repeat(45))
+  assert.equal(evidence({ verified: command }, ['verified']).verified, command)
+  const large = evidence({ verified: command.repeat(12), gaps: '未实测' }, ['verified', 'gaps'])
+  assert.deepEqual(large.omitted, ['verified'])
+  assert.equal(large.verified, undefined)
+  assert.match(large.gaps, /未实测.*超过单项长度/)
+})
+test('experiment observations distinguish overlapped waits, feedback, and measured outcomes', async () => {
+  const { metrics, compareGroup } = await import('../plugins/codex-council/lib/delivery-trials.mjs')
+  const j = {
+    trialContext: 'same',
+    status: 'done',
+    cooperation: { rework: true, verified: true },
+    steps: [
+      { branch: '1.1', phase: 'work', at: 80, startedAt: 40, waits: [{ at: 12 }] },
+      { branch: '1.2', phase: 'work', at: 50, startedAt: 35, waits: [{ at: 1 }] },
+      { branch: '1.3', phase: 'work', at: 105, startedAt: 90, waits: [{ at: 80 }] },
+    ],
+    instances: [{ branch: '1.1', capacityWaits: [{ at: 5, end: 13 }] }],
+    dependencyWaits: [{ branch: '1.3', at: 1, end: 80, upstreamBranches: ['1.1'] }],
+    dialogue: [
+      { id: 'a', kind: 'order' },
+      { id: 'b', kind: 'order', issuer: 'manager' },
+    ],
+    routingFeedback: { kind: 'miss' },
+  }
+  const row = metrics(j)
+  assert.equal(row.chainWaitMs, 45)
+  assert.equal(row.recordedOrders, 1)
+  assert.equal(row.tokens, undefined)
+  assert.equal(row.longestDependencyMs, 79)
+  assert.equal(metrics({ ...j, trialContext: undefined }).chainWaitMs, undefined)
+  assert.deepEqual(compareGroup([row, {}]), {
+    measured: 1,
+    firstPass: 0,
+    reworked: 1,
+    reviewed: 1,
+    reportedMisses: 1,
+    reportedDuplicates: 0,
+  })
+})
+for (const scenario of ['overlap', 'quota', 'changed', 'after-review']) {
+  test('review replicas retain independent snapshots and enforce role quota: ' + scenario, async (t) => {
+    const h = harness(t)
+    const [chief, lead, , , tester, worker] = h.org().roles
+    const directory = join(h.dir, 'parallel-review')
+    mkdirSync(directory)
+    const limit = scenario === 'quota' ? 1 : 2
+    h.update((s) => {
+      s.orgs[0].roles.find((r) => r.id === tester.id).instanceLimit = limit
+    })
+    const p = h.project({ owner: 'auto', directory, write: true, review: 'adaptive' })
+    const started = Promise.withResolvers(),
+      both = Promise.withResolvers()
+    let count = 0,
+      peak = 0,
+      overlap = false
+    const reviews = []
+    h.start(async ({ phase, role, cwd, instanceId, instanceNumber, write, prompt }) => {
+      if (phase === 'dispatch') {
+        if (role.id === chief.id) return split({ ...lead, write: true })
+        return {
+          assignments: ['part-a', 'part-b'].map((task) => ({
+            role: worker.id,
+            task,
+            write: true,
+            parallel: true,
+            after: [],
+            reviewer: tester.id,
+            reviewReason: '独立回归',
+            reviewGap: '',
+          })),
+        }
+      }
+      if (phase === 'work') {
+        if (instanceNumber === 2) {
+          await Promise.race([started.promise, sleep(300)])
+          overlap = count > 0
+        }
+        writeFileSync(join(cwd, instanceNumber + '.txt'), 'delivered')
+      }
+      if (phase === 'review') {
+        assert.equal(role.id, tester.id)
+        assert.equal(write, false)
+        const files = readdirSync(cwd)
+        reviews.push({ instanceId, cwd, files, prompt })
+        peak = Math.max(peak, ++count)
+        started.resolve()
+        if (count === 2) both.resolve()
+        if (reviews.length === 1) {
+          await Promise.race([both.promise, sleep(240)])
+          assert.deepEqual(readdirSync(cwd), files)
+          if (scenario === 'changed') writeFileSync(join(directory, '1.txt'), 'external')
+        }
+        count--
+      }
+      if (phase === 'report' && scenario === 'after-review')
+        writeFileSync(join(directory, '1.txt'), 'external')
+      return done
+    })
+    h.enqueue(p)
+    await h.drain()
+    const j = h.state().jobs[0],
+      stale = ['changed', 'after-review'].includes(scenario)
+    assert.equal(
+      j.status,
+      stale ? 'blocked' : 'done',
+      JSON.stringify([j.message, j.steps.map((x) => [x.phase, x.status, x.summary?.slice(0, 80)])]),
+    )
+    assert.equal(overlap, true)
+    assert.equal(peak, limit)
+    assert.deepEqual(
+      reviews.map((r) => r.files),
+      [['1.txt'], ['1.txt', '2.txt']],
+    )
+    assert.equal(new Set(reviews.map((r) => r.instanceId)).size, 2)
+    for (const r of reviews) {
+      const w = j.instances.find((w) => w.id === r.instanceId)
+      assert.equal(w.kind, 'review')
+      assert.ok(
+        j.instances.some((s) => s.id === w.reviewOf && s.actor === worker.id && s.branch === w.branch),
+      )
+      const step = j.steps.find((x) => x.instanceId === r.instanceId)
+      assert.equal(step.reviewOf, w.reviewOf)
+      assert.equal(step.reviewedFiles.length, 1)
+      assert.ok(r.prompt.includes(w.reviewOf))
+      assert.notEqual(r.cwd, directory)
+      assert.throws(() => readdirSync(r.cwd), { code: 'ENOENT' })
+    }
+    if (stale) {
+      assert.equal(readFileSync(join(directory, '1.txt'), 'utf8'), 'external')
+      assert.match(j.message, /复核版本已变化/)
+    }
+    h.reset()
+    assert.deepEqual(h.state().jobs[0].instances, JSON.parse(JSON.stringify(j.instances)))
+  })
+}
+
+test('changing authority during a snapshot review prevents sign-off and releases both leases', async (t) => {
+  const h = harness(t),
+    directory = join(h.dir, 'review-revoke')
+  const [chief, lead, , , tester, worker] = h.org().roles
+  mkdirSync(directory)
+  const p = h.project({ owner: 'auto', directory, write: true, review: 'adaptive' })
+  let snapshot
+  h.start(async ({ phase, role, cwd }) => {
+    if (phase === 'dispatch') {
+      if (role.id === chief.id) return split({ ...lead, write: true })
+      return {
+        assignments: [
+          {
+            role: worker.id,
+            task: 'sample',
+            parallel: true,
+            write: true,
+            after: [],
+            reviewer: tester.id,
+            reviewReason: '独立核验',
+            reviewGap: '',
+          },
+        ],
+      }
+    }
+    if (phase === 'work') writeFileSync(join(cwd, 'p.txt'), 'result')
+    if (phase === 'review') {
+      snapshot = cwd
+      h.update((s) => {
+        s.projects[0].write = false
+      })
+    }
+    return done
+  })
+  h.enqueue(p)
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.ok(snapshot && snapshot !== directory)
+  assert.equal(j.status, 'blocked')
+  assert.match(j.message, /权限已变化/)
+  assert.equal(j.instances.length, 2)
+  assert.ok(j.instances.every((x) => x.ended))
+  assert.equal(
+    j.steps.some((x) => x.phase === 'review' && x.status === 'done'),
+    false,
+  )
+  assert.throws(() => readdirSync(snapshot), { code: 'ENOENT' })
+})
+
+test('an organization can choose to retain its structure after inspecting actual dispatch and alternatives', async (t) => {
+  const h = harness(t),
+    [chief, lead, , , worker] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'none' })
+  h.act({ type: 'policy', mode: 'auto', every: 30 })
+  const evidence = []
+  h.start(async (spec) => {
+    if (spec.phase === 'dispatch') return split(spec.role.id === chief.id ? lead : worker)
+    if (['propose', 'vote'].includes(spec.phase)) {
+      evidence.push([spec.phase, spec.prompt])
+      if (spec.phase === 'propose')
+        return { keep: true, reason: '未确认瓶颈，保留现状', trials: [], roster: [], handoffs: [] }
+      return { approve: true, reason: '可比样本不足' }
+    }
+    return done
+  })
+  const id = h.enqueue(p)
+  await h.drain()
+  h.act({ type: 'audit' })
+  await h.drain()
+  assert.equal(evidence.filter(([phase]) => phase === 'propose').length, 1)
+  assert.ok(evidence.some(([phase]) => phase === 'vote'))
+  for (const [phase, prompt] of evidence) {
+    assert.ok(prompt.includes('"实际分工":[{"任务":"' + id + '"'), phase)
+    assert.ok(prompt.includes('"调度":["' + lead.id + '"]'), phase)
+    if (phase === 'propose') assert.match(prompt, /比较维持和一项替代分工/)
+  }
+  assert.equal(h.org().deliveryTrials?.length || 0, 0)
+})
+
+test('a corrected review stays in history but cannot replace the final unresolved reason', async (t) => {
+  const h = harness(t)
+  const [chief, lead, , , tester, worker] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'adaptive' })
+  let reviews = 0
+  h.start(async ({ phase, role }) => {
+    if (phase === 'dispatch') {
+      if (role.id === chief.id) return split(lead)
+      return {
+        assignments: [
+          {
+            role: worker.id,
+            task: '文档',
+            parallel: true,
+            write: false,
+            after: [],
+            reviewer: tester.id,
+            reviewReason: '核对说明',
+            reviewGap: '',
+          },
+        ],
+      }
+    }
+    if (phase === 'review' && ++reviews === 1)
+      return {
+        status: 'blocked',
+        summary: '需要补齐说明',
+        blockedBy: 'delivery',
+        returnForCorrection: true,
+      }
+    if (phase === 'report') return { status: 'blocked', summary: '仍缺实际增岗依据' }
+    return done
+  })
+  h.enqueue(p)
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.equal(j.status, 'blocked')
+  assert.deepEqual(
+    j.steps.filter((s) => s.phase === 'review').map((s) => s.status),
+    ['blocked', 'done'],
+  )
+  assert.match(j.message, /仍缺实际增岗依据/)
+  assert.doesNotMatch(j.message, /需要补齐说明/)
+})
+
+test('a required new role cannot be satisfied by dispatching the existing roster', async (t) => {
+  const h = harness(t)
+  const [ceo, tech] = h.org().roles
+  const project = h.project({ owner: 'auto', write: true })
+  const action = {
+    type: 'roleMessage',
+    actor: ceo.id,
+    org: h.org().id,
+    text: '在本次委托中真实增设岗位并完成一个小项目',
+  }
+  const id = h.act(action)
+  h.update((s) =>
+    applyRoleReply(s, action, id, {
+      route: 'confirm',
+      questions: [],
+      answer: '确认项目',
+      delivery: 'team',
+      assignee: tech.id,
+      reason: '拟由团队交付',
+      requiresNewRole: true,
+      newRoleConcurrency: 2,
+    }),
+  )
+  const run = h.act({ type: 'confirmMessage', id, allow: true, project, values: [] }).next
+  let openings = 0,
+    writes = 0
+  h.start(async (spec) => {
+    if (spec.outputSchema.properties.beforeWork) {
+      openings++
+      return {
+        assignee: tech.id,
+        delivery: 'team',
+        reason: '复用旧岗位',
+        beforeWork: false,
+        roleRequirement: 'withdrawn',
+        newRoleConcurrency: 0,
+        organizationGoal: '',
+        blocked: '',
+      }
+    }
+    if (spec.phase === 'work') writes++
+    return done
+  })
+  await h.drain()
+  const job = h.state().jobs.find((j) => j.id === run)
+  assert.equal(job.requiredNewRole, 2)
+  assert.equal(job.status, 'blocked', job.message)
+  assert.match(job.message, /新增岗位/)
+  assert.equal(openings, 1)
+  assert.equal(writes, 0)
+})
+
+test('new-role evidence belongs to the approved role and successful work, not capacity or reviewers', async () => {
+  const { newRoleIssue } = await import('../plugins/codex-council/lib/schedule-evidence.mjs')
+  const work = {
+    phase: 'work',
+    actor: 'new',
+    instanceId: 'w1',
+    branch: '1',
+    startedAt: 10,
+    at: 30,
+    status: 'done',
+  }
+  const second = { ...work, instanceId: 'w2', branch: '2', startedAt: 20, at: 40 }
+  const job = { requiredNewRole: 2, decisionId: 'decision', addedRoles: ['new'], steps: [work, second] }
+  assert.equal(newRoleIssue(job), undefined)
+  assert.equal(newRoleIssue({ ...job, requiredNewRole: undefined, steps: [] }), undefined)
+  assert.match(newRoleIssue({ ...job, decisionId: undefined }), /新增岗位/)
+  for (const change of [
+    { phase: 'review' },
+    { actor: 'old' },
+    { status: 'blocked' },
+    { advisory: true },
+    { instanceId: 'w1' },
+    { branch: '1' },
+    { startedAt: 30 },
+    { startedAt: undefined },
+  ])
+    assert.match(newRoleIssue({ ...job, steps: [work, { ...second, ...change }] }), /新增岗位/)
+  const three = { ...second, branch: '3', instanceId: 'w3', startedAt: 30, at: 50 }
+  assert.match(newRoleIssue({ ...job, requiredNewRole: 3, steps: [work, second, three] }), /新增岗位/)
+  assert.equal(
+    newRoleIssue({ ...job, requiredNewRole: 3, steps: [work, second, { ...three, startedAt: 29 }] }),
+    undefined,
+  )
+})
+
+test('a successful report cannot count idle new roles or a single instance as parallel work', async (t) => {
+  const h = harness(t)
+  const project = h.project()
+  const id = h.enqueue(project)
+  h.update((s) => {
+    const job = s.jobs.find((j) => j.id === id)
+    job.requiredNewRole = 2
+    job.decisionId = 'applied'
+    job.addedRoles = [s.orgs[0].roles[4].id]
+  })
+  h.start(async () => done)
+  await h.drain()
+  const job = h.state().jobs.find((j) => j.id === id)
+  assert.equal(job.status, 'blocked')
+  const report = job.steps.findLast((x) => x.phase === 'report')
+  assert.equal(report.status, 'blocked')
+  assert.match(report.summary, /2 个实例/)
+  assert.match(job.message, /2 个实例/)
+})
+
+test('the user can withdraw a staffing requirement at confirmation and keep a single executor', async (t) => {
+  const h = harness(t)
+  const ceo = h.org().roles[0],
+    worker = h.org().roles[4]
+  const project = h.project({ owner: 'auto' })
+  const action = { type: 'roleMessage', actor: ceo.id, org: h.org().id, text: '新增一个岗位后完成核验' }
+  const id = h.act(action)
+  h.update((s) =>
+    applyRoleReply(s, action, id, {
+      route: 'confirm',
+      questions: [],
+      answer: '确认项目',
+      delivery: 'direct',
+      assignee: worker.id,
+      reason: '核对人员',
+      requiresNewRole: true,
+    }),
+  )
+  const run = h.act({
+    type: 'confirmMessage',
+    id,
+    allow: true,
+    project,
+    values: [],
+    supplement: '取消新增岗位，改用原有成员',
+  }).next
+  h.start(async (spec) => {
+    if (!spec.outputSchema.properties.beforeWork) return done
+    assert.match(spec.prompt, /取消新增岗位/)
+    return {
+      assignee: worker.id,
+      delivery: 'direct',
+      reason: '按补充要求沿用现有成员',
+      beforeWork: false,
+      roleRequirement: 'withdrawn',
+      organizationGoal: '',
+      newRoleConcurrency: 0,
+      blocked: '',
+    }
+  })
+  await h.drain()
+  const job = h.state().jobs.find((j) => j.id === run)
+  assert.equal(job.requiredNewRole, undefined)
+  assert.equal(job.status, 'done', job.message)
+  assert.equal(job.steps.filter((x) => x.phase === 'work').length, 1)
+})
+
+test('explicit parallel chains replan a single lead before any writes and verify real overlap', async (t) => {
+  const h = harness(t)
+  const [chief, tech, , product, fe, , , designer] = h.org().roles
+  const project = h.project({ owner: 'auto', review: 'none' })
+  const action = { type: 'roleMessage', actor: chief.id, org: h.org().id, text: '请不同负责人并行派工' }
+  const id = h.act(action)
+  h.update((s) =>
+    applyRoleReply(s, action, id, {
+      route: 'confirm',
+      questions: [],
+      answer: '确认项目',
+      assignee: chief.id,
+      delivery: 'team',
+      reason: '需要跨组并行',
+      requiresParallelLeads: true,
+    }),
+  )
+  const run = h.act({ type: 'confirmMessage', id, allow: true, project, values: [] }).next
+  let plans = 0,
+    workers = 0
+  const ready = Promise.withResolvers()
+  const discuss = (...args) =>
+    confer(...args, () => ({
+      close: async () => {},
+      run: async () => ({ statement: '同意', conflict: false }),
+    }))
+  h.start(
+    async (spec) => {
+      if (spec.outputSchema.properties.beforeWork)
+        return {
+          assignee: chief.id,
+          delivery: 'team',
+          reason: '分开实施',
+          parallelLeads: 'required',
+          consult: [tech.id, product.id],
+          topic: '确定范围',
+        }
+      if (spec.phase === 'dispatch') {
+        if (spec.role.id === chief.id) {
+          assert.equal(workers, 0)
+          if (++plans === 1) return { ...split({ ...tech, task: 'obsolete-entry.js' }), reason: '只派一个团队' }
+          assert.match(spec.prompt, /只覆盖一条实施指挥链/)
+          return {
+            ...split(
+              { ...tech, task: '页面引用 index.html' },
+              { ...product, task: '提供 sample-data.js 和约定的 #status-filter' },
+            ),
+            reason: '分别交付页面和设计规范',
+          }
+        }
+        if (spec.role.id === tech.id) assert.match(spec.prompt, /sample-data\.js/)
+        if (spec.role.id === product.id) assert.match(spec.prompt, /index\.html/)
+        return split(spec.role.id === tech.id ? fe : designer)
+      }
+      if (spec.phase === 'work') {
+        if (spec.role.id === fe.id) assert.match(spec.prompt, /#status-filter/)
+        if (spec.role.id === designer.id) assert.match(spec.prompt, /index\.html/)
+        assert.ok(!spec.prompt.includes('obsolete-entry.js'))
+        if (++workers === 2) ready.resolve()
+        await Promise.race([ready.promise, sleep(150)])
+        await sleep(8)
+      }
+      return done
+    },
+    undefined,
+    undefined,
+    discuss,
+  )
+  await h.drain()
+  const j = h.state().jobs.find((x) => x.id === run)
+  assert.equal(j.status, 'done', j.message)
+  assert.equal(j.requiredParallelLeads, true)
+  assert.equal(plans, 2)
+  assert.equal(workers, 2)
+  assert.equal(j.steps.filter((x) => x.rejectedPlan).length, 1)
+})
+
+test('parallel commands need overlapping successful work from different leads and survive a restart', async () => {
+  const { collaborationIssue } = await import('../plugins/codex-council/lib/schedule-evidence.mjs')
+  const first = {
+    assignedBy: 'lead-a',
+    actor: 'a',
+    phase: 'work',
+    branch: '1.1',
+    startedAt: 100,
+    at: 120,
+    status: 'done',
+  }
+  const next = { ...first, assignedBy: 'lead-b', actor: 'b', branch: '2.1', startedAt: 110, at: 130 }
+  const job = { requiredParallelLeads: true, restart: { steps: [first] }, steps: [next] }
+  assert.equal(collaborationIssue(job), undefined)
+  for (const changes of [
+    { assignedBy: 'lead-a' },
+    { assignedBy: undefined },
+    { phase: 'review' },
+    { phase: 'accept' },
+    { advisory: true },
+    { startedAt: 120 },
+    { status: 'blocked' },
+  ])
+    assert.match(collaborationIssue({ ...job, steps: [{ ...next, ...changes }] }), /不同派工人/)
+  assert.equal(collaborationIssue({ steps: [first] }), undefined)
+})
+
+test('an independent reviewer can compare the explicitly requested test before edits without Git', async (t) => {
+  const { writeFileSync } = await import('node:fs')
+  const h = harness(t)
+  const directory = join(h.dir, 'sample')
+  mkdirSync(join(directory, 'tests'), { recursive: true })
+  const file = join(directory, 'tests/test_one.py')
+  writeFileSync(file, 'originalBeforeChanges')
+  writeFileSync(join(directory, 'tests/test_unrelated.py'), 'unrelatedContents')
+  const project = h.project({ directory, write: true, goal: '修复 tests/test_one.py，保留测试覆盖' })
+  h.enqueue(project)
+  let review = ''
+  h.start(async (spec) => {
+    if (spec.phase === 'work') writeFileSync(file, 'replacementText')
+    if (spec.phase === 'review') review = spec.prompt
+    return done
+  })
+  await h.drain()
+  assert.equal(h.state().jobs[0].status, 'done', h.state().jobs[0].message)
+  assert.ok(review.includes('originalBeforeChanges'))
+  assert.ok(review.includes('"changed":["tests/test_one.py"]'))
+  assert.ok(!review.includes('unrelatedContents'))
+  assert.ok(!JSON.stringify(h.state().jobs).includes('originalBeforeChanges'))
+})
+
+test('review baseline excludes traversal, absolute paths, links and oversized text', async (t) => {
+  const { writeFileSync, symlinkSync, linkSync } = await import('node:fs')
+  const { testNames, acceptanceSource } = await import('../plugins/codex-council/lib/acceptance-source.mjs')
+  const h = harness(t)
+  const root = join(h.dir, 'files')
+  mkdirSync(root)
+  writeFileSync(join(h.dir, 'test_secret.py'), 'private')
+  symlinkSync(h.dir, join(root, 'tests'), 'junction')
+  linkSync(join(h.dir, 'test_secret.py'), join(root, 'test_link.py'))
+  writeFileSync(join(root, 'test_big.py'), 'a'.repeat(262145))
+  assert.deepEqual(testNames('../tests/test_one.py /test_other.py X:/tests/test_path.py .tmp/test_dir.py'), [])
+  const goal = 'tests/test_secret.py, test_link.py, test_big.py'
+  assert.deepEqual(acceptanceSource(root, goal).baseline, {})
+})
+
+test('handoff context stays in public assignments on the current path', async () => {
+  const { handoffContext } = await import('../plugins/codex-council/lib/schedule-evidence.mjs')
+  const dispatch = (branch, task) => ({
+    phase: 'dispatch',
+    status: 'done',
+    branch,
+    summary: 'private summary',
+    assignments: [{ task: 'own' }, { task, metadata: 'private metadata' }],
+  })
+  const job = {
+    assignment: { team: true },
+    steps: [
+      dispatch('1', 'root-file'),
+      dispatch('1.1', 'local-file'),
+      dispatch('1.2', 'other subtree'),
+      { ...dispatch('1', 'old plan'), rejectedPlan: 'invalid' },
+    ],
+  }
+  const context = handoffContext(job, '1.1.1')
+  assert.match(context, /root-file/)
+  assert.match(context, /local-file/)
+  assert.doesNotMatch(context, /other subtree|old plan|private|own/)
+  assert.equal(handoffContext(job, '1'), '')
+  assert.equal(handoffContext({ ...job, assignment: undefined }, '1.1.1'), '')
+  job.steps.push({ ...dispatch('1', 'blocked'), status: 'blocked' })
+  assert.equal(handoffContext(job, '1.1'), '')
+})
+
+test('new parallel assignments in a resumed team work from the same existing project without sharing writes', async (t) => {
+  const h = harness(t)
+  const [ceo, tech, , , fe, be] = h.org().roles
+  const directory = join(h.dir, 'repair')
+  mkdirSync(directory)
+  for (const id of [fe.id, be.id]) writeFileSync(join(directory, id), 'before')
+  const project = h.project({ directory, owner: tech.id, write: true, review: 'none' })
+  const id = h.enqueue(project)
+  h.update((s) => {
+    const job = s.jobs.find((j) => j.id === id)
+    job.status = 'blocked'
+    job.ended = Date.now()
+    job.assignment = { team: true, from: ceo.id, to: tech.id, reason: '修正两个交付物' }
+  })
+  const next = h.act({ type: 'resumeWork', id, goal: '分别修正测试和界面' })
+  const ready = Promise.withResolvers()
+  const active = new Set()
+  let peak = 0
+  h.start(async (spec) => {
+    if (spec.phase === 'dispatch')
+      return { assignments: [fe, be].map((r) => ({ role: r.id, task: r.id, write: true, parallel: true })) }
+    if (spec.phase === 'work') {
+      assert.ok(spec.instanceId)
+      active.add(spec.cwd)
+      peak = Math.max(active.size, peak)
+      if (active.size === 2) ready.resolve()
+      await Promise.race([ready.promise, sleep(120)])
+      assert.notEqual(spec.cwd, directory)
+      assert.equal(readFileSync(join(spec.cwd, spec.role.id), 'utf8'), 'before')
+      writeFileSync(join(spec.cwd, spec.role.id), 'after')
+      active.delete(spec.cwd)
+    }
+    return done
+  })
+  await h.drain()
+  const job = h.state().jobs.find((j) => j.id === next)
+  assert.equal(job.status, 'done', job.message)
+  assert.equal(peak, 2)
+  for (const role of [fe, be]) assert.equal(readFileSync(join(directory, role.id), 'utf8'), 'after')
 })

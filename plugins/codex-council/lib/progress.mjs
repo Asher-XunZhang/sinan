@@ -42,44 +42,93 @@ export function progressTimer({ idle = 30 * 60000, limit = 3 * 3600000 } = {}) {
   return { signal: controller.signal, observe, stop }
 }
 
-// Only a fixed operation category, outcome and time can enter the conversation.
-// Never retain command lines, arguments, output, tool payloads or model internals.
-export function operationLog(publish) {
-  const seen = new Set()
-  let rows = [],
-    total = 0,
-    last = 0
-  function snapshot() {
-    return total ? { total, rows: rows.map((x) => ({ ...x })) } : undefined
+// Keep only safe labels and local ordinals. An item ID may be reused in a later turn.
+// Never send arguments, command lines, returned content or internal reasoning to chat.
+function operationKind(item) {
+  switch (item?.type) {
+    case 'commandExecution':
+      return 'command'
+    case 'fileChange':
+      return 'files'
+    case 'webSearch':
+      return 'search'
+    case 'mcpToolCall':
+      return 'tool'
+    case 'dynamicToolCall':
+      if (item.tool === 'sinan_read_decisions') return 'decisions'
+      if (item.tool === 'sinan_search_history') return 'history'
+      return 'tool'
   }
-  function record(item, at = Date.now()) {
-    const kind =
-      item?.type === 'commandExecution'
-        ? 'command'
-        : item?.type === 'fileChange'
-          ? 'files'
-          : item?.type === 'webSearch'
-            ? 'search'
-            : item?.type === 'mcpToolCall'
-              ? 'tool'
-              : null
-    if (!kind || !item.id || seen.has(item.id)) return
-    seen.add(item.id)
-    if (seen.size > 512) seen.delete(seen.values().next().value)
-    const failed =
-      ['declined', 'failed', 'denied', 'cancelled', 'canceled'].includes(item.status) ||
-      (Number.isInteger(item.exitCode) && item.exitCode !== 0)
-    const status = failed ? 'error' : item.status === 'completed' || item.exitCode === 0 ? 'done' : 'ended'
-    total++
-    const prev = rows.at(-1)
-    if (prev && prev.kind === kind && prev.status === status && at - prev.at < 10000) {
-      prev.count++
-      prev.at = at
-    } else rows = [...rows, { kind, status, at, count: 1 }].slice(-24)
-    if (total === 1 || at - last >= 3000) {
-      last = at
-      publish(snapshot())
+}
+export function operationLog(publish) {
+  const items = new Map()
+  const rows = []
+  function snapshot() {
+    return items.size ? { total: items.size, rows: rows.map((x) => ({ ...x })) } : undefined
+  }
+  function record(item, method = 'item/completed', at = Date.now()) {
+    const kind = operationKind(item)
+    if (!kind || !item.id || !['item/started', 'item/completed'].includes(method)) return
+    const start = method === 'item/started'
+    let row = items.get(item.id)
+    if (row && (start || row.status !== 'running')) return
+    if (!row) {
+      row = { seq: items.size + 1, kind, at, count: 1, status: 'running' }
+      rows.push(row)
+      items.set(item.id, row)
+      if (rows.length > 512) rows.shift()
     }
+    if (!start) {
+      const failed =
+        item.success === false ||
+        ['declined', 'failed', 'denied', 'cancelled', 'canceled', 'interrupted'].includes(item.status) ||
+        (Number.isInteger(item.exitCode) && item.exitCode !== 0)
+      row.status = failed
+        ? 'error'
+        : item.status === 'completed' || item.exitCode === 0 || item.success === true
+          ? 'done'
+          : 'ended'
+      row.endedAt = at
+    }
+    publish(snapshot())
   }
   return { record, snapshot }
+}
+
+export function addProgress(row, text, progressItem) {
+  if (typeof text !== 'string' || !text.trim()) return
+  const entries = (row.progress ??= [])
+  if (progressItem && entries.some((x) => x.progressItem === progressItem)) return
+  if (entries.length >= 100) {
+    row.olderProgress = true
+    entries.shift()
+  }
+  entries.push({ at: Date.now(), text: text.slice(0, 2000), truncated: text.length > 2000, progressItem })
+}
+
+// An interrupted run has no normal step receipt. Keep its public data, never its
+// permissions or PID. Retrying the stage starts with an empty operation log.
+export function preserveTurn(job, stage, at = Date.now()) {
+  if (!stage?.turnId || (!stage.operations && !job.updates?.some((x) => x.turnId === stage.turnId))) return
+  const { threadId, turnId, actor, role, instanceId, instanceNumber, phase, since, operations } = stage
+  if (
+    [...(job.steps || []), ...(job.publicTurns || [])].some(
+      (x) =>
+        x.turnId === turnId && x.threadId === threadId && x.actor === actor && x.instanceId === instanceId,
+    )
+  )
+    return
+  ;(job.publicTurns ??= []).push({
+    threadId,
+    turnId,
+    actor,
+    role,
+    instanceId,
+    instanceNumber,
+    phase,
+    startedAt: since,
+    at,
+    operations,
+    interrupted: true,
+  })
 }

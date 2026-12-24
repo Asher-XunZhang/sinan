@@ -6,7 +6,7 @@ import {
   conversationRole,
 } from '../plugins/codex-council/lib/agents.mjs'
 import { Recent, desktop, FloatBar } from './desktop'
-import { branch } from '../plugins/codex-council/lib/lineage.mjs'
+import { branch, preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
 import { FileChips, useUploads } from './uploads'
 import { Assignment, Workspace, WorkspaceButton } from './workspace'
 import { HistoryBrowser, HistoryPicker, useRecordTitles } from './history'
@@ -63,6 +63,14 @@ const stage = (x) =>
   x?.phase === 'waiting' ? '等待' + (phases[x.waitingFor] || '执行') : phases[x?.phase] || '执行中'
 
 // Keep offsets relative to the instruction. The live status prefix disappears on completion.
+function delivery(m, j) {
+  if (m.error || m.deliveryError)
+    return [labels[m.status], m.error, m.deliveryError].filter(Boolean).join(' · ')
+  if (m.mode !== 'pause' || m.status !== 'sent') return labels[m.status]
+  const row = j?.instances?.find((w) => w.id === m.instanceId)
+  if (row?.pauseSource !== m.id) return m.pauseConfirmed ? '已暂停过' : '暂停请求已发送'
+  return row.status === 'paused' ? '已暂停' : row.status === 'pausing' ? '暂停中' : '暂停未确认'
+}
 function taskAnchor(job, step) {
   return [job, step.actor, step.waitingFor || step.phase, step.branch, step.attempt, 'task'].join(':')
 }
@@ -103,6 +111,7 @@ function alreadyReplied(node, step, replies) {
     step.image
   )
     return false
+  if (step.provisional && replies.has(node.originMessage)) return true
   const reply = assignmentReply(node, replies)
   return reply && reply.actor === step.actor && step.summary?.endsWith(' · ' + node.assignment.reason)
 }
@@ -199,6 +208,38 @@ const meetingStates = {
   superseded: '已有新指示',
   canceled: '已停止',
 }
+function ProcessOnly({ step, job, hit }) {
+  const title = step.phase === 'meeting' ? '会议发言' : phases[step.phase] || '处理进展'
+  return (
+    <TurnProcess
+      label={[step.role, title, step.interrupted && '中断'].filter(Boolean).join(' · ')}
+      job={job}
+      step={step}
+      active={!!step.active}
+      hit={hit}
+    />
+  )
+}
+
+function MessageProcess({ m, job }) {
+  // Earlier clients overwrote the reply after confirmation, leaving timing on the message.
+  const initial = m.initialProcess || (m.route === 'assign' && m.responses?.length ? m : null)
+  const step = initial ? { ...initial, kind: m.kind, actor: m.actor, id: m.id, at: m.at } : m
+  return (
+    <>
+      <TurnProcess
+        job={job}
+        step={step}
+        active={m.status === 'thinking'}
+        label={initial ? '首次需求分析' : undefined}
+      />
+      {m.publicTurns?.map((x) => (
+        <ProcessOnly key={x.id} step={x} job={job} />
+      ))}
+    </>
+  )
+}
+
 function Meeting({ entry }) {
   return (
     <article className="team-minutes">
@@ -310,6 +351,29 @@ function RoutingFeedback({ j, act, select, jobs }) {
     </details>
   )
 }
+// Keep the conversation switcher and the app's state polling alive if one transcript fails.
+class ConversationBoundary extends React.Component {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    if (!this.state.failed) return <Conversation {...this.props} />
+    return (
+      <section className="chat-stage chat-recovery" role="alert">
+        <h3>这段对话暂时无法显示</h3>
+        <p>重新显示只会读取对话，不会重新派工。</p>
+        <button className="btn primary" onClick={() => this.setState({ failed: false })}>
+          重新显示
+        </button>
+        <button className="textlink" onClick={this.props.showList}>
+          查看其他对话
+        </button>
+      </section>
+    )
+  }
+}
+
 function Conversation({
   instanceId,
   pickWorker,
@@ -374,6 +438,7 @@ function Conversation({
   const actor = role.id
   // Recipient switches only filter the timeline. They never change which work receives an order.
   const current = workers.find((x) => x.row.id === instanceId)?.job || path.at(-1)
+  const prep = preparationFor(jobs, current)
   const linked = new Map(path.map((x) => [x.id, x]))
   for (const t of jobs) if (t.status === 'queued' && linked.has(t.dependency?.id)) linked.set(t.id, t)
   const owners = new Map(path.flatMap((x) => (x.dialogue || []).map((m) => [m.id, x])))
@@ -394,7 +459,7 @@ function Conversation({
     : all
       ? active && !current.outcome
       : canReceive(current, actor)
-  const follow = !all && continuationProject(o, current, actor, projects)
+  const follow = !prep?.waiting && !all && continuationProject(o, current, actor, projects)
   const composer = useRef()
   const dock = useRef()
   const questions = messages
@@ -422,22 +487,24 @@ function Conversation({
               : manager
                 ? '可询问、调整当前工作或明确要求调整架构。'
                 : '直接提问或说明你希望调整的工作。'
-          : current
-            ? active
-              ? follow
-                ? '执行已结束，正在复盘。可在这里继续交办，后续任务会排队等待复盘结束。'
-                : '执行阶段已结束。'
-              : '此任务' +
-                statuses[current.status] +
-                '。' +
-                (follow
-                  ? '追问会直接回复，明确要求执行会在「' +
-                    follow.name +
-                    '」另建任务（' +
-                    (follow.write ? '可写' : '只读') +
-                    '）。'
-                  : '')
-            : ''
+          : prep?.waiting
+            ? prep.label + '。' + prep.detail
+            : current
+              ? active
+                ? follow
+                  ? '执行已结束，正在复盘。可在这里继续交办，后续任务会排队等待复盘结束。'
+                  : '执行阶段已结束。'
+                : '此任务' +
+                  (prep?.label || statuses[current.status]) +
+                  '。' +
+                  (follow
+                    ? '追问会直接回复，明确要求执行会在「' +
+                      follow.name +
+                      '」另建任务（' +
+                      (follow.write ? '可写' : '只读') +
+                      '）。'
+                    : '')
+              : ''
   const thinking = messages.some((m) => m.status === 'thinking')
   const session = (instanceId ? current : j)?.sessions?.find(
     (x) => x.actor === actor && x.instanceId === instanceId,
@@ -450,6 +517,15 @@ function Conversation({
   const entries = [
     ...path.flatMap((node) => [
       ...(!instanceId && !all && node !== j ? [{ boundary: node, at: node.created }] : []),
+      ...grouped
+        .get(node)
+        .processes.filter(includes)
+        .map((x) => ({
+          ...x,
+          processOnly: true,
+          jobId: node.id,
+          progress: x.progress || grouped.get(node).groups.get(x),
+        })),
       ...node.steps
         .filter(
           (x) =>
@@ -598,7 +674,7 @@ function Conversation({
   const trigger = useRef()
   const [compact, narrow] = useState(() => innerWidth < 760)
   const pending =
-    requests.some((x) => x.job === job && !!job) ||
+    requests.some((x) => x.job && (x.job === job || (prep?.waiting && x.job === prep.audit.id))) ||
     current?.dialogue?.some((x) => x.status === 'confirming')
   function closePanel() {
     setPanel(null)
@@ -616,13 +692,15 @@ function Conversation({
     followLatest()
   }, [!!panel, panel?.big, floating?.mode])
   const overlay = !!panel && (compact || panel.big)
-  const roleState = live
-    ? stage(live)
-    : awaitingReport(current, actor)
-      ? '等待团队汇报' + (canDirect ? ' · 可接收指令' : '')
-      : canDirect
-        ? '可接收指令'
-        : current?.projectName || (current ? '组织复盘' : '对话')
+  const roleState = prep?.waiting
+    ? current.projectName || prep.label
+    : live
+      ? stage(live)
+      : awaitingReport(current, actor)
+        ? '等待团队汇报' + (canDirect ? ' · 可接收指令' : '')
+        : canDirect
+          ? '可接收指令'
+          : current?.projectName || (current ? '组织复盘' : '对话')
   const writer = (
     <textarea
       ref={composer}
@@ -688,6 +766,18 @@ function Conversation({
             {all ? '当前任务团队' : agentLabel(workers.find((w) => w.row.id === instanceId)?.row || role)}
           </small>
         </div>
+        {prep?.stoppable && !instanceId && (
+          <button
+            type="button"
+            className="btn destructive"
+            disabled={!online}
+            title="停止本次组织调整，原委托不会自动开工"
+            onClick={() => act({ type: 'cancel', id: prep.audit.id }, '已请求停止组织调整。')}
+          >
+            <Square />
+            停止组织调整
+          </button>
+        )}
         {active && !instanceId && (
           <button
             type="button"
@@ -703,7 +793,7 @@ function Conversation({
           </button>
         )}
         {!panel && <Restart job={current} {...{ jobs, o, act, online }} />}
-        <WorkspaceButton {...{ trigger, current, pending, panel, setPanel, closePanel }} />
+        <WorkspaceButton {...{ trigger, current, pending, panel, setPanel, closePanel, prep }} />
       </div>
       <InstanceBar
         models={supports(role, 'model') ? models : []}
@@ -713,22 +803,40 @@ function Conversation({
         act={act}
         online={online}
       />
-      {current && (active || current.kind === 'audit' || path.some((x) => x.steps?.length)) && (
-        <TaskProgress job={current} path={path} jobs={jobs} pending={pending} />
-      )}
+      {current &&
+        (active ||
+          prep ||
+          config?.showTaskUsage ||
+          current.kind === 'audit' ||
+          path.some((x) => x.steps?.length)) && (
+          <TaskProgress
+            job={current}
+            path={path}
+            jobs={jobs}
+            pending={pending}
+            showUsage={config?.showTaskUsage}
+          />
+        )}
       {!online && (
         <div role="status" className="task-ended">
           服务离线
         </div>
       )}
-      {['blocked', 'failed'].includes(current?.status) && (
+      {prep && !prep.waiting && prep.status !== 'done' && (
+        <details className="task-ended" open>
+          <summary>{prep.label}</summary>
+          <Reply>{prep.detail}</Reply>
+        </details>
+      )}
+      {!prep && ['blocked', 'failed'].includes(current?.status) && (
         <details className="task-ended">
           <summary>
             {fmt(current.ended)} {current.status === 'blocked' ? '因阻塞结束，无需中止' : '执行失败'} ·
             查看原因
           </summary>
           <Reply>
-            {current.message ||
+            {current.prerequisite?.error ||
+              current.message ||
               current.steps.findLast((x) => x.status === 'blocked')?.summary ||
               '未记录具体原因，请查看原始对话。'}
           </Reply>
@@ -758,10 +866,11 @@ function Conversation({
               <p data-response={j.id + ':goal'} data-turn={j.id}>
                 {j.goal}
               </p>
-              {j.assignment && !assignmentReply(j, replies) && (
+              {!j.prerequisite && j.assignment && !assignmentReply(j, replies) && (
                 <Assignment choice={j.assignment} job={j.id} />
               )}
               {j.kind === 'work' &&
+                !j.prerequisite &&
                 ['running', 'done', 'blocked'].includes(j.status) &&
                 (j.assignment || j.steps.some((x) => ['dispatch', 'work', 'review'].includes(x.phase))) && (
                   <RoutingFeedback
@@ -773,9 +882,17 @@ function Conversation({
               {j.direction && (
                 <div className="team-order">
                   <b>
-                    {j.direction.chief} · {j.direction.topic}
+                    {j.direction.chief} · {j.direction.opening ? '开工前共同决策' : j.direction.topic}
                   </b>
-                  {j.direction.assignments.map((x) => (
+                  {j.direction.opening && (
+                    <>
+                      <small>
+                        {j.direction.attendees?.map((id) => roles.get(id)?.title || '历史岗位').join('、')}
+                      </small>
+                      <Reply>{j.direction.topic}</Reply>
+                    </>
+                  )}
+                  {j.direction.assignments?.map((x) => (
                     <div key={x.role}>
                       <strong>{x.role}</strong>
                       <Reply response={j.id + ':direction:' + x.role} turn={j.id}>
@@ -841,10 +958,13 @@ function Conversation({
             </p>
           )}
           {entries.map((m, i) =>
-            m.boundary ? (
+            m.processOnly ? (
+              <ProcessOnly key={'process:' + (m.id || m.turnId || i)} job={m.jobId} step={m} hit={hit} />
+            ) : m.boundary ? (
               <details className="chat-run" key={m.boundary.id}>
                 <summary>
-                  {fmt(m.boundary.created)} · {statuses[m.boundary.status]} ·{' '}
+                  {fmt(m.boundary.created)} ·{' '}
+                  {preparationFor(jobs, m.boundary)?.label || statuses[m.boundary.status]} ·{' '}
                   {titles.get(m.boundary.id) || m.boundary.goal}
                 </summary>
                 <p data-response={m.boundary.id + ':goal'} data-turn={m.boundary.id}>
@@ -887,9 +1007,10 @@ function Conversation({
                   <p>{m.command || m.text}</p>
                   {m.supplement && <p>补充要求 · {m.supplement}</p>}
                   <small>
-                    {m.kind === 'team' && m.status === 'thinking' ? m.role + '正在研判…' : labels[m.status]}
+                    {m.kind === 'team' && m.status === 'thinking'
+                      ? m.role + '正在研判…'
+                      : delivery(m, owners.get(m.id))}
                     {m.phase && ' · ' + phases[m.phase]}
-                    {m.error && ' · ' + m.error}
                   </small>
                   {m.relay && m.next && (
                     <button className="textlink" onClick={() => select(m.next)}>
@@ -899,7 +1020,7 @@ function Conversation({
                   {m.kind === 'order' &&
                     !m.broadcast &&
                     !m.relay &&
-                    owners.get(m.id)?.dialogue.some((x) => x.notice === (m.group || m.id)) && (
+                    owners.get(m.id)?.dialogue.some((x) => (x.notice || x.relay) === (m.group || m.id)) && (
                       <details>
                         <summary>知会与后续安排</summary>
                         {owners
@@ -909,7 +1030,10 @@ function Conversation({
                           )
                           .map((x) => (
                             <p key={x.id}>
-                              {x.notice ? '知会' : x.chief + '转交'} · {x.role} · {labels[x.status]}
+                              {x.notice ? '知会' : x.chief + '转交'} · {x.role}
+                              {x.instanceNumber
+                                ? ' #' + String(x.instanceNumber).padStart(2, '0')
+                                : ''} · {delivery(x, owners.get(m.id))}
                               {x.relay ? ' · ' + x.text : ''}
                             </p>
                           ))}
@@ -925,13 +1049,7 @@ function Conversation({
                     </button>
                   )}
                 </article>
-                {(m.reply || m.progress?.length || m.status === 'thinking') && (
-                  <TurnProcess
-                    job={owners.get(m.id)?.id || job}
-                    step={m}
-                    active={m.status === 'thinking'}
-                  />
-                )}
+                <MessageProcess m={m} job={owners.get(m.id)?.id || job} />
                 {m.status === 'thinking' && partial.find((x) => x.id === m.id)?.text && (
                   <article className="live-step">
                     <b>{m.role} · 生成中</b>
@@ -1017,9 +1135,11 @@ function Conversation({
                           </small>
                         </div>
                       ))}
-                      {owners.get(m.id)?.status === 'blocked' && m.reply.includes('立即终止') && (
-                        <small className="issue">当前任务已结束，无需再点击终止。</small>
-                      )}
+                      {owners.get(m.id)?.status === 'blocked' &&
+                        !owners.get(m.id).prerequisite &&
+                        m.reply.includes('立即终止') && (
+                          <small className="issue">当前任务已结束，无需再点击终止。</small>
+                        )}
                     </div>
                     {m.order && (
                       <div className="team-order">
@@ -1326,8 +1446,10 @@ export function Dialogue({
   }, [o, jobs])
 
   const last =
-    choices.find((x) => x.job?.status === 'running' && !x.job.outcome) ||
-    choices.find((x) => x.job?.status === 'queued') ||
+    choices.find(
+      (x) => x.preparation?.status === 'running' || (x.job?.status === 'running' && !x.job.outcome),
+    ) ||
+    choices.find((x) => x.preparation?.status === 'queued' || x.job?.status === 'queued') ||
     choices[0]
   const [scope, setScope] = useState(
     () => (initial?.job ?? last?.job?.id ?? last?.id) || crypto.randomUUID(),
@@ -1370,6 +1492,7 @@ export function Dialogue({
     ? [...selected.executions.filter((t) => t !== tip && !(t.dependency && t.status === 'queued')), tip]
     : activeBranch
   const j = path.at(-1)
+  const prep = preparationFor(jobs, j)
   const first = path[0]
   const origin =
     selectedJob &&
@@ -1421,6 +1544,7 @@ export function Dialogue({
     const last = dialogue.findLast((m) => m.actor === id)
     return (
       <RoleStatus
+        preparation={prep}
         live={live}
         last={last}
         label={labels[last?.status]}
@@ -1700,7 +1824,8 @@ export function Dialogue({
         />
       )}
       <AttachmentScope org={o.id} job={j?.id}>
-        <Conversation
+        <ConversationBoundary
+          showList={() => (mode === 'main' ? expand(true) : tree(true))}
           floating={
             mode !== 'main' ? { mode, mini, count, recent, tree, title: selected?.title || '新对话' } : null
           }
@@ -1714,7 +1839,12 @@ export function Dialogue({
           pickWorker={pickWorker}
           {...{
             o,
-            j: selectedJob,
+            j:
+              selectedJob?.prerequisite?.next &&
+              selectedJob.prerequisite.next === j?.id &&
+              j.preparedBy === selectedJob.prerequisite.decisionRun
+                ? j
+                : selectedJob,
             path,
             roles,
             choose: (id) => {

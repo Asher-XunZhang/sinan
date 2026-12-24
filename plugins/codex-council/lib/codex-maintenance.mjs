@@ -52,7 +52,17 @@ export async function codexMaintenance(spec, signal, onPid) {
         expired = false
       createInterface({ input: proc.stdout }).on('line', (line) => {
         try {
-          const { type, usage } = JSON.parse(line)
+          const { type, usage, item } = JSON.parse(line)
+          if (item && (type === 'item.started' || type === 'item.completed')) {
+            const normalized = item.type?.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
+            if (normalized === 'agentMessage' && item.phase === 'commentary' && type === 'item.completed')
+              spec.onUpdate?.(item.text, undefined, item.id)
+            else if (spec.onOperation)
+              spec.onOperation(
+                { ...item, type: normalized, exitCode: item.exit_code ?? item.exitCode },
+                type === 'item.started' ? 'item/started' : 'item/completed',
+              )
+          }
           if (type === 'turn.completed' && Number.isFinite(usage?.input_tokens + usage?.output_tokens)) {
             const { input_tokens: input, cached_input_tokens: cached, output_tokens: output } = usage
             tokens = input + output

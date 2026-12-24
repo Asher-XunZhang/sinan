@@ -7,14 +7,17 @@ import { timingNames } from '../plugins/codex-council/lib/cadence.mjs'
 import { AuditNow } from './audit'
 import { ProjectOverview, projectOverview } from './project-threads'
 import { workByRole } from './work'
-import {
-  types as relationTypes,
-  alive,
-  inScope,
-  orderedPair,
-} from '../plugins/codex-council/lib/relations.mjs'
+import { types as relationTypes, alive, inScope } from '../plugins/codex-council/lib/relations.mjs'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { ReactFlow, Handle, Position, BaseEdge, MarkerType, useNodesState } from '@xyflow/react'
+import {
+  ReactFlow,
+  Handle,
+  Position,
+  BaseEdge,
+  getViewportForBounds,
+  MarkerType,
+  useNodesState,
+} from '@xyflow/react'
 import {
   Plus,
   MessagesSquare,
@@ -40,47 +43,7 @@ import {
 import { Face, level, display, kind, modeName, IconBtn } from './common'
 import '@xyflow/react/style.css'
 
-const W = 198,
-  H = 108
-function layout(roles, fold, compact, sizes = new Map()) {
-  const children = new Map()
-  for (const r of roles) {
-    if (!children.has(r.parent)) children.set(r.parent, [])
-    children.get(r.parent).push(r)
-  }
-  const layers = [[roles.find((r) => !r.parent)]]
-  while (true) {
-    const row = layers.at(-1).flatMap((r) => (fold.has(r.id) ? [] : children.get(r.id) || []))
-    if (!row.length) break
-    layers.push(row)
-  }
-  const poses = new Map()
-  layers.forEach((row, i) => {
-    const space = Math.max(W + 28, Math.min(360, ((layers[i + 1]?.length || 0) * (W + 28)) / row.length))
-    row.forEach((r, n) => poses.set(r.id, { x: (n - (row.length - 1) / 2) * space, y: i * 208 }))
-  })
-  if (sizes.size && !compact) {
-    let y = 0
-    for (const row of layers) {
-      let x = -row.reduce((n, r) => n + (sizes.get(r.id)?.width || W) + 28, 0) / 2 + 14 + W / 2
-      for (const r of row) {
-        poses.set(r.id, { x, y })
-        x += (sizes.get(r.id)?.width || W) + 28
-      }
-      y += Math.max(H, ...row.map((r) => sizes.get(r.id)?.height || H)) + 100
-    }
-  }
-  if (compact) {
-    let index = 0
-    function walk(r, depth) {
-      poses.set(r.id, { x: depth * 36, y: index })
-      index += (sizes.get(r.id)?.height || 64) + 17
-      if (!fold.has(r.id)) for (const child of children.get(r.id) || []) walk(child, depth + 1)
-    }
-    walk(layers[0][0], 0)
-  }
-  return { layers, poses, children }
-}
+import { W, H, layout, roundedPath } from './graph-layout.mjs'
 function Role({ data }) {
   const { r, compact, work, chosen, over, count, fold, toggle } = data
   const current = work?.[0]
@@ -103,7 +66,7 @@ function Role({ data }) {
               <strong title={r.title}>{r.title}</strong>
               {!compact && (
                 <div className={'nodetag ' + (!r.parent ? 'top' : r.voter ? 'vote' : '')}>
-                  {current ? <WorkBadge item={current} /> : kind(r) + ' · ' + r.rank + ' 级'}
+                  {current ? <WorkBadge item={current} /> : kind(r) + ' · 第 ' + r.rank + ' 层'}
                   {r.pinned && r.parent && <LockKeyhole size={11} />}
                 </div>
               )}
@@ -149,16 +112,20 @@ function Role({ data }) {
   )
 }
 const types = { role: Role }
-function Branch({ id, sourceX: x, sourceY: y, targetX: tx, targetY: ty, style }) {
-  return (
-    <BaseEdge
-      id={id}
-      path={
-        'M ' + x + ' ' + y + ' V ' + (ty - 8) + ' Q ' + x + ' ' + ty + ' ' + (x + 8) + ' ' + ty + ' H ' + tx
-      }
-      style={style}
-    />
-  )
+function Branch({ id, sourceX: x, sourceY: y, targetX: tx, targetY: ty, style, data }) {
+  const points = data.compact
+    ? [
+        [x - 118, y],
+        [x - 118, ty],
+        [tx, ty],
+      ]
+    : [
+        [x, y],
+        [x, data.bus],
+        [tx, data.bus],
+        [tx, ty],
+      ]
+  return <BaseEdge id={id} path={roundedPath(points)} style={style} />
 }
 const edgeTypes = { branch: Branch, relation: RelationEdge }
 const fitOptions = { padding: '3.5%', maxZoom: 1.13 }
@@ -264,13 +231,33 @@ export default function Graph({
       },
     ]),
   )
-  const tree = useMemo(() => layout(o.roles, fold, compact, sizes), [key, fold, compact, workerIds])
-  useEffect(() => {
-    if (!workers.length) return
-    const t = setTimeout(() => flow.current?.fitView(fitOptions), 100)
-    return () => clearTimeout(t)
-  }, [workerIds])
+  // Reserve tracks for all active links. Filtering a layer must not move the tree.
   const work = workByRole(o.roles, jobs, p?.id)
+  const links = (o.links || []).filter((l) => alive(l))
+  const senders = new Map()
+  for (const [target, items] of work) {
+    const parent = o.roles.find((r) => r.id === target)?.parent
+    for (const item of items) {
+      const route = item.route || [],
+        candidates = o.roles.filter((r) => r.title === route.at(-2))
+      const from =
+        item.assignedBy ||
+        (route.at(-1) === o.roles.find((r) => r.id === target)?.title &&
+          candidates.length === 1 &&
+          candidates[0].id)
+      if (!from || from === target || !o.roles.some((r) => r.id === from)) continue
+      if (!senders.has(target)) senders.set(target, new Set())
+      if (senders.get(target).has(from)) continue
+      senders.get(target).add(from)
+      if (from !== parent && !links.some((l) => l.source === from && l.target === target))
+        links.push({ id: 'dispatch-' + from + '-' + target, source: from, target })
+    }
+  }
+  const linkKey = JSON.stringify(links.map((l) => [l.id, l.source, l.target]))
+  const tree = useMemo(
+    () => layout(o.roles, fold, compact, sizes, links),
+    [key, fold, compact, workerIds, linkKey],
+  )
   const roleJob = (id) => work.get(id)?.[0]?.job || ''
   const threads = projectOverview(o, jobs, projects, pendingRequests).filter((g) => !p || g.id === p.id)
   const toggle = (id) =>
@@ -296,7 +283,7 @@ export default function Graph({
   const [nodes, setNodes, onChange] = useNodesState(makeNodes())
   useEffect(() => setNodes(makeNodes()), [tree, reset])
   const visibleLinks = (o.links || []).filter(
-    (l) => alive(l) && (!p || inScope(l, p)) && (!layer || layer === l.kind),
+    (l) => alive(l) && (!p || inScope(l, p)) && (!layer ? !!p : layer === 'all' || layer === l.kind),
   )
   const focus = new Set()
   if (p) {
@@ -337,19 +324,11 @@ export default function Graph({
   const selectedRole = (id) =>
     layer === 'voter'
       ? o.roles.some((r) => r.id === id && r.voter)
-      : ends.has(id) || ((!layer || layer === 'parent') && matches(id))
+      : ends.has(id) || ((!layer || layer === 'all' || layer === 'parent') && matches(id))
   const chain = new Set()
   if (inspecting)
     for (let r = chosen; r && !chain.has(r.id); r = o.roles.find((x) => x.id === r.parent)) chain.add(r.id)
-  const dispatchers = new Set()
-  if (inspecting)
-    for (const x of groups.get(chosen.id) || []) {
-      const route = x.route || []
-      const candidates = o.roles.filter((r) => r.title === route.at(-2))
-      const from =
-        x.assignedBy || (route.at(-1) === chosen.title && candidates.length === 1 && candidates[0].id)
-      if (from && from !== chosen.id && o.roles.some((r) => r.id === from)) dispatchers.add(from)
-    }
+  const dispatchers = (inspecting && matches(chosen.id) && senders.get(chosen.id)) || new Set()
   const painted = nodes.map((n) => ({
     className: chain.has(n.id) || dispatchers.has(n.id) ? 'path-role' : selectedRole(n.id) ? '' : 'dimmed',
     ...n,
@@ -364,6 +343,12 @@ export default function Graph({
       talk,
     },
   }))
+  const arranged =
+    nodes.length === tree.poses.size &&
+    nodes.every((n) => {
+      const expected = tree.poses.get(n.id)
+      return expected?.x === n.position.x && expected.y === n.position.y
+    })
   const edges = o.roles
     .filter((r) => r.parent && tree.poses.has(r.id))
     .map((r) => {
@@ -372,12 +357,14 @@ export default function Graph({
         id: r.id + '-edge',
         source: r.parent,
         target: r.id,
-        type: compact ? 'branch' : 'smoothstep',
+        type: arranged ? 'branch' : 'smoothstep',
+        data: { compact, bus: tree.boxes.get(r.parent)?.bus },
         reconnectable: false,
         style: {
           stroke: highlight ? '#38a590' : '#a8b8c4',
           strokeWidth: highlight ? 2.2 : 1.55,
-          opacity: highlight || ((!layer || layer === 'parent') && matches(r.id)) ? 1 : 0.22,
+          opacity:
+            highlight || ((!layer || layer === 'all' || layer === 'parent') && matches(r.id)) ? 1 : 0.22,
         },
         pathOptions: { borderRadius: 13 },
         zIndex: 0,
@@ -396,7 +383,17 @@ export default function Graph({
       target: line.target,
       type: 'relation',
       reconnectable: false,
-      data: { line, open, compact, shift: n * 35, showLabel: highlighted || !!layer || shown.length < 6 },
+      ariaLabel: relationTypes[line.kind].name,
+      data: {
+        line,
+        open,
+        compact,
+        route: arranged ? tree.routes.get(line.id) : undefined,
+        sourceHeight: tree.boxes.get(line.source)?.height,
+        targetHeight: tree.boxes.get(line.target)?.height,
+        shift: n * 35,
+        showLabel: highlighted || !!layer || shown.length < 6,
+      },
       style: {
         stroke: color,
         strokeWidth: highlighted ? 2.6 : 2,
@@ -410,7 +407,8 @@ export default function Graph({
   }
   function relation(from, to = '') {
     const role = (id) => o.roles.find((r) => r.id === id)
-    const { source, target } = orderedPair(o.roles, from, to)
+    const source = from,
+      target = to
     const kind = relationTypes[layer]
       ? layer
       : target && role(source).rank === role(target).rank
@@ -429,12 +427,27 @@ export default function Graph({
   }
   for (const from of dispatchers) {
     if (from === chosen.parent || !tree.poses.has(from) || !tree.poses.has(chosen.id)) continue
+    const existing = edges.find((e) => e.data?.line && e.source === from && e.target === chosen.id)
+    if (existing) {
+      existing.style.strokeWidth = 2.8
+      continue
+    }
+    const id = 'dispatch-' + from + '-' + chosen.id
+    const link = links.find((l) => l.source === from && l.target === chosen.id)
+    const route = arranged && tree.routes.get(link?.id)
     edges.push({
-      id: 'dispatch-' + from,
+      id,
       source: from,
       target: chosen.id,
       type: 'relation',
-      data: { dispatch: true, compact, shift: 12 },
+      data: {
+        dispatch: true,
+        compact,
+        shift: 12,
+        route,
+        sourceHeight: tree.boxes.get(from)?.height,
+        targetHeight: tree.boxes.get(chosen.id)?.height,
+      },
       selectable: false,
       reconnectable: false,
       style: { stroke: '#4659c2', strokeDasharray: '5 4', strokeWidth: 2.8 },
@@ -471,12 +484,33 @@ export default function Graph({
     if (center) {
       setFold(new Set())
       const point =
-        (!compact && o.roles.find((r) => r.id === id).pos) ||
-        layout(o.roles, new Set(), compact).poses.get(id)
-      flow.current?.setCenter(point.x + w / 2, point.y + h / 2, { zoom: 1, duration: 350 })
+        (!compact && !workers.length && o.roles.find((r) => r.id === id).pos) ||
+        layout(o.roles, new Set(), compact, sizes, links).poses.get(id)
+      flow.current?.setCenter(
+        point.x + (sizes.get(id)?.width || w) / 2,
+        point.y + (sizes.get(id)?.height || h) / 2,
+        { zoom: 1, duration: 350 },
+      )
     }
   }
-  const fit = () => flow.current?.fitView({ ...fitOptions, duration: 300 })
+  const board = useRef(null),
+    bounds = useRef(null)
+  bounds.current = arranged ? tree.bounds : null
+  function fit(immediate = false) {
+    const viewport = board.current?.querySelector('.react-flow')
+    const duration = immediate === true || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280
+    if (!bounds.current || !viewport?.clientWidth || !viewport.clientHeight)
+      return flow.current?.fitView({ ...fitOptions, duration })
+    const v = getViewportForBounds(
+      bounds.current,
+      viewport.clientWidth,
+      viewport.clientHeight,
+      0.08,
+      fitOptions.maxZoom,
+      fitOptions.padding,
+    )
+    return flow.current?.setViewport(v, { duration })
+  }
   function showActivity() {
     setPanel('activity')
     inspect(true)
@@ -484,13 +518,25 @@ export default function Graph({
   }
   const shape = JSON.stringify(o.roles.map((r) => [r.id, r.parent]))
   useEffect(() => {
-    const t = setTimeout(fit, 90)
-    return () => clearTimeout(t)
-  }, [shape, compact])
+    const viewport = board.current?.querySelector('.react-flow')
+    if (!viewport) return
+    let frame
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => fit(true))
+    }
+    const observer = new ResizeObserver(schedule)
+    observer.observe(viewport)
+    schedule()
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [shape, compact, workerIds, linkKey])
   const auto = async () => {
     if (await act({ type: 'layout' })) {
       setFold(new Set())
-      setTimeout(fit, 80)
+      setTimeout(() => fit(true), 80)
     }
   }
   const undo = events.find(
@@ -505,7 +551,7 @@ export default function Graph({
   const editor = office?.editor && [office.specialist, ...o.roles].find((r) => r?.id === office.editor)
   return (
     <main className={'graph' + (online ? '' : ' offline')}>
-      <section className="board">
+      <section ref={board} className="board">
         <div className="tools between">
           <div className="group">
             <div className="finder">
@@ -741,7 +787,7 @@ export default function Graph({
                 <div>
                   <h2>{chosen.title}</h2>
                   <span>
-                    {kind(chosen)} · {chosen.rank} 级
+                    {kind(chosen)} · 直属第 {chosen.rank} 层
                   </span>
                 </div>
                 <IconBtn title="编辑角色" onClick={() => open('edit', chosen)}>

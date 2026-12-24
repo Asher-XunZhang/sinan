@@ -30,12 +30,21 @@ function directory(path) {
   return identity(s)
 }
 export function freshProject(job, home, editable = false) {
-  if (job.kind !== 'work' || !job.write || job.resumeOf || job.restart || job.followUp) return
+  if (job.kind !== 'work' || !job.write || job.restart) return
+  // A blocked team can issue fresh instance assignments from the current
+  // project. Never move a resumed provider thread or a stopped execution.
+  const newAssignments =
+    editable && job.assignment?.team && job.resumeOf && job.followUp === job.resumeOf && !job.requireThread
+  if (job.resumeOf && !newAssignments) return
+  // A setup-only predecessor has no implementation to resume. It keeps its
+  // conversation edge, but a still-empty project may start its first cohort.
+  if (job.followUp && !newAssignments && !(job.preparedBy && job.decisionId)) return
   try {
     const root = job.directory
     const id = directory(root)
     const rel = relative(root, realpathSync(home))
     if (!rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep))) return
+    if (job.followUp && !newAssignments && readdirSync(root).length) return
     if (editable) return { root, id, editable: true }
     if (readdirSync(root).length === 0) return { root, id }
   } catch {
@@ -98,11 +107,68 @@ function snapshot(root, output = false) {
   visit('', 0)
   return files
 }
+// Keep only the named test text and file fingerprints in the active run.
+// The reviewer can compare the original even in a project with no Git history.
+export function captureReviewBase(project, names) {
+  if (!project || !names.length) return
+  try {
+    checkRoot(project)
+    const before = snapshot(project.root)
+    const tests = []
+    let remaining = 12000
+    for (const name of names) {
+      const row = before.get(name)
+      if (!row || row.data.length > remaining || row.data.includes(0)) continue
+      tests.push({ path: name, sha256: row.digest, text: row.data.toString('utf8') })
+      remaining -= row.data.length
+    }
+    if (!tests.length) return
+    const manifest = new Map([...before].map(([name, f]) => [name, { digest: f.digest, mode: f.mode }]))
+    return () => {
+      let changed
+      try {
+        checkRoot(project)
+        const current = snapshot(project.root)
+        changed = [...new Set([...current.keys(), ...manifest.keys()])].filter(
+          (name) => !same(manifest.get(name), current.get(name)),
+        )
+      } catch {
+        // Unavailable comparison is distinct from an unchanged directory.
+      }
+      return { tests, changed: changed?.slice(0, 32), count: changed?.length }
+    }
+  } catch {
+    // Oversized or unsafe directories keep the ordinary review path.
+  }
+}
+
 function same(a, b) {
   return a && b && a.digest === b.digest && a.mode === b.mode
 }
 function checkRoot(project) {
   if (directory(project.root) !== project.id) throw Error('原项目目录已变化，未合入并行交付。')
+}
+// A later writer (including an external editor) can still invalidate a
+// successful branch review before handoff. Only a subsequent successful
+// review of the same path replaces its receipt.
+export function reviewIssue(project, steps) {
+  const signed = new Map()
+  for (const x of steps) {
+    if (x.phase !== 'review' || x.status !== 'done' || x.returnForCorrection) continue
+    for (const f of x.reviewedFiles || []) signed.set(f.path, f)
+  }
+  if (!signed.size) return
+  try {
+    checkRoot(project)
+    const current = snapshot(project.root)
+    for (const [path, f] of signed) {
+      const file = current.get(path)
+      if (!file || file.digest !== f.digest || (f.mode != null && f.mode !== file.mode))
+        return '复核版本已变化，请重新核验：' + path.slice(0, 180)
+    }
+  } catch {
+    return '无法核实已复核的文件版本，请检查项目目录和权限。'
+  }
 }
 export function forkWorkspace(project, home) {
   checkRoot(project)
@@ -197,7 +263,11 @@ export function forkWorkspace(project, home) {
           rmdirSync(folder)
         } catch {}
       }
-      return added.map(([path, file]) => ({ path, digest: file.digest }))
+      return added.map(([path, file, original]) => ({
+        path,
+        digest: file.digest,
+        mode: original?.mode ?? file.mode & 0o755 & ~process.umask(),
+      }))
     } catch (e) {
       for (const [file, id] of created.reverse()) {
         try {
@@ -222,5 +292,24 @@ export function forkWorkspace(project, home) {
       throw Error('并行交付无法合入，请核对冲突路径和权限。', { cause: e })
     }
   }
-  return { cwd, publish, dispose }
+  // A branch review only signs the exact paths published by its subject.
+  // Never certify stale evidence, even if another publisher won during review.
+  function verify(files) {
+    checkRoot(project)
+    if (directory(cwd) !== key) throw Error('复核目录已变化')
+    const current = snapshot(project.root),
+      inspected = snapshot(cwd)
+    for (const { path, digest, mode } of files) {
+      const before = base.get(path)
+      if (
+        !before ||
+        before.digest !== digest ||
+        (mode != null && mode !== before.mode) ||
+        !same(before, current.get(path)) ||
+        !same(before, inspected.get(path))
+      )
+        throw Error('复核版本已变化，请重新核验：' + path.slice(0, 180))
+    }
+  }
+  return { cwd, publish, dispose, verify }
 }

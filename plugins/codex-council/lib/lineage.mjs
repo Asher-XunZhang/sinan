@@ -1,4 +1,54 @@
 import { agentOf } from './agents.mjs'
+
+// A work run can finish its preflight while its authorized organization change
+// is still active. Mirror that stage without merging projects or control scopes.
+export function preparationFor(jobs, work) {
+  const gate = work?.prerequisite
+  if (work?.kind !== 'work' || work.status !== 'blocked' || !gate?.decisionRun) return
+  const audit = jobs.find(
+    (x) =>
+      x.id === gate.decisionRun &&
+      x.kind === 'audit' &&
+      x.org === work.org &&
+      x.prepares === work.id &&
+      x.origin === work.id &&
+      x.administrator === gate.actor,
+  )
+  if (!audit) return
+  if (gate.next) return { audit, status: 'done', label: '已重新派工', detail: work.message }
+  const { status } = audit
+  const stoppable = status === 'queued' || status === 'running'
+  const waiting = stoppable || status === 'stopping' || status === 'interrupted'
+  const label = {
+    queued: '等待组织调整',
+    running: '组织调整中',
+    stopping: '正在停止组织调整',
+    interrupted: '组织调整已中断',
+    canceled: '组织调整已取消',
+    failed: '组织调整失败',
+    blocked: '组织调整受阻',
+    done: '尚未重新派工',
+  }[status]
+  const detail = waiting
+    ? status === 'interrupted'
+      ? '请在 CEO 办公室核对中断的组织调整。'
+      : status === 'stopping'
+        ? '正在等待调整结束，项目尚未开工。'
+        : audit.manualStructure
+          ? '方案需要手动采纳，项目尚未开工。'
+          : '调整生效后将重新核对分工。'
+    : gate.error ||
+      audit.message ||
+      (status === 'canceled'
+        ? '已取消本次调整，项目未开工。'
+        : audit.manualStructure
+          ? '请在组织决议中核对方案，采纳后手动继续。'
+          : audit.appliedDecision
+            ? '组织已调整，请核对项目授权和最新任务后再继续。'
+            : '组织调整未生效，请查看调整记录。')
+  return { audit, label, detail, waiting, stoppable, status: status === 'done' ? 'blocked' : status }
+}
+
 // An execution is a node in a conversation, not a session identifier.
 // Only server-created edges may connect two pieces of project work.
 export function parentJob(jobs, job) {

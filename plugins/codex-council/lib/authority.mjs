@@ -28,7 +28,7 @@ export async function seek(o, actor, kind, subject, run, progress, signal, userT
     progress?.({ ...request, waiting: manager.title })
     let decision = 'forward',
       reason = '本人没有此权限，转交直属上级。',
-      tokens
+      reading
     if (!canGrant && !manager.parent) {
       decision = 'deny'
       reason = '上报至最高负责人，仍无人持有该权限。'
@@ -64,14 +64,19 @@ export async function seek(o, actor, kind, subject, run, progress, signal, userT
       )
       decision = output.decision
       reason = output.reason.trim().slice(0, 320)
-      tokens = output.tokens
+      reading = {
+        tokens: output.tokens,
+        usage: output.usage,
+        threadId: output.threadId,
+        turnId: output.turnId,
+      }
     }
     request.steps.push({
       actor: manager.id,
       role: manager.title,
       decision,
       reason,
-      tokens,
+      ...reading,
       automatic: !canGrant,
       at: Date.now(),
     })

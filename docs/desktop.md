@@ -2,7 +2,7 @@
 
 从 [GitHub Releases](https://github.com/Asher-XunZhang/sinan/releases/latest) 下载对应系统的压缩包并完整解压。Apple 芯片的 Mac 选 `macOS-arm64`，将「司南.app」放进「应用程序」。Windows 64 位电脑选 `Windows-x64`，保留整个目录，运行「司南.exe」。首次打开后在「司南设置 → Agent 接入」检查本机命令和登录状态。
 
-0.9.3 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。系统可能限制打开应用。也可以按下文从源码构建。
+0.10.0 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。系统可能限制打开应用。也可以按下文从源码构建。
 
 ## 先选用哪份数据
 

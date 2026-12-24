@@ -1,3 +1,4 @@
+import { trialContext } from './delivery-trials.mjs'
 import { pinCapabilities, pruneCapabilities, conflictFor } from './capabilities.mjs'
 import { authorizeTransfer } from './transfer.mjs'
 import { resolveReview, rollbackMethod, decidePrinciple } from './capability-review.mjs'
@@ -7,8 +8,10 @@ import { assignEditor, officeAction } from './prompt-office.mjs'
 import { activeGuides } from './prompt-scope.mjs'
 import { projectHarness } from './project-harness.mjs'
 import { activePlan } from './prompt-sections.mjs'
-import { rootId, linkExecution } from './lineage.mjs'
+import { rootId, linkExecution, preparationFor } from './lineage.mjs'
 import { routineWork } from './decision-trail.mjs'
+import { backgroundReview } from './decision.mjs'
+import { clearSettled } from './task-usage.mjs'
 import { incoming } from './uploads.mjs'
 import {
   contextKey,
@@ -315,6 +318,8 @@ function roleContract(r) {
 // Recovery creates a new execution receipt on the old conversation. It never
 // rewrites the original outcome or silently replays an unrelated pending job.
 function resumeWork(s, o, old, a) {
+  check(!preparationFor(s.jobs, old)?.waiting, '组织调整尚未结束，请先核对进度。')
+  check(!old.prerequisite?.next, '已经重新派工，请查看最新执行。')
   const stopped = old.status === 'canceled'
   check(
     old.kind === 'work' && (stopped || ['blocked', 'failed'].includes(old.status)),
@@ -370,6 +375,14 @@ function resumeWork(s, o, old, a) {
       next.sessionScope = scope
       check(scope === old.sessionScope, '项目、权限或原分工已变化，请重新派工。')
     } else check(!next.restart.steps.length || old.revision === o.rev, '无法核对旧分工，请重新派工。')
+  }
+  if (old.requiredParallelLeads && next.goal === old.goal) next.requiredParallelLeads = true
+  if (old.requiredNewRole && next.goal === old.goal) {
+    next.requiredNewRole = old.requiredNewRole
+    if (old.decisionId && old.addedRoles?.length) {
+      next.decisionId = old.decisionId
+      next.addedRoles = [...old.addedRoles]
+    }
   }
   next.acceptBy = a.reviewer || old.acceptBy
   if (next.acceptBy)
@@ -751,6 +764,11 @@ export function change(s, a, models) {
       const r = existing ? role(a.id) : { id: uid(), face: o.roles.length % 10, parent: role(a.parent).id }
       check(r.parent, '最高负责人只能在自己的任务复盘中改进工作方法。')
       const before = existing && roleContract(r)
+      if (a.department !== undefined) {
+        const name = str(a.department, 36, true)
+        if (name) r.department = name
+        else delete r.department
+      }
       const title = str(a.title, 36)
       if (a.instanceLimit !== undefined) {
         check([1, 2, 3, 4].includes(Number(a.instanceLimit)), '岗位并发上限须为 1 至 4。')
@@ -869,6 +887,7 @@ export function change(s, a, models) {
       o.autoStructure = a.enabled
       o.structureVersion = a.version + 1
       if (!a.enabled) {
+        for (const e of s.events) if (e.org === o.id) delete e.deferred
         // Never promote in-flight work back to automatic approval when the switch reopens.
         for (const scope of [o, ...s.jobs.filter((j) => j.org === o.id)]) {
           if (scope !== o && pending(scope)) scope.manualStructure = true
@@ -904,6 +923,16 @@ export function change(s, a, models) {
       log(s, o, (a.id ? '更新' : '接入') + '项目「' + p.name + '」')
       return p.id
     }
+    case 'stopTrial': {
+      const p = own(s.projects)
+      const t = o.deliveryTrials?.find((x) => x.project === p.id && x.id === a.trial)
+      check(t && t.state !== 'stopped', '分工方案已变化，请重新核对。')
+      t.state = 'stopped'
+      t.reason = '用户已停止试验，后续任务恢复常规分工。'
+      o.rev++
+      log(s, o, '停止项目分工试验 · ' + p.name, { trial: t.id })
+      break
+    }
     case 'pause': {
       const p = own(s.projects)
       p.paused = !p.paused
@@ -920,6 +949,7 @@ export function change(s, a, models) {
     case 'archive': {
       const p = own(s.projects)
       check(!s.jobs.some((j) => j.project === p.id && pending(j)), '仍有任务，请先取消或等待完成。')
+      if (o.deliveryTrials) o.deliveryTrials = o.deliveryTrials.filter((t) => t.project !== p.id)
       o.links = o.links.filter((l) => l.project !== p.id)
       refreshTree(o)
       s.projects = s.projects.filter((x) => x.id !== p.id)
@@ -993,6 +1023,7 @@ export function change(s, a, models) {
         applyPlan(s, o, e)
       }
       e.proposal = a.accept ? 'accepted' : 'declined'
+      delete e.deferred
       break
     }
     case 'undo': {
@@ -1027,12 +1058,14 @@ export function schedule(s, now) {
 function workConflict(j, busy) {
   if (busy.some((b) => b.id === j.replaces)) return '等待原任务停止'
   if (busy.some((b) => overlap(b.directory, j.directory))) return '等待同一工作目录释放'
-  if (
-    busy.some(
-      (b) => b.org === j.org && (b.kind === 'audit' || j.kind === 'audit' || b.status === 'interrupted'),
-    )
-  )
+  for (const b of busy) {
+    if (b.org !== j.org) continue
+    if (b.status === 'interrupted') return '等待解除中断任务的占用'
+    if (b.kind !== 'audit' && j.kind !== 'audit') continue
+    if (backgroundReview(b) && j.kind === 'work') continue
+    if (backgroundReview(j) && b.kind === 'work') continue
     return '等待组织内任务结束'
+  }
 }
 export function queueReason(s, j) {
   if (j.status !== 'queued') return
@@ -1052,7 +1085,7 @@ export function nextJob(s, now = Date.now()) {
   const ordered = [...s.jobs].reverse().sort((a, b) => Number(!!b.replaces) - Number(!!a.replaces))
   for (const j of ordered) {
     if (j.status !== 'queued' || barriers.has(j.org) || waitingFor(s, j)) continue
-    if (j.kind === 'audit') {
+    if (j.kind === 'audit' && !backgroundReview(j)) {
       barriers.add(j.org)
       if (candidates.some((x) => x.org === j.org)) continue
     }
@@ -1095,11 +1128,84 @@ export function claim(s, id) {
     j.manager = p.manager || null
     j.links = structuredClone(o.links.filter((l) => inScope(l, p, j.started)))
     j.contextKey = contextKey(o, p, j)
+    j.trialContext = trialContext(j)
     j.sessionScope = sessionScope(o, p, j)
     j.baseline = forecast(s.jobs, j)
   } else pinCapabilities(o, j)
   return j
 }
+// Only the accepted decision for this exact preflight may resume a confirmed request.
+// Dispatch and the backlink commit together. A manual proposal never starts work.
+function continuePreparedWork(s, o, audit) {
+  const old = s.jobs.find((j) => j.org === o.id && j.id === audit.prepares)
+  const decision = s.events.find(
+    (e) => e.org === o.id && e.job === audit.id && e.id === audit.appliedDecision,
+  )
+  if (
+    !old ||
+    old.status !== 'blocked' ||
+    old.prerequisite?.decisionRun !== audit.id ||
+    old.prerequisite.next ||
+    old.replacedBy ||
+    old.directive ||
+    old.direction ||
+    !old.assignment?.reconsider ||
+    old.prerequisite.actor !== audit.administrator ||
+    old.assignment.from !== audit.administrator ||
+    !decision?.applied ||
+    decision.proposal !== 'accepted' ||
+    audit.manualStructure ||
+    o.autoStructure === false
+  )
+    return
+  const p = s.projects.find((p) => p.org === o.id && p.id === old.project && p.directory === old.directory)
+  const issuer = o.roles.find((r) => r.id === audit.administrator && r.canManageOrg)
+  if (
+    !p ||
+    !issuer ||
+    p.paused ||
+    p.review !== old.review ||
+    p.write !== old.write ||
+    s.jobs.some(
+      (x) =>
+        x.org === o.id &&
+        x.id !== old.id &&
+        x.conversationRoot === old.conversationRoot &&
+        (x.created >= old.created || pending(x)),
+    )
+  )
+    return
+  const access = permissions(s, p)
+  if (!!access.networkAccess !== !!old.networkAccess || !!access.ask !== !!old.ask) return
+  const additions = o.roles
+    .filter((r) => !audit.snapshot.some((x) => x.id === r.id) && !old.snapshot?.some((x) => x.id === r.id))
+    .map((r) => r.id)
+  if (old.requiredNewRole && !additions.length) {
+    old.prerequisite.error = '本次决议没有新增岗位，尚未开工。'
+    return
+  }
+  try {
+    const next = dispatch(s, o, p, old.goal, issuer.id, '组织调整后继续', old)
+    Object.assign(next, {
+      preparedBy: audit.id,
+      decisionId: decision.id,
+      addedRoles: additions,
+      ...(old.requiredNewRole && { requiredNewRole: old.requiredNewRole }),
+      ...(old.requiredParallelLeads && { requiredParallelLeads: true }),
+      followUp: old.id,
+      conversationRoot: rootId(s.jobs, old),
+      originMessage: old.originMessage,
+      shortTitle: old.shortTitle,
+      files: old.files,
+      assignment: { ...old.assignment, reconsider: true },
+    })
+    old.prerequisite.next = next.id
+    old.message = '已按决议调整组织，原请求已交回负责人重新分工。'
+  } catch (error) {
+    old.prerequisite.error = error.message
+  }
+}
+
 export function finish(s, id, status, message) {
   const j = item(s.jobs, id)
   if (!['running', 'stopping'].includes(j.status)) return
@@ -1110,15 +1216,16 @@ export function finish(s, id, status, message) {
   endOrders(j)
   j.message = message?.slice(-2000)
   delete j.pid
+  clearSettled(j)
   recordCollaboration(j)
   learn(s, j)
   const o = item(s.orgs, j.org)
   const routine = j.kind === 'work' ? routineWork(s, o, j) : []
-  delete j.snapshot
   if (j.study && (j.status === 'done' || j.learned)) indexStudy(o, j)
+  if (j.prepares && j.status === 'done' && j.appliedDecision) continuePreparedWork(s, o, j)
+  delete j.snapshot
   if (j.kind === 'work' && ['done', 'blocked', 'failed'].includes(j.status)) finishHandoffs(s, o, j)
   if (j.kind === 'work' && ['done', 'blocked'].includes(j.status)) {
-    o.count++
     for (const [actor, goal] of Object.entries(j.organizationRequests || {})) {
       try {
         check(
@@ -1128,10 +1235,18 @@ export function finish(s, id, status, message) {
         const auth = j.applications?.[actor]
         const next = organize(s, o, actor, goal, j.id, auth, j.manualStructure)
         if (auth && next) auth.job = next.id
+        if (next && j.status === 'blocked' && j.prerequisite?.actor === actor && !j.preparedBy) {
+          j.prerequisite.decisionRun = next.id
+          next.prepares = j.id
+        }
       } catch (e) {
+        if (j.prerequisite?.actor === actor) j.prerequisite.error = e.message
         log(s, o, e.message, { job: j.id })
       }
     }
+    // Waiting for an organization decision is not a second delivery.
+    if (j.prerequisite && !j.steps.some((x) => x.phase === 'work')) return
+    o.count++
     const progress = o.count - o.lastCheck
     const timing = j.timing
     const current = timing && j.revision === o.rev && o.policy.mode !== 'off'
@@ -1221,6 +1336,11 @@ export function trim(s) {
       .flatMap((j) => [j.dependency?.id, j.resumeOf])
       .filter(Boolean),
   )
+  for (const e of s.events)
+    if (e.deferred) {
+      protectedIds.add(e.id)
+      protectedIds.add(e.job)
+    }
   const counts = new Map()
   for (const key of ['events', 'jobs']) {
     counts.clear()

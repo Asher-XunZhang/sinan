@@ -49,6 +49,7 @@ export function Coordination({ cases = [] }) {
   ))
 }
 export function decisionState(e, o) {
+  if (e.deferred && e.proposal === 'pending' && e.revision === o.rev) return '等待生效'
   return e.undone
     ? '已撤销'
     : e.proposal === 'pending' && o.rev !== e.revision

@@ -130,6 +130,7 @@ export function organization(name, template, models, definition = example(templa
     return {
       id: ids.get(r.title),
       title: r.title,
+      ...(r.department && { department: r.department }),
       parent: ids.get(r.parent) ?? null,
       duty: r.duty,
       face: r.face ?? i % 10,
