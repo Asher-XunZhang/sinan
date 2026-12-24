@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="840" height="316" viewBox="0 0 840 316" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">在司南里，团队可以换工具，也能保留工作记录</title>
+  <desc id="desc">同一个 AI 团队可以按岗位选用 Codex 或 DeepSeek Harness。切换时按授权交接工作摘要，项目决策、交付证据和岗位经验留在组织里。原生会话由各自的 Agent 保存。</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill:#17383a; font-size:25px; font-weight:600 }
+      .headline { text-anchor:middle; font-weight:700 }
+      .name { font-size:26px; font-weight:650 }
+      .tool { fill:#fff; stroke:#adcbc8; stroke-width:1.6 }
+      .wire { fill:none; stroke:#86b5af; stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round }
+      .ink { stroke:#08796e; stroke-width:2.6; fill:none; stroke-linecap:round; stroke-linejoin:round }
+      .route { fill:none; stroke:#058274; stroke-width:3; stroke-linecap:round; opacity:0 }
+      @media (prefers-reduced-motion:no-preference) {
+        .first { animation: choose-first 4.8s ease-in-out both }
+        .next { animation: choose-next 4.8s ease-in-out both }
+        @keyframes choose-first { 0%,36% {opacity:1} 50%,100% {opacity:0} }
+        @keyframes choose-next { 0%,39%,100% {opacity:0} 55%,85% {opacity:1} }
+      }
+    </style>
+    <linearGradient id="paper" x2="1" y2=".32">
+      <stop stop-color="#f2f8fa"/><stop offset="1" stop-color="#ebf8f3"/>
+    </linearGradient>
+    <linearGradient id="dial" x2=".6" y2="1">
+      <stop stop-color="#079481"/><stop offset="1" stop-color="#005e57"/>
+    </linearGradient>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="6" cy="5" r="1" fill="#7ab1a9" opacity=".29"/>
+    </pattern>
+    <path id="upper" d="M228 119H261Q274 119 281 136L291 155Q296 166 306 166H335"/>
+    <path id="lower" d="M228 216H261Q274 216 281 199L291 177Q296 166 306 166H335"/>
+    <rect id="box" width="190" height="70" rx="17"/>
+    <g id="terminal" class="ink">
+      <rect x="-16" y="-14" width="32" height="28" rx="6"/>
+      <path d="m-8-5 5 5-5 5M1 5h7"/>
+    </g>
+    <clipPath id="face"><rect width="50" height="50" rx="13"/></clipPath>
+    <g id="ticks" stroke="#c3f7e9" stroke-width="1.75">
+      <path d="M0-82v9" stroke-width="3"/>
+      <path d="M0-82v4" transform="rotate(7.5)"/>
+      <path d="M0-82v4" transform="rotate(15)"/>
+      <path d="M0-82v4" transform="rotate(22.5)"/>
+      <path d="M0-82v4" transform="rotate(30)"/>
+      <path d="M0-82v4" transform="rotate(37.5)"/>
+    </g>
+  </defs>
+  <rect x="1" y="1" width="838" height="314" rx="24" fill="url(#paper)" stroke="#d2e6e2" stroke-width="2"/>
+  <rect x="2" y="2" width="836" height="312" rx="23" fill="url(#dots)"/>
+  <g class="wire">
+    <use xlink:href="#upper"/><use xlink:href="#lower"/>
+    <path d="M507 166H611M611 105H584Q569 105 569 120V211Q569 226 584 226H611"/>
+  </g>
+  <!-- Both choices stay legible when animation is disabled. -->
+  <text class="headline" x="133" y="56">执行工具可换</text>
+  <use class="tool" xlink:href="#box" x="38" y="84"/>
+  <use class="tool" xlink:href="#box" x="38" y="181"/>
+  <g class="route first"><use xlink:href="#upper"/><use xlink:href="#box" x="38" y="84" fill="#dbf6ee"/></g>
+  <g class="route next"><use xlink:href="#lower"/><use xlink:href="#box" x="38" y="181" fill="#dbf6ee"/></g>
+  <g fill="#078778" stroke="#f3faf8" stroke-width="3">
+    <circle cx="306" cy="166" r="6.5"/><circle cx="569" cy="166" r="6.5"/>
+  </g>
+  <use xlink:href="#terminal" x="79" y="119"/>
+  <use xlink:href="#terminal" x="79" y="216"/>
+  <text class="name" x="112" y="128">Codex</text>
+  <text class="name" x="112" y="225">dsh</text>
+  <!-- Compass and portraits use the repository artwork in ui/sinan.svg and ui/common.jsx. -->
+  <g transform="translate(420 136)">
+    <circle r="114" fill="none" stroke="#bfdbd5" stroke-dasharray="3 6" stroke-width="1.7"/>
+    <circle r="101" fill="#fff" stroke="#add2ca" stroke-width="1.5"/>
+    <circle r="93" fill="url(#dial)"/>
+    <g>
+      <use xlink:href="#ticks" transform="rotate(0)"/>
+      <use xlink:href="#ticks" transform="rotate(45)"/>
+      <use xlink:href="#ticks" transform="rotate(90)"/>
+      <use xlink:href="#ticks" transform="rotate(135)"/>
+      <use xlink:href="#ticks" transform="rotate(180)"/>
+      <use xlink:href="#ticks" transform="rotate(225)"/>
+      <use xlink:href="#ticks" transform="rotate(270)"/>
+      <use xlink:href="#ticks" transform="rotate(315)"/>
+    </g>
+    <g transform="rotate(39) scale(2.56)">
+      <path fill="#fff" d="M-10.3 0-2.1-22Q0-27 2.1-22L10.3 0Z"/>
+      <path fill="#ffca55" d="M-10.3 0-2.1 22Q0 27 2.1 22L10.3 0Z"/>
+      <circle r="4.4" fill="#00786a"/>
+    </g>
+  </g>
+  <g>
+    <g transform="translate(349 183)">
+      <rect x="-3" y="-3" width="56" height="56" rx="16" fill="#fff"/>
+      <g clip-path="url(#face)">
+        <g transform="scale(2.5)" shape-rendering="crispEdges">
+          <path fill="#d2f2eb" d="M0 0H20V20H0Z"/>
+          <path fill="#2b867b" d="M7 15H13V16H16V17H17V20H3V17H4V16H7Z"/>
+          <path fill="#ffcb95" d="M8 13H12V17H8Z"/>
+          <path fill="#fff" d="M7 15H8V16H9V17H11V16H12V15H13V17H12V18H8V17H7Z"/>
+          <path fill="#ffcb95" d="M5 6H15V10H16V12H15V13H14V14H13V15H7V14H6V13H5V12H4V10H5Z"/>
+          <path fill="#734336" d="M4 10V6H3V4H6V3H8V2H10V3H14V4H15V5H16V10H14V8H13V7H10V8H7V7H6V10Z"/>
+          <path fill="#202533" d="M7 9H8V11H7ZM12 9H13V11H12Z"/>
+          <path fill="#b15e4f" d="M9 13H11V14H9Z"/>
+          <path fill="#156957" d="M3 8H5V12H3ZM15 8H17V12H15ZM3 8V5H4V4H5V3H7V2H13V3H15V4H16V5H17V8H16V6H15V5H14V4H12V3H8V4H6V5H5V6H4V8Z"/>
+        </g>
+      </g>
+    </g>
+    <g transform="translate(441 183)">
+      <rect x="-3" y="-3" width="56" height="56" rx="16" fill="#fff"/>
+      <g clip-path="url(#face)">
+        <g transform="scale(2.5)" shape-rendering="crispEdges">
+          <path fill="#ffedc7" d="M0 0H20V20H0Z"/>
+          <path fill="#503632" d="M4 6H16V13H17V16H3V13H4Z"/>
+          <path fill="#e19332" d="M7 15H13V16H16V17H17V20H3V17H4V16H7Z"/>
+          <path fill="#ffcc9d" d="M8 13H12V17H8Z"/>
+          <path fill="#fff" d="M7 15H8V16H9V17H11V16H12V15H13V17H12V18H8V17H7Z"/>
+          <path fill="#ffcc9d" d="M5 6H15V10H16V12H15V13H14V14H13V15H7V14H6V13H5V12H4V10H5Z"/>
+          <path fill="#503632" d="M5 11H4V6H5V5H6V4H7V3H13V4H15V5H16V7H17V12H15V10H14V8H12V7H11V6H10V7H9V8H7V9H6V12H5Z"/>
+          <path fill="#202533" d="M7 9H8V11H7ZM12 9H13V11H12Z"/>
+          <path fill="#b15e4f" d="M9 13H11V14H9Z"/>
+          <path fill="#f9a735" d="M5 5H6V4H7V5H8V6H7V7H6V6H5Z"/>
+        </g>
+      </g>
+    </g>
+    <g transform="translate(395 197)">
+      <rect x="-3" y="-3" width="56" height="56" rx="16" fill="#fff"/>
+      <g clip-path="url(#face)">
+        <g transform="scale(2.5)" shape-rendering="crispEdges">
+          <path fill="#ecdfc5" d="M0 0H20V20H0Z"/>
+          <path fill="#245554" d="M7 15H13V16H16V17H17V20H3V17H4V16H7Z"/>
+          <path fill="#ffc99f" d="M8 13H12V17H8Z"/>
+          <path fill="#fff" d="M6 15H8V16H9V17H11V16H12V15H14V17H13V18H12V20H8V18H7V17H6Z"/>
+          <path fill="#c47442" d="M9 17H11V20H9Z"/>
+          <path fill="#ffc99f" d="M5 6H15V10H16V12H15V13H14V14H13V15H7V14H6V13H5V12H4V10H5Z"/>
+          <path fill="#253742" d="M4 10V6H5V5H6V4H8V3H14V4H15V5H16V10H14V7H11V6H10V7H7V8H6V10Z"/>
+          <path fill="#202533" d="M7 9H8V11H7ZM12 9H13V11H12Z"/>
+          <path fill="#303546" fill-rule="evenodd" d="M5 9H9V10H11V9H15V12H11V11H9V12H5ZM6 10V11H8V10ZM12 10V11H14V10Z"/>
+          <path fill="#b15e4f" d="M9 13H11V14H9Z"/>
+          <path fill="#253742" d="M6 12H7V13H8V14H12V13H13V12H14V14H13V15H12V16H8V15H7V14H6Z"/>
+        </g>
+      </g>
+    </g>
+  </g>
+  <text class="headline" x="420" y="283">你的 AI 团队</text>
+  <text class="headline" x="707" y="56">组织持续积累</text>
+  <g fill="#fff" stroke="#badbd2" stroke-width="1.5">
+    <rect x="611" y="79" width="192" height="52" rx="14"/>
+    <rect x="611" y="140" width="192" height="52" rx="14"/>
+    <rect x="611" y="200" width="192" height="52" rx="14"/>
+  </g>
+  <g class="ink">
+    <g transform="translate(646 105)">
+      <path d="M-11 13v-25M-11-10C-3-18 3-3 12-11V5C3 12-3-3-11 5" fill="#dcf3e9"/>
+    </g>
+    <g transform="translate(646 166)">
+      <rect x="-11" y="-12" width="22" height="25" rx="4"/><rect x="-6" y="-14" width="12" height="5" rx="2.5" fill="#fff"/>
+      <path d="m-6 2 4 4 8-9"/>
+    </g>
+    <g transform="translate(646 226)">
+      <path d="M0-8Q-6-13-14-10V10Q-6 7 0 12Q6 7 14 10V-10Q6-13 0-8V12"/>
+    </g>
+  </g>
+  <text x="677" y="114">项目决策</text>
+  <text x="677" y="175">交付证据</text>
+  <text x="677" y="235">岗位经验</text>
+</svg>

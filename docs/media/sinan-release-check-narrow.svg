@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="504" height="364" viewBox="0 0 504 364" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">复盘前后的登录检查</title>
+  <desc id="desc">目标版本 v2，登录请求由 v1 返回 HTTP 200。只查状态码无法确认 v2 通过。试用同时核对版本的新方法后，发现必须在 v2 上重测。</desc>
+  <defs>
+    <style>
+      text { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; font-size:24px; font-weight:600; text-anchor:middle; fill:#18363e }
+      .title { font-size:26px; font-weight:700 }
+      .log { font-family:ui-monospace,"SFMono-Regular",Consolas,monospace }
+      .icon { stroke-width:3; stroke-linejoin:round; stroke-linecap:round; fill:none }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="502" height="362" rx="22" stroke="#cbdedd" stroke-width="2" fill="#f4f8f8"/>
+  <path d="M1 23Q1 1 23 1H481Q503 1 503 23V99H1Z" fill="#173942"/>
+  <text x="252" y="37" style="fill:white">待验版本 v2</text>
+  <text x="114" y="77" class="log" style="fill:#fff">POST /login</text>
+  <text x="285" y="77" class="log" style="fill:#8aebcb">HTTP 200</text>
+  <text x="425" y="77" style="fill:#ffda8b">来自 v1</text>
+  <text class="title" x="252" y="141">原方法 · 只看状态码</text>
+  <rect x="20" y="160" width="464" height="56" rx="14" fill="#ffedd0"/>
+  <g class="icon" stroke="#8a4906" transform="translate(102 188)">
+    <path d="M-12 13Q-18 13-15 7L-3-13Q0-18 3-13L15 7Q18 13 12 13Z"/>
+    <path d="M0-6V2M0 7V7.5"/>
+  </g>
+  <text x="274" y="197" style="fill:#814508">无法确认 v2 是否通过</text>
+  <path d="M26 234H478" stroke="#cbdedd" stroke-width="2"/>
+  <text class="title" x="252" y="273" style="fill:#006b60">试用新方法 · 同时核对版本</text>
+  <rect x="20" y="291" width="464" height="56" rx="14" fill="#d4f2e7"/>
+  <g class="icon" stroke="#006b60" transform="translate(102 319)">
+    <circle r="11" cx="-3" cy="-3"/>
+    <path d="M5 5 15 15M-3-8V-2M-3 3V3.5"/>
+  </g>
+  <text x="274" y="328" style="fill:#006357">发现错版，转到 v2 重测</text>
+</svg>

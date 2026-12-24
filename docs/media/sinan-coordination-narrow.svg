@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="460" height="674" viewBox="0 0 460 674" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">司南的 AI 组织怎样演进，怎样使用 Agent 和模型</title>
+  <desc id="desc">你设定目标与权限。司南中的组织自主分工，复核交付，依据结果复盘，在授权范围内调整职责与方法，再用于后续工作。组织保留决策、证据和岗位手册。Agent 接收任务和约束，管理会话、调用工具，把结果和证据交回。Agent 向模型提供上下文，模型分析并给出判断。模型升级后自动评估如何精简协作属于未来目标。</desc>
+  <defs>
+    <style>
+      text { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; font-size:22px; font-weight:550; fill:#173c42 }
+      .head { font-size:26px; font-weight:700 }
+      .center { text-anchor:middle }
+      .label { font-weight:650; fill:#075e56 }
+      .quiet { fill:#405d70; font-size:21px }
+      .line { fill:none; stroke-width:2.8; stroke-linejoin:round; stroke-linecap:round }
+      .node { fill:#fff; stroke:#9dcec3; stroke-width:1.5 }
+      .execution { fill:#f2f6fb; stroke:#c6d6e3; stroke-width:1.8 }
+      .badge { font-weight:650; fill:#fff; font-size:19px }
+    </style>
+    <linearGradient id="water" x2="1" y2=".65">
+      <stop stop-color="#eff9f7"/><stop offset="1" stop-color="#dff4eb"/>
+    </linearGradient>
+    <linearGradient id="disk" x1=".2" x2=".8" y2="1">
+      <stop stop-color="#079587"/><stop offset="1" stop-color="#005e56"/>
+    </linearGradient>
+    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="1" fill="#679f96" opacity=".23"/>
+    </pattern>
+    <g id="ticks" stroke="#c7f8ea" stroke-width="1.3">
+      <path d="M0-46V-39" stroke-width="2.4"/>
+      <path d="M0-46V-43" transform="rotate(11.25)"/>
+      <path d="M0-46V-43" transform="rotate(22.5)"/>
+      <path d="M0-46V-43" transform="rotate(33.75)"/>
+    </g>
+    <g id="compass">
+      <circle r="58" fill="white" stroke="#a2d2c5" stroke-width="1.7"/>
+      <circle r="52" fill="url(#disk)"/>
+      <use xlink:href="#ticks"/><use xlink:href="#ticks" transform="rotate(45)"/>
+      <use xlink:href="#ticks" transform="rotate(90)"/><use xlink:href="#ticks" transform="rotate(135)"/>
+      <use xlink:href="#ticks" transform="rotate(180)"/><use xlink:href="#ticks" transform="rotate(225)"/>
+      <use xlink:href="#ticks" transform="rotate(270)"/><use xlink:href="#ticks" transform="rotate(315)"/>
+      <g transform="rotate(39) scale(1.48)">
+        <path fill="white" d="M-10.3 0-2.1-22Q0-27 2.1-22L10.3 0Z"/>
+        <path fill="#ffca55" d="M-10.3 0-2.1 22Q0 27 2.1 22L10.3 0Z"/>
+        <circle r="4.4" fill="#00786A"/>
+      </g>
+    </g>
+    <g id="organization">
+      <rect x="1" y="1" width="422" height="320" rx="22" fill="url(#water)" stroke="#afd9cd" stroke-width="2"/>
+      <rect x="2" y="2" width="420" height="271" rx="21" fill="url(#grid)"/>
+      <text x="20" y="37" class="head">司南 · 你的 AI 组织</text>
+      <rect x="255" y="11" width="152" height="34" rx="17" fill="#006e62"/>
+      <text x="331" y="35" class="badge center">v0.9.3 已发布</text>
+      <g class="node">
+        <rect x="147" y="56" width="130" height="42" rx="21"/>
+        <rect x="284" y="127" width="124" height="70" rx="17"/>
+        <rect x="147" y="226" width="130" height="42" rx="21"/>
+        <rect x="16" y="127" width="124" height="70" rx="17" fill="#fff6da" stroke="#d4aa59"/>
+      </g>
+      <g class="line" stroke="#087e70">
+        <path d="M277 77Q346 77 346 126M338 117 346 126 354 117"/>
+        <path d="M346 197Q346 247 278 247M287 239 278 247 287 255"/>
+        <path d="M147 247Q78 247 78 198M70 207 78 198 86 207"/>
+        <path d="M78 127Q78 77 146 77M137 69 146 77 137 85"/>
+      </g>
+      <use xlink:href="#compass" x="212" y="162"/>
+      <g class="center">
+        <text x="212" y="85" class="label">自主分工</text>
+        <text x="346" y="156" class="label">独立复核</text>
+        <text x="346" y="183" class="label">验收交付</text>
+        <text x="212" y="255" class="label">组织复盘</text>
+        <text x="78" y="156" style="fill:#77490b;font-weight:650">调整职责</text>
+        <text x="78" y="183" style="fill:#77490b;font-weight:650">改进方法</text>
+      </g>
+      <path d="M2 277H422V299Q422 320 401 320H23Q2 320 2 299Z" fill="#ccede2"/>
+      <text x="212" y="306" class="center label" style="font-size:21px">保留决策、交付证据和岗位手册</text>
+    </g>
+    <g id="terminal" class="line" stroke="#325b7d">
+      <rect x="-18" y="-15" width="36" height="30" rx="6" fill="white"/>
+      <path d="M-10-6-4 0-10 6M1 6H10"/>
+    </g>
+    <g id="model" class="line" stroke="#325b7d">
+      <path d="M-15-8-1-15 14-8V9L0 16-15 8Z M-15-8 0 0 14-8M0 0V16" fill="#e0f0ff"/>
+      <circle r="4" fill="#fff"/><circle cx="-15" cy="-8" r="3.5" fill="#fff"/>
+      <circle cx="14" cy="-8" r="3.5" fill="#fff"/><circle cy="16" r="3.5" fill="#fff"/>
+    </g>
+    <g id="target" class="line" stroke="#8c5512">
+      <path d="M0 0 14-14M13-13 6-12 5-5 12-6Z" fill="#ffce69"/>
+      <path d="M-1-14A14 14 0 1 0 14 1M-1-7A7 7 0 1 0 7 1"/>
+    </g>
+  </defs>
+  <rect width="460" height="674" rx="22" fill="#fcfdfd"/>
+  <use xlink:href="#organization" x="18"/>
+  <rect x="19" y="373" width="422" height="78" rx="17" class="execution"/>
+  <rect x="19" y="502" width="422" height="62" rx="17" class="execution"/>
+  <g class="line" stroke="#08796c">
+    <path d="M192 321V372M183 362 192 372 201 362"/>
+    <path d="M268 373V322M259 332 268 322 277 332"/>
+  </g>
+  <text x="105" y="355" class="label center">任务与约束</text>
+  <text x="356" y="355" class="label center">结果与证据</text>
+  <use xlink:href="#terminal" transform="translate(52 397) scale(.82)"/>
+  <text x="84" y="405" style="font-size:24px;font-weight:700">Agent · Codex 或 dsh</text>
+  <text x="36" y="436" class="quiet">管理会话、调用工具、执行任务</text>
+  <g class="line" stroke="#406e96">
+    <path d="M192 451V501M183 491 192 501 201 491"/>
+    <path d="M268 502V452M259 462 268 452 277 462"/>
+  </g>
+  <text class="quiet center" x="105" y="484">上下文</text>
+  <text class="quiet center" x="356" y="484">判断</text>
+  <use xlink:href="#model" transform="translate(52 531) scale(.85)"/>
+  <text x="83" y="541" style="font-size:24px;font-weight:700">模型</text>
+  <text x="174" y="541" class="quiet">分析问题、推理和判断</text>
+  <rect x="19" y="578" width="422" height="94" rx="17" fill="#fff8ea" stroke="#d8b779" stroke-width="2" stroke-dasharray="6 5"/>
+  <use xlink:href="#target" x="48" y="605"/>
+  <text x="75" y="613" style="font-weight:700;fill:#744709">未来目标</text>
+  <text x="185" y="613" style="fill:#654619">模型升级后，自动评估</text>
+  <text x="36" y="648" style="fill:#654619">哪些岗位可以合并、哪些交接可以省去</text>
+</svg>

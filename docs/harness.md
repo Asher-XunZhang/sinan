@@ -46,7 +46,7 @@
 
 ### 同一段对话如何保留各岗位的上下文
 
-[AutoGen 的角色身份](https://microsoft.github.io/autogen/stable/user-guide/core-user-guide/core-concepts/agent-identity-and-lifecycle.html)将类型与实例键分开。[LangGraph 的持久子图](https://docs.langchain.com/oss/python/langgraph/use-subgraphs#per-thread)可以在同一线程里保留子图状态，但同一份状态不宜并发写入。[其隔离测试](https://github.com/langchain-ai/langgraph/blob/e9711e6a0177877dde3ba2dfa08dbba69f678a7e/libs/langgraph/tests/test_subgraph_persistence.py#L302)也区分了多次调用与不同子图。司南沿用现有 Codex 接口，按组织、根对话和岗位 ID 定位角色上下文。岗位改名仍是同一人。派工、返工和复核各自留有执行记录。排队的后续指令按实际执行顺序衔接，保留原发起人。全新对话不会自动附上同项目最近的任务标题。岗位能力、组织规则和显式授权的检索范围仍可沿用。
+[AutoGen 的角色身份](https://microsoft.github.io/autogen/stable/user-guide/core-user-guide/core-concepts/agent-identity-and-lifecycle.html)将类型与实例键分开。[LangGraph 的持久子图](https://docs.langchain.com/oss/python/langgraph/use-subgraphs#per-thread)可以在同一线程里保留子图状态，但同一份状态不宜并发写入。[其隔离测试](https://github.com/langchain-ai/langgraph/blob/e9711e6a0177877dde3ba2dfa08dbba69f678a7e/libs/langgraph/tests/test_subgraph_persistence.py#L302)也区分了多次调用与不同子图。司南按组织、根对话和岗位 ID 关联工作。岗位改名保留原 ID。同岗并行时，[会话管理](../plugins/codex-council/lib/sessions.mjs)为每个实例分别维护执行环境和原生会话。派工、返工和复核各自留有执行记录。排队的后续指令按实际执行顺序衔接，保留原发起人。全新对话不会自动附上同项目最近的任务标题。岗位能力、组织规则和显式授权的检索范围仍可沿用。
 
 [OpenAI Agents SDK 的 SQLiteSession](https://github.com/openai/openai-agents-python/blob/f7ac2cad8e334d781edc43ec7e1b7362093242f1/src/agents/memory/sqlite_session.py#L281)按会话筛选历史。司南还要区分同一会话中的不同执行。读取历史和终端时，按任务实际拥有的轮次过滤，统计用量时扣除续接前的累计值。只有在目录、权限、授权来源以及归档末轮匹配时，才恢复这个岗位的 Codex 会话。版本不兼容或旧记录缺少轮次归属时，仅提取本条派工链上该岗位的有限摘要。续接本身不另调模型，带入已有上下文仍会占用输入。
 
@@ -93,7 +93,7 @@
 假设最高负责人已经分工，研发总监正等工程师交付。这时用户发来“用最新的远程提交核对”。等待工程师交付后才发送这句话，会让本次核验失去意义。
 
 - [Pi RPC](https://docs.pi.dev/latest/rpc-commands) 把执行中调整和下一轮追加分开。[LangGraph](https://docs.langchain.com/langsmith/double-texting) 区分排队、中断、回滚和拒绝。司南把当前指令送到正在工作的岗位，只有用户明确切换方案才进入原有的替换流程。收到普通指令不会停止整组角色。
-- [Codex App Server](https://learn.chatgpt.com/docs/app-server) 的 `turn/steer` 需要目标线程和当前轮次。活跃岗位按这两个标识送达。等待中的岗位用原任务线程启动只读轮次，不获取项目写锁。一个岗位只允许一个活跃轮次。收到回执后，实际汇报路径上的在岗执行人可以同步看到原指令。
+- [Codex App Server](https://learn.chatgpt.com/docs/app-server) 的 `turn/steer` 需要目标线程和当前轮次。[同一个 Codex 线程](../plugins/codex-council/lib/codex-sessions.mjs)一次只运行一轮。同岗实例各有线程，可以并行。指令要核对任务、目标实例和当前轮次。等待中的岗位可以在原任务线程启动只读轮次，不获取项目写锁。核对结果时，区分[工作记录和原生会话](agent-sessions.md)，分别检查目标分支和实际回执。
 - 参考 [DSPy GEPA](https://github.com/stanfordnlp/dspy/blob/main/docs/docs/api/optimizers/GEPA/overview.md) 的反馈和验证方式，把收到指令、采用方法和交付成功分开记录。回执只证明接收。是否查到最新提交，还要看远程引用、提交号和复核记录。没有访问权限时要说明受阻原因。
 
 测试见 [interaction.test.mjs](../tests/interaction.test.mjs)。核对的情形包括下属尚未结束时连续发送两条要求、已完成的工作经明确转交后补派一次、旧轮次不能批准新操作，以及撤销会话授权后过滤尚未返回的查询结果。
@@ -102,17 +102,17 @@
 
 | 工作环节 | 司南固定检查的内容 | 团队可以优化的内容 |
 | --- | --- | --- |
-| 派工 | 使用任务启动时的角色和授权关系，限制工作目录和写入权限。 | 选择负责人，合并重复需求，确定并行和先后顺序。 |
-| 执行 | 每位角色使用自己的会话。保留分工、执行结果和用户指令。 | 复用上游交付，补齐缺漏，按需询问其他岗位。 |
+| 派工 | 保留领取时的组织快照，开工前核对当前授权、工作目录和写入范围。 | 选择负责人，合并重复需求，确定并行和先后顺序。 |
+| 执行 | 同岗实例分别使用自己的会话。保留分工、执行结果和用户指令。 | 复用上游交付，补齐缺漏，按需询问其他岗位。 |
 | 验收 | 按最终交付逐项核对所需的技术复核、审计、项目验收和最高负责人汇报。 | 选择检查方法和佐证材料。 |
-| 复盘 | 区分提议、采用、通过、返工和受阻。分开记录用量和交付质量。 | 修订本人方法，调整下次的检索范围、沟通和交接做法。 |
+| 复盘 | 区分提议、采用、通过、返工和受阻。分开记录用量和交付质量。 | 按岗位汇总改进建议，调整下次的检索范围、沟通和交接做法。 |
 | 组织调整 | 校验提交者、当前权限、组织版本和交接关系。 | 获授权角色可以调动、增设或合并岗位。组织规则、架构变更和响应优化各自授权，申请只沿直属上级传递。 |
 
 [共同规则和验收检查](../plugins/codex-council/lib/harness.mjs)随系统发布。所有角色启动会话时都收到相同的基本要求。角色职责、导入的 YAML、岗位手册和组织表决都不能改写这段程序。最高负责人可以改进自己的方法，也要遵守这些要求。
 
 ## 一次任务里如何调整
 
-派工时，负责人把目标转成能核验的交付条件。一个岗位可以独立完成的工作，尽量由一人承担。跨岗位任务按依赖安排。有证据表明两方需要完全相同的检查时，可以共享同一次执行结果，各自验收。
+派工时，负责人把目标转成能核验的交付条件。一个实例就能完成的工作可以直接交付。需要多个实例时按依赖安排，保留规定的独立复核。有证据表明两方需要完全相同的检查时，可以共享同一次执行结果，各自验收。
 
 执行中，司南根据当前分支的进度给后续岗位提示。已有复核记录时，验收人重点检查交付间的依赖和遗漏。有退回记录时，执行人逐项补证，验收人再核对问题是否解决。独立复核人先看交付物，避免把同事的结论当作自己的验证结果。
 
@@ -200,7 +200,7 @@
 | 项目 | 可复用的启动与验证入口、环境差异、业务约束、回归样例 | 代码或交付约定变化时随项目版本更新 |
 | 当前任务 | 本次目标、适用规则版本、独立验收条件、工作目录和证据 | 返工或切换 Agent 时保留要求。代码、依赖或环境改变时重新核验受影响的结果 |
 
-[Symphony 规范](https://github.com/openai/symphony/blob/main/SPEC.md)把工作流程放进仓库，按事项保留工作区。司南可在同一项目下给并行写入任务分配各自的 Git worktree，复工时找回原目录。数据库、端口、设备等资源仍需单独分配。无法隔离时继续排队，并显示等待的具体资源。
+[Symphony 规范](https://github.com/openai/symphony/blob/main/SPEC.md)把工作流程放进仓库，按事项保留工作区。司南当前对符合条件的分支使用[独立文件快照](parallel-work.md)。未来可以试验为每个分支分配 Git worktree，复工时找回原目录。数据库、端口、设备等资源仍需单独分配。
 
 [OpenAI 的实践](https://openai.com/index/harness-engineering/)把仓库说明当作索引，[Claude Code 的大型仓库指南](https://code.claude.com/docs/en/large-codebases)说明了按路径加载规则的方式。司南可以先读取索引，按变更范围补充相关模块及其下游的检查。任务执行中若变更跨出原范围，要追加验收，保留原有必验项。只读咨询无需启动完整测试环境。
 
