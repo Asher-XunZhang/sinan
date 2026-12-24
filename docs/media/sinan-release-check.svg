@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="840" height="260" viewBox="0 0 840 260" role="img" aria-labelledby="title desc" lang="zh-CN">
   <title id="title">复盘前后，用同一份响应检验两种检查方法</title>
-  <desc id="desc">示例目标是验证 v2。登录请求返回 HTTP 200，实际响应来自 v1。原方法只检查状态码，无法证明 v2 通过。复盘后试用的新方法同时检查服务版本，发现不一致，要求在 v2 重测。</desc>
+  <desc id="desc">示例目标是验证新版。登录请求返回 HTTP 200，实际响应来自旧版。原方法只检查状态码，无法证明新版通过。复盘后试用的新方法同时检查服务版本，发现不一致，要求在新版重测。</desc>
   <defs>
     <style>
       text { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; text-anchor:middle; font-size:23px; font-weight:500; fill:#284652 }
@@ -12,11 +12,11 @@
   </defs>
   <rect x="1" y="1" width="838" height="258" rx="22" stroke="#cbdedd" stroke-width="2" fill="#f4f8f8"/>
   <path d="M1 23Q1 1 23 1H817Q839 1 839 23V65H1Z" fill="#173942"/>
-  <text x="130" y="41" style="fill:white">待验版本 v2</text>
+  <text x="130" y="41" style="fill:white">目标是新版</text>
   <path d="M258 17V49" stroke="#739692" stroke-width="2"/>
   <text x="393" y="41" class="log" style="fill:#fff">POST /login</text>
   <text x="582" y="41" class="log" style="fill:#8aebcb">HTTP 200</text>
-  <text x="736" y="41" style="fill:#ffda8b">来自 v1</text>
+  <text x="736" y="41" style="fill:#ffda8b">来自旧版</text>
   <path d="M420 88V238" stroke="#cbdedd" stroke-width="2"/>
   <g transform="translate(210 0)">
     <text class="name" y="111">原方法 · 只看状态码</text>
@@ -26,16 +26,16 @@
       <path d="M-12 13Q-18 13-15 7L-3-13Q0-18 3-13L15 7Q18 13 12 13Z"/>
       <path d="M0-6V2M0 7V7.5"/>
     </g>
-    <text class="result" x="18" y="217" style="fill:#814508">无法确认 v2 是否通过</text>
+    <text class="result" x="18" y="217" style="fill:#814508">无法确认新版是否通过</text>
   </g>
   <g transform="translate(630 0)">
     <text class="name" y="111" style="fill:#006b60">试用新方法 · 同时核对版本</text>
-    <text y="155">收到 200，但 v1 与 v2 不符</text>
+    <text y="155">收到 200，但来自旧版</text>
     <rect x="-186" y="181" width="372" height="56" rx="13" fill="#d4f2e7"/>
     <g class="icon" stroke="#006b60" transform="translate(-142 209)">
       <circle r="11" cx="-3" cy="-3"/>
       <path d="M5 5 15 15M-3-8V-2M-3 3V3.5"/>
     </g>
-    <text class="result" x="18" y="217" style="fill:#006357">发现错版，转到 v2 重测</text>
+    <text class="result" x="18" y="217" style="fill:#006357">发现错版，改用新版重测</text>
   </g>
 </svg>

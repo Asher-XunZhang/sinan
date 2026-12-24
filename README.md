@@ -1,16 +1,14 @@
 <h1 align="center"><img src="docs/media/sinan.png" width="38" height="38" align="top" alt="司南"> 司南 · Sinan</h1>
-<p align="center"><strong>一个人，拥有一支会自己成长的 AI 团队。</strong></p>
 
 <p align="center">
-  <a href="#快速开始"><strong>下载与安装</strong></a> · <a href="#试一个只读任务">只读试用</a> · <a href="docs/guide.md">使用指南</a> · <a href="#司南会怎样演进">演进方向</a>
+  <a href="#快速开始"><strong>下载</strong></a> · <a href="#试一个只读任务">试用</a> · <a href="docs/guide.md">使用指南</a> · <a href="#司南会怎样演进">演进方向</a>
 </p>
 
-司南是运行在本机的 AI 组织管理平台。你定目标和权限，团队自主分工、执行和复核。**团队能根据交付结果调整岗位职责和工作方法，再用后续任务检验改进是否有效。**
+https://github.com/user-attachments/assets/559a29f9-9be1-469c-ae0a-96830a829250
 
-<picture>
-  <source media="(max-width: 560px)" srcset="docs/media/sinan-coordination-narrow.svg">
-  <img src="docs/media/sinan-coordination.svg" alt="司南中的团队从分工、验收到复盘，在授权范围内调整职责和方法。司南向 Agent 交代任务和约束，Agent 调用模型分析判断、使用工具执行，再将结果和证据交回。更换 Agent 或模型后，组织仍保留决策、交付记录和岗位手册。模型升级后自动评估如何精简协作是未来目标。">
-</picture>
+<p align="center"><sub>48 秒 · 开启声音听普通话解说 · 片中使用模拟项目</sub></p>
+
+司南是运行在本机的 AI 组织管理平台。你定目标和权限，团队自主分工、执行和复核。**团队能根据交付结果调整岗位职责和工作方法，再用后续任务检验改进是否有效。**
 
 ## 为什么用司南
 
@@ -18,11 +16,16 @@
 
 在司南里，团队成员通过 Agent 调用模型来分析问题、作出判断。Agent 管理会话、调用工具、执行任务。司南核对派工权限，把分工、交付证据和复核结果关联起来。换了工具，岗位职责和经过验证的工作方法仍然保留在你的组织里。
 
+<picture>
+  <source media="(max-width: 560px)" srcset="docs/media/sinan-coordination-narrow.svg">
+  <img src="docs/media/sinan-coordination.svg" alt="司南中的团队从分工、验收到复盘，在授权范围内调整职责和方法。司南向 Agent 交代任务和约束，Agent 调用模型分析判断、使用工具执行，再将结果和证据交回。更换 Agent 或模型后，组织仍保留决策、交付记录和岗位手册。模型升级后自动评估如何精简协作是未来目标。">
+</picture>
+
 比如，有复核资格的成员都参与了这次开发，没人能独立验收。团队可以提议让另一位胜任的成员承担复核，或增设岗位。你可以亲自决定是否采纳，也可以授权组织自动采纳通过审议的方案。几个月后，你仍能查到当时为什么调整、后来由谁复核、验的是哪一版。
 
 | 进展 | 团队能做什么 |
 | --- | --- |
-| [v0.9.3 已发布](CHANGELOG.md#093) | 审议岗位和职责调整。在岗位手册中保留新方法的试用和验证记录，必要时回退。 |
+| [当前可用](CHANGELOG.md) | 审议岗位和职责调整。在岗位手册中保留新方法的试用和验证记录，必要时回退。 |
 | [开发中](docs/product-vision.md#8-组织如何证明自己在进步) | 在单个项目内限次试行新分工，比较同类任务的质量、耗时和用量，再决定是否采纳。 |
 | [未来目标](#司南会怎样演进) | 模型升级后，自动评估哪些岗位可以合并、哪些交接可以省去，保留必要的独立复核。 |
 
@@ -44,7 +47,7 @@
 
 <picture>
   <source media="(max-width: 560px)" srcset="docs/media/sinan-release-check-narrow.svg">
-  <img src="docs/media/sinan-release-check.svg" alt="同一次登录请求，目标为 v2。只看 HTTP 200 会漏掉版本问题，同时核对实际版本就能发现请求仍由 v1 处理，必须在 v2 上重测。">
+  <img src="docs/media/sinan-release-check.svg" alt="验收新版时，登录请求返回 HTTP 200，但响应来自旧版。核对版本后，团队发现需要在新版上重测。">
 </picture>
 
 你可以查到方法源于哪次返工、后来用过几次、独立复核是否通过。同一岗位的成员共享经过验证的方法，失效时可以停用或回退。要推广到其他项目，先提炼通用做法，再经授权在其他符合条件的项目独立验证。整个过程更新的是岗位手册，模型权重保持不变。
@@ -71,7 +74,7 @@
 
 ## 快速开始
 
-[v0.9.3 发布说明](https://github.com/Asher-XunZhang/sinan/releases/tag/v0.9.3) · [Codex 插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/sinan-0.9.3.zip) · [MIT 许可](LICENSE)
+[最新发布说明](https://github.com/Asher-XunZhang/sinan/releases/latest) · [Codex 插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/sinan-0.9.3.zip) · [MIT 许可](LICENSE)
 
 ### 桌面版
 
@@ -84,7 +87,7 @@
 
 桌面版默认沿用插件的本机服务、组织和任务。升级前请等任务结束。若仍在使用只支持 Codex 的旧后台，请先查看[服务切换与独立试用](docs/desktop.md#先选用哪份数据)。
 
-> v0.9.3 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
+> Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.9.3/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
 
 ### Codex 插件
 

@@ -46,7 +46,7 @@
       <rect x="2" y="2" width="420" height="271" rx="21" fill="url(#grid)"/>
       <text x="20" y="37" class="head">司南 · 你的 AI 组织</text>
       <rect x="255" y="11" width="152" height="34" rx="17" fill="#006e62"/>
-      <text x="331" y="35" class="badge center">v0.9.3 已发布</text>
+      <text x="331" y="35" class="badge center">当前可用</text>
       <g class="node">
         <rect x="147" y="56" width="130" height="42" rx="21"/>
         <rect x="284" y="127" width="124" height="70" rx="17"/>
