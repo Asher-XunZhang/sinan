@@ -20,7 +20,7 @@ import {
   readdirSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
@@ -1721,7 +1721,8 @@ try {
   await ask.waitFor({ state: 'hidden' })
   const freshState = await state()
   const independent = freshState.projects.find((p) => p.name === '并行分工演示')
-  assert.ok(independent.write && independent.directory.startsWith(join(home, 'Sinan Projects') + '/'))
+  assert.ok(independent.write)
+  assert.equal(dirname(realpathSync(independent.directory)), join(home, 'Sinan Projects'))
   const queued = freshState.jobs.filter((j) => j.project === independent.id)
   assert.equal(queued.length, 1)
   assert.match(queued[0].goal, /请自选题目[^]*保留讨论记录/)
