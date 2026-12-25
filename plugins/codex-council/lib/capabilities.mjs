@@ -146,6 +146,7 @@ export function capability(o, r, j) {
     const x = live?.methods?.find((c) => c.id === m.id)
     if (
       !x ||
+      x.disputed ||
       x.disabled ||
       m.disabled ||
       m.replacedBy ||

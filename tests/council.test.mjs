@@ -2414,6 +2414,192 @@ test('task-scoped role context supports one correction, keeps feedback, and rese
   await h.drain()
   assert.doesNotMatch(otherPrompt, /initial-proof|add-specific-case|corrected-proof/)
 })
+test('two reviewers return three issues together, only confirmed repairs reach the next job', async (t) => {
+  const h = harness(t)
+  const [, lead, other, , worker] = h.org().roles
+  const project = h.project({ write: true })
+  h.act({ type: 'link', project, source: other.id, target: worker.id, kind: 'review' })
+  const found = ['零余额显示空白', '分页多出一行', '小数被测试夹具截断']
+  const notes = [
+    {
+      kind: 'defect',
+      when: '有效零值被当成空值',
+      how: '显式比较缺省值',
+      verify: '对比零与空值',
+      proof: '零余额已显示',
+    },
+    {
+      kind: 'evidence',
+      when: '分页边界',
+      how: '对照原始总行数',
+      verify: '拼接两页后去重计数',
+      proof: '两页计数一致',
+    },
+    { kind: 'disputed', when: '', how: '', verify: '', proof: '实际返回未丢失精度' },
+  ]
+  const working = [],
+    checking = [],
+    reflections = []
+  let next = false
+  h.start(
+    async (s) => {
+      const props = s.outputSchema.properties
+      if (s.phase === 'work') {
+        working.push(s)
+        if (!props.prevention) return done
+        return {
+          ...done,
+          prevention: Object.fromEntries(props.prevention.required.map((id, i) => [id, notes[i]])),
+        }
+      }
+      if (s.phase === 'review' && !next) {
+        if (!props.rechecks)
+          return {
+            status: 'blocked',
+            blockedBy: 'delivery',
+            summary: '待核对',
+            returnForCorrection: true,
+            findings: s.role.id === lead.id ? found.slice(0, 2) : found.slice(2),
+          }
+        checking.push(s)
+        return {
+          ...done,
+          rechecks: Object.fromEntries(
+            props.rechecks.required.map((id) => [
+              id,
+              { verdict: s.role.id === lead.id ? 'fixed' : 'mistaken', proof: '已独立重放反例与正确样本' },
+            ]),
+          ),
+        }
+      }
+      return done
+    },
+    undefined,
+    async (s, rows) => {
+      if (s.role.id === worker.id && !next) {
+        reflections.push(rows[0])
+        throw Error('模拟返工后的岗位复盘离线')
+      }
+      return { entries: rows.map((x) => ({ step: x.step, lesson: '记下结果', next: '下次核验' })) }
+    },
+  )
+  const id = h.enqueue(project)
+  await h.drain()
+  const job = h.state().jobs.find((x) => x.id === id)
+  assert.equal(job.status, 'done', job.message)
+  assert.equal(working.length, 2)
+  assert.equal(working[0].outputSchema.properties.prevention, undefined)
+  for (const issue of found) assert.ok(working[1].prompt.includes(issue))
+  assert.equal(working[1].outputSchema.properties.prevention.required.length, 3)
+  assert.deepEqual(
+    checking.map((s) => s.outputSchema.properties.rechecks.required.length),
+    [2, 1],
+  )
+  assert.ok(checking[0].prompt.includes(notes[0].proof))
+  assert.ok(!checking[0].prompt.includes(notes[2].proof))
+  assert.deepEqual(
+    reflections[0].correction.map((x) => x.recheck.verdict),
+    ['fixed', 'fixed', 'mistaken'],
+  )
+  const book = h.org().books[worker.id]
+  assert.deepEqual(
+    book.methods.map((m) => m.how).sort(),
+    notes
+      .slice(0, 2)
+      .map((x) => x.how)
+      .sort(),
+  )
+  assert.ok(book.methods.every((m) => m.candidate && m.good === 0 && m.origin.evidence.correction))
+  const active = () => recall(h.org(), worker, { project, goal: '核对账单' }, 'work').methods
+  h.act({ type: 'routingFeedback', id, previous: '', kind: 'mistaken', note: '重新核对本次退回' })
+  assert.equal(active().length, 0)
+  h.act({
+    type: 'routingFeedback',
+    id,
+    previous: h.state().jobs.find((x) => x.id === id).routingFeedback.id,
+    note: '',
+  })
+  assert.equal(active().length, 2)
+  next = true
+  h.enqueue(project)
+  await h.drain()
+  for (const note of notes.slice(0, 2)) assert.ok(working[2].prompt.includes(note.verify))
+  assert.equal(working[2].outputSchema.properties.prevention, undefined)
+})
+test('a fresh finding overrides a passing summary even after the earlier issue was fixed', async (t) => {
+  const h = harness(t)
+  const project = h.project({ write: true })
+  let reviews = 0
+  const requests = []
+  h.start(async ({ phase, outputSchema }) => {
+    if (phase === 'work' && outputSchema.properties.prevention) {
+      const ids = outputSchema.properties.prevention.required
+      requests.push(ids)
+      return {
+        ...done,
+        prevention: Object.fromEntries(ids.map((id) => [id, { kind: 'disputed', proof: '请核对' }])),
+      }
+    }
+    if (phase !== 'review') return done
+    const ids = outputSchema.properties.rechecks?.required || []
+    const findings = [['首项遗漏'], ['第二项遗漏'], []][reviews++]
+    return {
+      ...done,
+      findings,
+      rechecks: Object.fromEntries(ids.map((id) => [id, { verdict: 'fixed', proof: '已重放' }])),
+    }
+  })
+  const id = h.enqueue(project)
+  await h.drain()
+  const j = h.state().jobs.find((x) => x.id === id)
+  assert.deepEqual(requests, [['R1_1'], ['R1_1', 'R2_2']])
+  assert.equal(j.status, 'done', j.message)
+  assert.equal(h.org().books[h.org().roles[4].id].methods.length, 0)
+})
+for (const issue of ['unknown', 'unresolved', 'no proof']) {
+  test('a passing summary cannot close a returned item with ' + issue, async (t) => {
+    const h = harness(t)
+    const project = h.project({ write: true })
+    let reviews = 0
+    const retries = []
+    h.start(async (s) => {
+      if (s.phase === 'work' && s.outputSchema.properties.prevention) {
+        retries.push(s.outputSchema.properties.prevention.required)
+        return {
+          ...done,
+          prevention: {
+            R1_1: { kind: 'defect', when: '闰年', how: '检查月份天数', verify: '二月底', proof: '已修正' },
+          },
+        }
+      }
+      if (s.phase !== 'review') return done
+      if (!reviews++)
+        return {
+          status: 'blocked',
+          returnForCorrection: true,
+          summary: '闰日错误',
+          findings: ['闰年多一天'],
+        }
+      return {
+        ...done,
+        findings: [],
+        rechecks: {
+          R1_1: {
+            verdict: issue === 'no proof' ? 'fixed' : issue,
+            proof: issue === 'no proof' ? '' : '未确认',
+          },
+        },
+      }
+    })
+    const id = h.enqueue(project)
+    await h.drain()
+    const job = h.state().jobs.find((x) => x.id === id)
+    assert.equal(job.status, 'blocked')
+    assert.equal(retries.length, issue === 'unresolved' ? 2 : 1)
+    assert.ok(retries.every((keys) => keys.length === 1 && keys[0] === 'R1_1'))
+    assert.equal(h.org().books[h.org().roles[4].id].methods.length, 0)
+  })
+}
 import { presenter, safeCopy } from '../plugins/codex-council/lib/presentation.mjs'
 test('screen copy uses only existing agent text, caches locally and never edits evidence or the exported organization', async (t) => {
   const h = harness(t)

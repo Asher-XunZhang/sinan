@@ -65,7 +65,9 @@ async function serve() {
   const snapshot = () => {
     const s = db.read()
     const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
-    const jobs = s.jobs.map((j) => (j.status === 'queued' ? { ...j, waitingReason: queueReason(s, j) } : j))
+    const jobs = s.jobs.map(({ checkScripts, ...j }) =>
+      j.status === 'queued' ? { ...j, waitingReason: queueReason(s, j) } : j,
+    )
     return {
       ...s,
       orgs: s.orgs.map(({ capabilityArchive, ...o }) => ({

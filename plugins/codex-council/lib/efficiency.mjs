@@ -1,4 +1,5 @@
 import { receiptRows } from './task-usage.mjs'
+import { issuesFor } from './rework.mjs'
 
 // Comparisons are local to one role, project, model, effort and phase. A token
 // change is a signal to investigate, never evidence that the work was correct.
@@ -61,9 +62,7 @@ export function nextAction(j, phase, meta) {
     (x) => !meta.branch || x.branch === meta.branch || x.branch?.startsWith(meta.branch + '.'),
   )
   if (phase === 'work' && meta.attempt > 1) {
-    const failed = scope.filter(
-      (x) => x.phase === 'review' && x.status === 'blocked' && x.subject === meta.subject,
-    )
+    const failed = issuesFor(j, meta.subject, meta.branch, meta.attempt)
     return '本轮有 ' + failed.length + ' 条退回意见。按意见逐条补证，检查修正是否影响已通过项。'
   }
   if (scope.some((x) => x.status === 'blocked')) {

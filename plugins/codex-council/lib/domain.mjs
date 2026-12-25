@@ -1,4 +1,5 @@
 import { trialContext } from './delivery-trials.mjs'
+import { economyPlan } from './recurring.mjs'
 import { pinCapabilities, pruneCapabilities, conflictFor } from './capabilities.mjs'
 import { authorizeTransfer } from './transfer.mjs'
 import { resolveReview, rollbackMethod, decidePrinciple } from './capability-review.mjs'
@@ -517,6 +518,14 @@ export function change(s, a, models) {
       check(typeof kind === 'string' && Object.hasOwn(feedbackKinds, kind), '反馈类型无效。')
       if (note) job.routingFeedback = { id: uid(), note, kind, at: Date.now() }
       else delete job.routingFeedback
+      // A later dispute suspends trial use of methods from this return.
+      // Retracting it must never undo an independent disable or replacement.
+      for (const book of Object.values(o.books || {}))
+        for (const m of book.methods || []) {
+          if (!m.candidate || m.source !== job.id || !m.origin?.evidence?.correction) continue
+          if (note && ['mistaken', 'unnecessary', 'miss'].includes(kind)) m.disputed = true
+          else delete m.disputed
+        }
       return true
     }
     case 'confirmMessage':
@@ -1131,6 +1140,8 @@ export function claim(s, id) {
     j.trialContext = trialContext(j)
     j.sessionScope = sessionScope(o, p, j)
     j.baseline = forecast(s.jobs, j)
+    const economy = economyPlan(s.jobs, j)
+    if (economy) j.economy = economy
   } else pinCapabilities(o, j)
   return j
 }

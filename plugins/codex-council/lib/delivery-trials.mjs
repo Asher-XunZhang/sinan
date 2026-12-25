@@ -1,6 +1,6 @@
 // Trials choose among existing paths; they never create project membership or grant access.
 import { scheduleEvidence } from './schedule-evidence.mjs'
-import { waitEvidence } from './timeline.mjs'
+import { reportSeconds, waitEvidence } from './timeline.mjs'
 import { taskUsage } from './task-usage.mjs'
 import { evaluateTrial } from './trial-evaluation.mjs'
 import { projectHarness } from './project-harness.mjs'
@@ -161,6 +161,15 @@ export function schedulingReview(s, o, jobs) {
     const reviews = j.steps.filter((x) => x.phase === 'review' && !x.advisory)
     const reviewers = [...new Set(reviews.map((x) => x.actor).filter(Boolean))]
     const m = metrics(j, s.jobs)
+    // A completed review can pass every required check and still identify
+    // untested conditions. Only cite gaps from the delivered attempts.
+    const gaps = reviews
+      .filter((r) => {
+        if (m.verified !== false || !r.checks?.gaps) return false
+        const final = work.findLast((x) => x.branch === r.branch)
+        return final && final.actor === r.subject && final.attempt === r.attempt && r.actor !== final.actor
+      })
+      .map((r) => r.checks.gaps.slice(0, 160))
     rows.push({
       任务: j.id,
       项目: p.id,
@@ -178,10 +187,12 @@ export function schedulingReview(s, o, jobs) {
       实施并行毫秒: scheduleEvidence(j)?.execution?.parallelMs,
       复核并行毫秒: scheduleEvidence(j, 'review')?.execution?.parallelMs,
       各原因等待并集毫秒: waitEvidence(j),
+      提交到汇报秒: reportSeconds(j),
       开工到汇报秒: m.seconds,
       已记录指令: m.recordedOrders,
       返工: m.rework,
       已验证: m.verified,
+      复核缺口: gaps.length ? [...new Set(gaps)].slice(0, 3) : undefined,
       委托用量: m.tokens,
       反馈: m.feedback,
     })
@@ -279,9 +290,10 @@ export function checkTrialCommit(s, o, trial) {
   if (trial.state === 'stopped' && current?.id === trial.id) trial.used = current.used
 }
 export const trialGuide =
+  '先核对强制条件、独立验收、漏检和返工。首次通过不能证明没有缺陷。质量相当时优先缩短用户等待、减少纠偏，再看每次合格交付的总成本。尊重项目预算和时限，按同类任务的整体表现判断，不要求每轮更省。' +
   'evaluation 按用例比较原分工和本次分工的首次通过数、每次交付平均 Token 和秒数。gain 仅表示样本改善，tradeoff 有得有失，须结合既定标准解释取舍。suspended 表示已暂停套用，请复查或停止。' +
   '只用 matches 里对应的原分工比较收益。文字相似只能参考经验，目标不同且未绑定同一验收用例、临时追加工作或配置改变时不计成绩。' +
-  '区分专业判断、项目调度与实际派工。根据职责而非头衔评估由不同岗位主持、技术指导、专业签收和调度的收益。检查接口约定、复核等待、交接、成本和实际并行。遇到重复派工或排队，可优先小范围试验不同分工，不要只考虑增减员。trials 默认 []。adoptionBlock 非空时无法采纳，结合原因选择保持观察或停止，不能绕过未覆盖的验收。reviewGaps 表示已有复核但记录了未覆盖项。在未绑定负责人且 owner=auto 的项目，如有具体依据可提一个项目分工试验。start 时 project 填项目 id，mode=direct 表示 lead 岗位单实例交付，mode=team 表示 lead 是已有下属或获派工授权的协调岗位 id，guide 可选只读指导人 id（无需则空串），signers 是需单独签收的专业岗位 id 数组，不含协调人。优先比较最少必要协作，包括单实例加独立复核、复用成熟指导、回收无收益的实例。Agent 内部探索不增加岗位或独立复核资格。团队调度者须能调度所需人员。试验本身不授予派工权，不改变固定指派。纳入工作之前定义假设 hypothesis、验收比较标准 criteria、撤回条件 rollback、限量 limit。baseline 填同项目可比任务 id 列表，暂无填 []。结合试验数据、同类任务难度、质量、等待和单次交付总成本重新审议，证据充分才 adopt，恶化可 stop，二者复用原 id 填 trial，无需变更不填。只改试验时 keep=false，roster 原样返回。若试验先要扩大授权或改变职责、模型及名额，请先单独审议调整，积累新配置基线。分工试验不得改写组织硬规则，若不兼容，先由规则维护人处理。优先核对强制条件、独立验收和漏检，再比较耗时、成本与用户介入。elapsedSeconds 包含排队和复盘，seconds 为开工到汇报。chainWaitMs 仅估算最后完成的分支链上可观测的排队，已合并重叠区间。recordedOrders 仅含任务内留存的用户指令，不等同纠偏或人工耗时。reportedDuplicates、reportedMisses 仅为收到反馈的任务数，未反馈不证明未发生。缺失数据不得按零计算。使用 longestDependencyMs 查看单个分支最长前置等待，waitMs 是实例排队总量，两者不可相加。missed 是遗漏指令数，feedback=miss 指复核漏检。核对 missed、rework、dispatchConflicts，不能将冲突计作已证实的重复派工。'
+  '区分专业判断、项目调度与实际派工。根据职责而非头衔评估由不同岗位主持、技术指导、专业签收和调度的收益。检查接口约定、复核等待、交接、成本和实际并行。遇到重复派工或排队，可优先小范围试验不同分工，不要只考虑增减员。trials 默认 []。adoptionBlock 非空时无法采纳，结合原因选择保持观察或停止，不能绕过未覆盖的验收。reviewGaps 表示已有复核但记录了未覆盖项。在未绑定负责人且 owner=auto 的项目，如有具体依据可提一个项目分工试验。start 时 project 填项目 id，mode=direct 表示 lead 岗位单实例交付，mode=team 表示 lead 是已有下属或获派工授权的协调岗位 id，guide 可选只读指导人 id（无需则空串），signers 是需单独签收的专业岗位 id 数组，不含协调人。优先比较最少必要协作，包括单实例加独立复核、复用成熟指导、回收无收益的实例。Agent 内部探索不增加岗位或独立复核资格。团队调度者须能调度所需人员。试验本身不授予派工权，不改变固定指派。纳入工作之前定义假设 hypothesis、验收比较标准 criteria、撤回条件 rollback、限量 limit。baseline 填同项目可比任务 id 列表，暂无填 []。结合试验数据、同类任务难度、质量、等待和单次交付总成本重新审议，证据充分才 adopt，恶化可 stop，二者复用原 id 填 trial，无需变更不填。只改试验时 keep=false，roster 原样返回。若试验先要扩大授权或改变职责、模型及名额，请先单独审议调整，积累新配置基线。分工试验不得改写组织硬规则，若不兼容，先由规则维护人处理。调度复盘的提交到汇报秒包含排队，不等同于已验收。elapsedSeconds 包含排队和岗位复盘，seconds 为开工到汇报。chainWaitMs 仅估算最后完成的分支链上可观测的排队，已合并重叠区间。recordedOrders 仅含任务内留存的用户指令，不等同纠偏或人工耗时。reportedDuplicates、reportedMisses 仅为收到反馈的任务数，未反馈不证明未发生。缺失数据不得按零计算。使用 longestDependencyMs 查看单个分支最长前置等待，waitMs 是实例排队总量，两者不可相加。missed 是遗漏指令数，feedback=miss 指复核漏检。核对 missed、rework、dispatchConflicts，不能将冲突计作已证实的重复派工。'
 export function prepareTrial(s, o, plan, roles, links, ids, changes) {
   if (!plan.trials?.length) return
   requireValue(Array.isArray(plan.trials) && plan.trials.length === 1, '每次审议一个项目试验。')

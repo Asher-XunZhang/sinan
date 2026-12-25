@@ -7,7 +7,7 @@ import { executionSteps } from './resumption.mjs'
 // Shared by every organization. Role editing, imports, and learned methods
 // cannot override the execution policy or the checklist frozen at claim.
 export const mandate =
-  '以用户目标和可核验的交付为准，优先一次完成。先保证正确和必要复核，再缩短等待、节省 token。复用已有证据，按需协作，避免重复调用。不得以节省为由降低验收标准、扩大权限或忽略用户新指令。'
+  '以用户目标和可核验的交付为准，争取一次交办就做对。保留必要复核，主动纠错。遵守预算和时限，质量相当时优先缩短用户等待，减少用户纠偏和重复调用。时间收益有限时优先节省总成本。不得以节省为由降低验收标准、扩大权限或忽略用户新指令。'
 export function requiredChecks(j, actor, plan) {
   const primary =
     j.review === 'parent'

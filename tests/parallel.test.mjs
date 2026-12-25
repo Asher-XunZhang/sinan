@@ -267,6 +267,19 @@ test('organization receives bounded project-matched waits and actual dispatch di
   assert.equal(row.实施并行毫秒, 20)
   assert.equal(row.委托用量, undefined)
   assert.equal(schedulingReview(s, o, s.jobs.slice(1)), undefined)
+  assert.equal(row.复核缺口, undefined)
+
+  // A stale review of a superseded attempt cannot explain the current gap.
+  j.cooperation = { verified: false }
+  j.steps[0].attempt = 1
+  j.steps[1].attempt = 2
+  const review = { ...j.steps[2], subject: 'dev', attempt: 2, checks: { gaps: '未检查打印' } }
+  j.steps.push(
+    { ...review, attempt: 1, checks: { gaps: '旧版缺口' } },
+    { ...review, subject: 'other', checks: { gaps: '无关任务' } },
+    review,
+  )
+  assert.deepEqual(schedulingReview(s, o, [j]).实际分工[0].复核缺口, ['未检查打印'])
 })
 
 test('a review fork can run beside private writers but cannot bypass an integrated writer', async () => {

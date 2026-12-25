@@ -2,6 +2,21 @@ import { scheduleEvidence } from './schedule-evidence.mjs'
 // Shared by the task view, review evidence and read-only decision tool.
 // Never infer idle time or resource contention from gaps between receipts.
 const finite = Number.isFinite
+// A report receipt measures waiting time, not acceptance or complete coverage.
+export function reportSeconds(job) {
+  if (job.status !== 'done' || !finite(job.created)) return
+  const report = job.steps?.findLast((x) => x.phase === 'report' && !x.advisory)
+  if (
+    report?.status !== 'done' ||
+    !finite(report.at) ||
+    report.at <= job.created ||
+    report.at < job.started ||
+    report.at > job.ended
+  )
+    return
+  return (report.at - job.created) / 1000
+}
+
 export function intervals(job, now = Date.now()) {
   const rows = []
   const add = (x, start, end, cause, derived = false) => {

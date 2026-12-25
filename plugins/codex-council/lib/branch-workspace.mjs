@@ -109,8 +109,8 @@ function snapshot(root, output = false) {
 }
 // Keep only the named test text and file fingerprints in the active run.
 // The reviewer can compare the original even in a project with no Git history.
-export function captureReviewBase(project, names) {
-  if (!project || !names.length) return
+export function captureReviewBase(project, names, fingerprints = false) {
+  if (!project || (!names.length && !fingerprints)) return
   try {
     checkRoot(project)
     const before = snapshot(project.root)
@@ -122,21 +122,30 @@ export function captureReviewBase(project, names) {
       tests.push({ path: name, sha256: row.digest, text: row.data.toString('utf8') })
       remaining -= row.data.length
     }
-    if (!tests.length) return
+    if (!tests.length && !fingerprints) return
     const manifest = new Map([...before].map(([name, f]) => [name, { digest: f.digest, mode: f.mode }]))
     return () => {
-      let changed
+      let changed, hashes
       try {
         checkRoot(project)
         const current = snapshot(project.root)
         changed = [...new Set([...current.keys(), ...manifest.keys()])].filter(
           (name) => !same(manifest.get(name), current.get(name)),
         )
+        if (fingerprints)
+          hashes = changed
+            .slice(0, 32)
+            .map((name) => [
+              name.split(sep).join('/'),
+              manifest.get(name)?.digest ?? null,
+              current.get(name)?.digest ?? null,
+            ])
       } catch {
         // Unavailable comparison is distinct from an unchanged directory.
       }
       return {
         tests,
+        ...(hashes && { hashes, beforeCount: manifest.size }),
         changed: changed?.slice(0, 32).map((path) => path.split(sep).join('/')),
         count: changed?.length,
       }
