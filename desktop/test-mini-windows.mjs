@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { _electron as electron } from 'playwright-core'
+import { verifyWindowRestore } from './test-window-restore.mjs'
 
 const executablePath = resolve(process.argv[2] || 'output/desktop/司南-win32-x64/司南.exe')
 const home = mkdtempSync(join(tmpdir(), 'sinan-mini-'))
@@ -47,6 +48,7 @@ try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(7000)
   await page.waitForSelector('[data-desktop=main]')
+  await verifyWindowRestore(app, page)
   const bounds = () =>
     app.evaluate(({ BaseWindow }) =>
       BaseWindow.getAllWindows()

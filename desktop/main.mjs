@@ -2,7 +2,18 @@ import { miniBounds, dropEdge, sides } from './floating.mjs'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { menuPanel } from './panel.mjs'
 import { switchService } from './service.mjs'
-import { app, BaseWindow, WebContentsView, Menu, ipcMain, protocol, session, shell, screen } from 'electron'
+import {
+  app,
+  BaseWindow,
+  WebContentsView,
+  Menu,
+  ipcMain,
+  powerMonitor,
+  protocol,
+  session,
+  shell,
+  screen,
+} from 'electron'
 import { readFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { join, delimiter } from 'node:path'
@@ -181,8 +192,29 @@ async function handle(request) {
   })
 }
 function fitView() {
+  // A minimized Windows host reports 0 x 0. Restoring it need not emit resize.
+  if (quitting || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return false
   const { width, height } = win.getContentBounds()
-  view.setBounds({ x: 0, y: 0, width, height })
+  if (width <= 0 || height <= 0) return false
+  const current = view.getBounds()
+  if (current.width !== width || current.height !== height || current.x || current.y)
+    view.setBounds({ x: 0, y: 0, width, height })
+  return true
+}
+let refreshTimer
+function refreshView() {
+  if (quitting || win.isDestroyed() || view.webContents.isDestroyed()) return
+  clearTimeout(refreshTimer)
+  // Native visibility and client bounds can settle in different events.
+  // Never poll a hidden window or apply a stale callback to a new owner.
+  const host = win
+  function sync(remaining) {
+    if (quitting || host !== win || host.isDestroyed() || view.webContents.isDestroyed()) return
+    if (fitView()) view.webContents.invalidate()
+    else if (remaining && host.isVisible() && !host.isMinimized())
+      refreshTimer = setTimeout(() => sync(remaining - 1), 50)
+  }
+  sync(4)
 }
 function show() {
   if (!win || quitting) return
@@ -190,6 +222,7 @@ function show() {
   win.show()
   win.focus()
   view.webContents.focus()
+  refreshView()
 }
 function floatBounds(next) {
   const { workArea: area } = mini
@@ -241,7 +274,6 @@ function command(data) {
       overlay.setBounds(floatBounds(next))
       expanded = overlay.getBounds()
     }
-    fitView()
   }
   view.webContents.send('sinan:command', data)
   show()
@@ -252,6 +284,78 @@ const floating = action('打开悬浮窗', { mode: 'float' }, 'CmdOrCtrl+2')
 const settings = action('司南设置…', { mode: 'main', page: 'settings' }, 'CmdOrCtrl+,')
 const create = action('新对话', { mode: 'main', page: 'new' }, 'CmdOrCtrl+N')
 const sep = { type: 'separator' }
+function watchHost(host) {
+  host.on('resize', () => {
+    if (host === win) fitView()
+  })
+  for (const event of ['show', 'restore', 'focus']) {
+    host.on(event, () => {
+      if (host === win) refreshView()
+    })
+  }
+  host.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault()
+      host.hide()
+    }
+  })
+  return host
+}
+function mainWindow(bounds) {
+  return watchHost(
+    new BaseWindow({
+      width: 1260,
+      height: 826,
+      ...bounds,
+      minWidth: 620,
+      minHeight: 450,
+      show: false,
+      title: '司南',
+      autoHideMenuBar: !mac,
+      ...(mac ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 20 } } : {}),
+    }),
+  )
+}
+// Windows may keep presenting white pixels even when Chromium has a valid
+// document. Replace just that native surface, retaining the live renderer.
+function replacePrimary() {
+  if (quitting || win !== primary || primary.isMinimized() || !primary.isVisible()) return
+  const old = primary
+  const bounds = old.getNormalBounds()
+  const next = mainWindow(bounds)
+  // Native frame insets round differently at fractional display scales.
+  next.setBounds(bounds)
+  const actual = next.getBounds()
+  if (actual.width !== bounds.width || actual.height !== bounds.height)
+    next.setBounds({
+      ...bounds,
+      width: bounds.width * 2 - actual.width,
+      height: bounds.height * 2 - actual.height,
+    })
+  const maximized = old.isMaximized()
+  const fullscreen = old.isFullScreen()
+  old.contentView.removeChildView(view)
+  next.contentView.addChildView(view)
+  primary = win = next
+  if (maximized) next.maximize()
+  if (fullscreen) next.setFullScreen(true)
+  show()
+  old.destroy()
+}
+const repair =
+  process.platform === 'win32'
+    ? [
+        {
+          id: 'repair-display',
+          label: '恢复主窗口显示',
+          accelerator: 'Ctrl+Shift+R',
+          click: () => {
+            command({ mode: 'main' })
+            replacePrimary()
+          },
+        },
+      ]
+    : []
 function start() {
   protocol.handle('sinan', handle)
   session.defaultSession.setPermissionRequestHandler((_, __, cb) => cb(false))
@@ -262,53 +366,38 @@ function start() {
     sandbox: true,
     nodeIntegration: false,
   }
-  primary = new BaseWindow({
-    width: 1260,
-    height: 826,
-    minWidth: 620,
-    minHeight: 450,
-    show: false,
-    title: '司南',
-    autoHideMenuBar: !mac,
-    ...(mac ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 20 } } : {}),
-  })
-  overlay = new BaseWindow({
-    show: false,
-    title: '司南',
-    frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    hasShadow: false,
-    resizable: false,
-    fullscreenable: false,
-    maximizable: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    autoHideMenuBar: true,
-  })
+  primary = mainWindow()
+  overlay = watchHost(
+    new BaseWindow({
+      show: false,
+      title: '司南',
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      hasShadow: false,
+      resizable: false,
+      fullscreenable: false,
+      maximizable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      autoHideMenuBar: true,
+    }),
+  )
   if (!mac) overlay.setMenu(null)
   win = primary
   view = new WebContentsView({ webPreferences })
   view.setBackgroundColor('#00000000')
   primary.contentView.addChildView(view)
-  fitView()
   view.webContents.on('will-navigate', (e) => e.preventDefault())
   view.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {})
     return { action: 'deny' }
   })
-  for (const host of [primary, overlay]) {
-    host.on('resize', () => {
-      if (host === win) fitView()
-    })
-    host.on('close', (e) => {
-      if (!quitting) {
-        e.preventDefault()
-        host.hide()
-      }
-    })
-  }
+  // Reconcile an already visible window. Hidden windows wait for 'show'.
+  powerMonitor.on('resume', refreshView)
+  powerMonitor.on('unlock-screen', refreshView)
   app.on('will-quit', () => {
+    clearTimeout(refreshTimer)
     if (!view.webContents.isDestroyed()) view.webContents.close()
   })
   panel = menuPanel({
@@ -321,6 +410,7 @@ function start() {
       main,
       floating,
       settings,
+      ...repair,
       sep,
       { label: '退出司南客户端', role: 'quit' },
     ],
@@ -336,7 +426,8 @@ function start() {
   restoreMini()
   listen('mini', moveMini)
   function refit() {
-    if (win !== overlay || drag) return
+    if (win === primary) return refreshView()
+    if (drag) return
     if (mode === 'mini') placeMini(mini, mini.edge, screen.getDisplayNearestPoint(mini).workArea)
     else {
       overlay.setBounds(floatBounds(mode))
@@ -387,6 +478,7 @@ function start() {
         submenu: [
           main,
           floating,
+          ...repair,
           {
             id: 'tray',
             label: mac ? '显示菜单栏面板' : '显示托盘面板',
