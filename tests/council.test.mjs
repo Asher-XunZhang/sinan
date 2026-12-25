@@ -4199,7 +4199,12 @@ test('organization reviews persist every public operation and commentary in its 
   assert.ok(ops.rows.every((x) => x.status === 'done'))
   assert.doesNotMatch(JSON.stringify(ops), /sensitive|do-not-persist/)
 })
-import { currentTrial, trialEvidence, startTrial } from '../plugins/codex-council/lib/delivery-trials.mjs'
+import {
+  applicableTrial,
+  currentTrial,
+  trialEvidence,
+  startTrial,
+} from '../plugins/codex-council/lib/delivery-trials.mjs'
 import { validate, dependencies } from '../plugins/codex-council/lib/hierarchy.mjs'
 import { teamCandidates } from '../plugins/codex-council/lib/relations.mjs'
 test('project authority has a direction and lifetime independent of direct depth', (t) => {
@@ -4379,6 +4384,24 @@ test('voted trial is scoped, bounded, separately signed, reusable after restart 
   assert.equal(h.state().jobs.find((x) => x.id === id).deliveryTrial.id, trial.id)
 })
 import { applyPlan } from '../plugins/codex-council/lib/governance.mjs'
+function finishTrialSample(s, j) {
+  const [, reviewer, , , worker] = s.orgs[0].roles
+  const common = { branch: '1', attempt: 1, status: 'done', at: Date.now(), summary: 'checked' }
+  j.started = common.at - 1000
+  j.steps.push(
+    { ...common, actor: worker.id, phase: 'work', tokens: j.deliveryTrial ? 60 : 80 },
+    {
+      ...common,
+      actor: reviewer.id,
+      subject: worker.id,
+      phase: 'review',
+      tokens: 20,
+      checks: { verified: true, method: '重放验收用例' },
+    },
+  )
+  finish(s, j.id, 'done')
+  assert.equal(j.cooperation.verified, true)
+}
 test('trial dispatch and comparison use the same frozen scope across restart and later orders', (t) => {
   const h = harness(t)
   const goal = '修复账单导出中重复订单被重复计费的问题'
@@ -4402,17 +4425,7 @@ test('trial dispatch and comparison use the same frozen scope across restart and
     h.update((s) => {
       const j = claim(s, id)
       startTrial(s, j)
-      j.started -= 1000
-      j.steps.push({
-        actor: s.orgs[0].roles[4].id,
-        phase: 'work',
-        status: 'done',
-        summary: 'ok',
-        at: Date.now(),
-        tokens: 100,
-      })
-      finish(s, id, 'done')
-      Object.assign(j.cooperation, { verified: true, tokens: 100 })
+      finishTrialSample(s, j)
     })
     return h.state().jobs.find((j) => j.id === id)
   }
@@ -4420,8 +4433,12 @@ test('trial dispatch and comparison use the same frozen scope across restart and
   const o = h.org()
   const plan = prepare(h.state(), o, proposedTrial(o, p, { baseline }), models)
   h.update((s) => applyPlan(s, s.orgs[0], { id: 'decision', org: o.id, revision: o.rev, plan }))
+  const hint = (goal) => applicableTrial(h.state(), h.org(), h.state().projects[0], { goal })
+  assert.ok(hint(alias))
+  assert.equal(hint(broader), undefined)
   assert.equal(complete(broader).deliveryTrial, undefined)
   configure('必须核对更改过的汇率')
+  assert.equal(hint(alias), undefined)
   assert.equal(complete(alias).deliveryTrial, undefined)
   assert.equal(h.org().deliveryTrials[0].used, 0)
   configure('同一编号只计一次')
@@ -4433,6 +4450,8 @@ test('trial dispatch and comparison use the same frozen scope across restart and
   assert.deepEqual(evidence().results[0].matches, [baseline[0]])
   assert.equal(evidence().excludedBaselines, 1)
   assert.equal(evidence().comparison[0].measured, 1)
+  assert.equal(evidence().evaluation[0].original.tokens, 100)
+  assert.equal(evidence().evaluation[0].candidate.tokens, 80)
   h.update((s) => {
     s.jobs.find((j) => j.id === baseline[0]).routingFeedback = { kind: 'miss' }
   })
@@ -4446,26 +4465,14 @@ test('trial dispatch and comparison use the same frozen scope across restart and
 })
 test('scope changes, missing evidence and late negative feedback prevent adopting stale trials', (t) => {
   const h = harness(t),
-    [, , , , fe, , pm] = h.org().roles
+    [, , , , , , pm] = h.org().roles
   const p = h.project({ owner: 'auto', review: 'adaptive' })
   const complete = () => {
     const id = h.enqueue(p)
     h.update((s) => {
       const j = claim(s, id)
       startTrial(s, j)
-      j.started -= 1000
-      j.steps.push({
-        actor: fe.id,
-        role: fe.title,
-        phase: 'work',
-        status: 'done',
-        summary: 'verified',
-        tokens: 100,
-        at: Date.now(),
-      })
-      finish(s, id, 'done')
-      j.cooperation.verified = true
-      j.cooperation.tokens = 100
+      finishTrialSample(s, j)
     })
     return id
   }
@@ -4499,6 +4506,14 @@ test('scope changes, missing evidence and late negative feedback prevent adoptin
   })
   h.update((s) => applyPlan(s, s.orgs[0], event))
   assert.equal(h.org().deliveryTrials[0].state, 'adopted')
+  const after = complete()
+  assert.equal(h.state().jobs.find((j) => j.id === after).deliveryTrial.id, t0.id)
+  h.update((s) => {
+    s.jobs.find((x) => x.id === after).routingFeedback = { kind: 'miss' }
+  })
+  assert.match(trialEvidence(h.state(), h.org())[0].suspended, /负面反馈/)
+  const next = complete()
+  assert.equal(h.state().jobs.find((j) => j.id === next).deliveryTrial, undefined)
   h.act({ type: 'stopTrial', id: p, trial: t0.id })
   assert.equal(currentTrial(h.org(), h.state().projects[0]), undefined)
   assert.throws(() => h.act({ type: 'stopTrial', id: p, trial: t0.id }), /已变化/)

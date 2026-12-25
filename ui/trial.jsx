@@ -1,6 +1,33 @@
 import React from 'react'
 import { statuses } from './common'
 
+const verdict = {
+  gain: '本组样本有改善',
+  rework: '首次通过率下降',
+  tradeoff: '有得有失，需按试验标准权衡',
+  worse: '耗时或用量增加',
+  unchanged: '未见改善',
+}
+const amount = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 3 })
+function Outcome({ row, number }) {
+  const { original: a, candidate: b } = row
+  return (
+    <section>
+      <strong>
+        用例 {number} · {verdict[row.outcome]}
+      </strong>
+      <p>
+        首次通过 {a.firstPass}/{a.count} → {b.firstPass}/{b.count}
+        <br />
+        平均用量 {amount(a.tokens)} → {amount(b.tokens)} Token
+        <br />
+        平均耗时 {amount(a.seconds)} → {amount(b.seconds)} 秒
+      </p>
+      <small>原分工 → 本次分工 · 对照任务 {row.sample}</small>
+    </section>
+  )
+}
+
 function Measurements({ title, items = [], stats }) {
   return (
     <section>
@@ -49,11 +76,13 @@ export function Trial({ trial: t, roles, stop }) {
         ? '决议内容'
         : expired
           ? '已达上限，待评估'
-          : !t.active
-            ? '当前配置不适用'
-            : t.state === 'adopted'
-              ? '已采纳'
-              : '试行中'
+          : t.suspended
+            ? '已暂停套用'
+            : !t.active
+              ? '当前配置不适用'
+              : t.state === 'adopted'
+                ? '已采纳'
+                : '试行中'
   return (
     <details className="trial">
       <summary>
@@ -69,8 +98,12 @@ export function Trial({ trial: t, roles, stop }) {
       <p>撤回条件 · {t.rollback}</p>
       {t.reason && <p>{t.reason}</p>}
       {t.adoptionBlock && <p>暂缓采纳 · {t.adoptionBlock}</p>}
+      {t.suspended && <p>新任务按常规分工。{t.suspended}</p>}
       {stop && (
         <>
+          {t.evaluation?.map((row, i) => (
+            <Outcome key={row.sample} row={row} number={i + 1} />
+          ))}
           {!!t.excludedBaselines && (
             <small>有 {t.excludedBaselines} 项历史任务未匹配本次试验，未计入对照统计。</small>
           )}

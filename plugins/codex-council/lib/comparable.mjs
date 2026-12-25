@@ -23,6 +23,7 @@ export function stableScope(j) {
     !j.restart &&
     !j.addedTo &&
     !j.replaces &&
+    !j.files?.length &&
     !(j.direction && !j.direction.opening) &&
     !j.dialogue?.some((m) => m.kind === 'order' && !m.relay && !m.issuer && !m.notice && !m.parentMessage)
   )

@@ -2,11 +2,13 @@
 import { scheduleEvidence } from './schedule-evidence.mjs'
 import { waitEvidence } from './timeline.mjs'
 import { taskUsage } from './task-usage.mjs'
+import { evaluateTrial } from './trial-evaluation.mjs'
+import { projectHarness } from './project-harness.mjs'
 import { comparable, stableScope } from './comparable.mjs'
 import { teamCandidates } from './relations.mjs'
 import { uid } from './templates.mjs'
 import { createHash } from 'node:crypto'
-import { contextKey } from './collaboration.mjs'
+import { contextKey, intakeJob } from './collaboration.mjs'
 import { inScope } from './relations.mjs'
 const requireValue = (ok, msg) => {
   if (!ok) throw Error(msg)
@@ -100,8 +102,8 @@ function timing(j) {
   }
   return { lastBranches: [...chain], chainWaitMs: chain.size && j.trialContext ? wait : undefined }
 }
-export function metrics(j) {
-  const usage = taskUsage(j)
+export function metrics(j, jobs = []) {
+  const usage = taskUsage(j, jobs)
   const c = j.cooperation,
     step = j.steps?.findLast((x) => x.phase === 'report')
   const orders = (j.dialogue || []).filter(
@@ -115,7 +117,7 @@ export function metrics(j) {
     recordedOrders: new Set(orders.map((m) => m.group || m.id)).size,
     elapsedSeconds: j.ended > j.created ? (j.ended - j.created) / 1000 : undefined,
     seconds: step?.at > j.started ? (step.at - j.started) / 1000 : c?.seconds,
-    tokens: usage.partial ? undefined : usage.total || c?.tokens,
+    tokens: usage.partial || usage.active ? undefined : usage.total || undefined,
     calls: usage.count,
     rework: c?.rework,
     verified: c?.verified,
@@ -158,8 +160,7 @@ export function schedulingReview(s, o, jobs) {
     const contributors = [...new Set(work.map((x) => x.actor).filter(Boolean))]
     const reviews = j.steps.filter((x) => x.phase === 'review' && !x.advisory)
     const reviewers = [...new Set(reviews.map((x) => x.actor).filter(Boolean))]
-    const m = metrics(j)
-    const usage = taskUsage(j, s.jobs)
+    const m = metrics(j, s.jobs)
     rows.push({
       任务: j.id,
       项目: p.id,
@@ -181,7 +182,7 @@ export function schedulingReview(s, o, jobs) {
       已记录指令: m.recordedOrders,
       返工: m.rework,
       已验证: m.verified,
-      委托用量: usage.partial ? undefined : usage.total || undefined,
+      委托用量: m.tokens,
       反馈: m.feedback,
     })
     if (!projects.has(p.id))
@@ -209,11 +210,11 @@ export function observations(s, o, t) {
   const jobs = s.jobs.filter((j) => eligible(o, p, j) && j.ended)
   const baseline = jobs.filter((j) => t.baseline.includes(j.id))
   return {
-    baseline: baseline.map(metrics),
+    baseline: baseline.map((j) => metrics(j, s.jobs)),
     results: jobs
       .filter((j) => j.deliveryTrial?.id === t.id)
       .map((j) => ({
-        ...metrics(j),
+        ...metrics(j, s.jobs),
         matches: trialMatches(baseline, j).map((b) => b.id),
       })),
   }
@@ -236,14 +237,18 @@ export function trialEvidence(s, o) {
     const { baseline, results } = observations(s, o, t)
     const matched = new Set(results.flatMap((x) => x.matches))
     const paired = baseline.filter((b) => matched.has(b.job))
+    const assessment = evaluateTrial(t, baseline, results)
+    const suspended = t.state === 'adopted' && assessment.block
     return {
       ...t,
-      active: !!currentTrial(o, p),
+      active: !!currentTrial(o, p) && !suspended,
+      evaluation: assessment.cases,
+      suspended: suspended || undefined,
       adoptionBlock:
         t.state === 'testing'
           ? !p || t.scope !== fingerprint(o, p)
             ? '配置或授权已变化'
-            : adoptionBlock(t, baseline, results)
+            : assessment.block
           : undefined,
       comparison: [compareGroup(paired), compareGroup(results.filter((x) => x.matches.length))],
       baselineMetrics: paired,
@@ -252,23 +257,9 @@ export function trialEvidence(s, o) {
     }
   })
 }
-function adoptionBlock(trial, baseline, results) {
-  const complete = (x) => x.status === 'done' && x.tokens > 0 && x.seconds > 0
-  const disputed = (x) =>
-    x.missed || ['miss', 'route', 'duplicate', 'mistaken', 'unnecessary'].includes(x.feedback)
-  if (results.length !== trial.limit) return '试验仍缺少已结束的样本，无法核对完整基线。'
-  for (const x of results) {
-    if (!complete(x)) return '试验任务未完成或用量、耗时不完整，不能与基线比较。'
-    if (!x.verified)
-      return x.reviewGaps ? '独立验证记录仍有未覆盖项，暂不采纳。' : '缺少完整独立验证，暂不采纳。'
-    if (disputed(x)) return '出现遗漏指令或负面反馈，需重新独立验证。'
-    if (!baseline.some((b) => complete(b) && b.verified && !disputed(b) && x.matches.includes(b.job)))
-      return '缺少同配置可比基线，请核对任务范围、验收用例和独立复核记录。'
-  }
-}
 export function verifyAdoption(s, o, trial) {
   const { baseline, results } = observations(s, o, trial)
-  const issue = adoptionBlock(trial, baseline, results)
+  const issue = evaluateTrial({ ...trial, state: 'testing' }, baseline, results).block
   requireValue(!issue, issue)
   return createHash('sha256')
     .update(JSON.stringify([baseline, results]))
@@ -288,6 +279,7 @@ export function checkTrialCommit(s, o, trial) {
   if (trial.state === 'stopped' && current?.id === trial.id) trial.used = current.used
 }
 export const trialGuide =
+  'evaluation 按用例比较原分工和本次分工的首次通过数、每次交付平均 Token 和秒数。gain 仅表示样本改善，tradeoff 有得有失，须结合既定标准解释取舍。suspended 表示已暂停套用，请复查或停止。' +
   '只用 matches 里对应的原分工比较收益。文字相似只能参考经验，目标不同且未绑定同一验收用例、临时追加工作或配置改变时不计成绩。' +
   '区分专业判断、项目调度与实际派工。根据职责而非头衔评估由不同岗位主持、技术指导、专业签收和调度的收益。检查接口约定、复核等待、交接、成本和实际并行。遇到重复派工或排队，可优先小范围试验不同分工，不要只考虑增减员。trials 默认 []。adoptionBlock 非空时无法采纳，结合原因选择保持观察或停止，不能绕过未覆盖的验收。reviewGaps 表示已有复核但记录了未覆盖项。在未绑定负责人且 owner=auto 的项目，如有具体依据可提一个项目分工试验。start 时 project 填项目 id，mode=direct 表示 lead 岗位单实例交付，mode=team 表示 lead 是已有下属或获派工授权的协调岗位 id，guide 可选只读指导人 id（无需则空串），signers 是需单独签收的专业岗位 id 数组，不含协调人。优先比较最少必要协作，包括单实例加独立复核、复用成熟指导、回收无收益的实例。Agent 内部探索不增加岗位或独立复核资格。团队调度者须能调度所需人员。试验本身不授予派工权，不改变固定指派。纳入工作之前定义假设 hypothesis、验收比较标准 criteria、撤回条件 rollback、限量 limit。baseline 填同项目可比任务 id 列表，暂无填 []。结合试验数据、同类任务难度、质量、等待和单次交付总成本重新审议，证据充分才 adopt，恶化可 stop，二者复用原 id 填 trial，无需变更不填。只改试验时 keep=false，roster 原样返回。若试验先要扩大授权或改变职责、模型及名额，请先单独审议调整，积累新配置基线。分工试验不得改写组织硬规则，若不兼容，先由规则维护人处理。优先核对强制条件、独立验收和漏检，再比较耗时、成本与用户介入。elapsedSeconds 包含排队和复盘，seconds 为开工到汇报。chainWaitMs 仅估算最后完成的分支链上可观测的排队，已合并重叠区间。recordedOrders 仅含任务内留存的用户指令，不等同纠偏或人工耗时。reportedDuplicates、reportedMisses 仅为收到反馈的任务数，未反馈不证明未发生。缺失数据不得按零计算。使用 longestDependencyMs 查看单个分支最长前置等待，waitMs 是实例排队总量，两者不可相加。missed 是遗漏指令数，feedback=miss 指复核漏检。核对 missed、rework、dispatchConflicts，不能将冲突计作已证实的重复派工。'
 export function prepareTrial(s, o, plan, roles, links, ids, changes) {
@@ -372,11 +364,34 @@ export function prepareTrial(s, o, plan, roles, links, ids, changes) {
     rollback: a.rollback,
   }
 }
+// The same eligibility check applies to intake hints and actual dispatch.
+export function applicableTrial(s, o, p, job) {
+  const t = currentTrial(o, p)
+  if (!t || !stableScope(job)) return
+  if (t.state === 'adopted') {
+    const { baseline, results } = observations(s, o, t)
+    if (evaluateTrial(t, baseline, results).block) return
+  }
+  let j = job
+  if (!j.contextKey) {
+    j = {
+      ...intakeJob(s, o, p, job.goal),
+      harness: projectHarness(p.directory, job.goal),
+      snapshot: o.roles,
+    }
+    j.trialContext = trialContext(j)
+  }
+  if (!stableScope(j)) return
+  if (!t.baseline.length) return j.goal === p.goal ? t : undefined
+  const baseline = s.jobs.filter((x) => t.baseline.includes(x.id) && eligible(o, p, x) && x.ended)
+  if (trialMatches(baseline, j).length) return t
+}
+
 // Reserve atomically with the actual start. Failed and interrupted attempts count toward the cap.
 export function startTrial(s, j) {
   const o = s.orgs.find((x) => x.id === j.org),
     p = s.projects.find((x) => x.id === j.project),
-    t = currentTrial(o, p)
+    t = applicableTrial(s, o, p, j)
   if (!t || j.resumeOf || j.restart || j.deliveryTrial || !eligible(o, p, j) || j.review === t.lead) return
   const team = t.mode !== 'direct'
   if (
@@ -388,13 +403,6 @@ export function startTrial(s, j) {
   )
     return
   const lead = o.roles.find((x) => x.id === t.lead)
-  // With no history a pilot can still collect evidence on the default goal.
-  // Once a baseline exists, the default goal cannot bypass the same checks.
-  if (!stableScope(j)) return
-  if (t.baseline.length) {
-    const baseline = s.jobs.filter((x) => t.baseline.includes(x.id) && eligible(o, p, x) && x.ended)
-    if (!trialMatches(baseline, j).length) return
-  } else if (j.goal !== p.goal) return
   if (!j.assignment) {
     const root = o.roles.find((r) => !r.parent)
     j.assignment = {

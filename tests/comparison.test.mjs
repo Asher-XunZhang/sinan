@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { comparable, similar } from '../plugins/codex-council/lib/comparable.mjs'
 import { projectHarness } from '../plugins/codex-council/lib/project-harness.mjs'
+import { evaluateTrial } from '../plugins/codex-council/lib/trial-evaluation.mjs'
 import {
   observations,
   trialContext,
@@ -40,7 +41,7 @@ function fixture(t) {
       snapshot: [{ id: 'worker' }],
       cooperation: { verified: true, rework: false, seconds: 10 },
       steps: [
-        { phase: 'work', tokens: 100 },
+        { phase: 'work', tokens: id === 'new' ? 80 : 100 },
         { phase: 'review', tokens: 25 },
       ],
       created: 1,
@@ -63,7 +64,7 @@ function fixture(t) {
       assert.throws(verify, /基线/)
     }
   }
-  return { configure, job, check }
+  return { configure, job, check, o, p, trial }
 }
 
 test('similar wording cannot qualify a larger job or a changed order for adoption', (t) => {
@@ -74,10 +75,66 @@ test('similar wording cannot qualify a larger job or a changed order for adoptio
   assert.deepEqual(similar([a], job('new', extra)), [a])
   check(a, job('new', alias), false)
   check(a, { ...job('new', goal), dialogue: [{ kind: 'order', text: '追加回填旧数据' }] }, false)
+  check(a, { ...job('new', goal), files: [{ name: '历史数据.csv' }] }, false)
   assert.equal(
     comparable([job('past', '更新 1 个账户的账单导出')], job('new', '更新 100 个账户的账单导出')).length,
     0,
   )
+})
+
+test('each workload must stand on its own, regardless of count and savings elsewhere', () => {
+  const row = { status: 'done', verified: true, tokens: 100, seconds: 10, rework: false }
+  const baseline = [
+    { ...row, job: 'a' },
+    { ...row, job: 'b' },
+    { ...row, job: 'c', tokens: 200 },
+  ]
+  const results = [
+    { ...row, job: 'x', matches: ['a', 'c'], tokens: 50 },
+    { ...row, job: 'y', matches: ['a', 'c'], tokens: 70 },
+    { ...row, job: 'z', matches: ['b'], tokens: 90 },
+  ]
+  const read = () => evaluateTrial({ state: 'testing', limit: 3 }, baseline, results)
+  assert.equal(read().block, undefined)
+  const [first, second] = read().cases
+  assert.deepEqual(first.original, { count: 2, firstPass: 2, seconds: 10, tokens: 150 })
+  assert.deepEqual(first.candidate, { count: 2, firstPass: 2, seconds: 10, tokens: 60 })
+  assert.equal(second.original.count, 1)
+  results[2].rework = true
+  assert.match(read().block, /首次通过率下降/)
+  results[2].rework = false
+  results[2].tokens = 101
+  assert.match(read().block, /用量增加/)
+  results[2].seconds = 8
+  assert.equal(read().cases[1].outcome, 'tradeoff')
+  baseline[2].tokens = undefined
+  assert.match(read().block, /基线/)
+})
+
+test('adoption counts coordination, retries and verification once, with no fallback on missing receipts', (t) => {
+  const { job, o, p, trial } = fixture(t)
+  const a = job('past', goal),
+    b = job('new', goal)
+  const state = { projects: [p], jobs: [a, b] }
+  const verify = () => verifyAdoption(state, o, trial)
+  const usage = () => observations(state, o, trial).results[0].tokens
+  assert.equal(usage(), 105)
+  const dispatch = { phase: 'dispatch', tokens: 10, threadId: 'x', turnId: 'y' }
+  b.steps.push(dispatch, { ...dispatch })
+  b.meetings = [{ status: 'confirmed', lines: [{ tokens: 10 }] }]
+  assert.equal(usage(), 125)
+  assert.throws(verify, /均未改善/)
+  b.steps.push({ phase: 'work', tokens: 20, attempt: 2 })
+  assert.equal(usage(), 145)
+  assert.throws(verify, /用量增加/)
+  b.cooperation.tokens = 5
+  delete b.steps[1].tokens
+  assert.equal(usage(), undefined)
+  assert.throws(verify, /不完整/)
+  b.steps = []
+  b.meetings = []
+  assert.equal(usage(), undefined)
+  assert.throws(verify, /不完整/)
 })
 
 test('declared whole-goal variants match only in the same frozen project contract', (t) => {
