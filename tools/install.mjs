@@ -74,7 +74,7 @@ try {
     // Let Codex install a separate build without stopping the active session.
     if (
       process.platform !== 'win32' ||
-      !/failed to back up plugin cache entry/i.test(error.stderr) ||
+      !/failed to (?:back up|detach) plugin cache entry/i.test(error.stderr) ||
       !/os error (5|32|33)\b/i.test(error.stderr)
     )
       throw error
