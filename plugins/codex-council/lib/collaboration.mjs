@@ -1,4 +1,4 @@
-import { comparable } from './comparable.mjs'
+import { comparable, similar } from './comparable.mjs'
 export { comparable }
 import { createHash } from 'node:crypto'
 import { requiredChecks } from './harness.mjs'
@@ -249,7 +249,7 @@ export function alternatives(samples) {
 export function advice(s, o, j, role, phase, subject) {
   const checking = phase === 'review'
   if (phase === 'work') {
-    const recent = comparable(s.jobs, j)
+    const recent = similar(s.jobs, j)
     const last = recent.find(
       (x) => x.routingFeedback && x.cooperation.delivered.some((d) => d.worker === role.id),
     )

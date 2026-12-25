@@ -2,7 +2,7 @@
 
 从 [GitHub Releases](https://github.com/Asher-XunZhang/sinan/releases/latest) 下载对应系统的压缩包并完整解压。Apple 芯片的 Mac 选 `macOS-arm64`，将「司南.app」放进「应用程序」。Windows 64 位电脑选 `Windows-x64`，保留整个目录，运行「司南.exe」。首次打开后在「司南设置 → Agent 接入」检查本机命令和登录状态。
 
-0.10.0 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。系统可能限制打开应用。也可以按下文从源码构建。
+0.10.0 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名。系统可能限制打开应用。也可以按下文从源码构建。
 
 ## 先选用哪份数据
 
@@ -31,6 +31,8 @@ Codex 通过官方页面登录，退出会影响共享账号的本机客户端�
 主窗口与悬浮窗共用当前对话和草稿。用 `⌘1` 和 `⌘2` 切换，Windows 用 `Ctrl`。悬浮窗可缩为快捷输入框或迷你窗口。菜单栏或托盘提供当前组织的待决策数、执行数和最近对话。关闭窗口会隐藏到后台，退出客户端也会保留司南服务，避免中止正在执行的工作。
 
 ### 移动迷你窗口
+
+Windows 上按住折叠罗盘时，指针不动，图标就留在原位。移动达到 4 个屏幕逻辑像素后开始拖动。拖动时按 Esc 可回到原位。
 
 按住罗盘拖动，靠近屏幕工作区四边松手即可吸附。移开指针后罗盘收成弧形侧签，悬停恢复罗盘，点按展开输入框。把侧签拖回屏幕中间就能解除吸附。聚焦罗盘后可按 Shift 加方向键贴边，按回车展开。客户端单独保存窗口位置，重开后按当前屏幕的可用范围恢复。
 
@@ -66,6 +68,12 @@ Codex 通过官方页面登录，退出会影响共享账号的本机客户端�
 参考 [Apple 设置](https://developer.apple.com/design/human-interface-guidelines/settings)，账号和安装状态放在同一个入口，岗位编辑只选择 Agent 和它支持的模型选项。参考 [Apple 面板](https://developer.apple.com/design/human-interface-guidelines/panels)和 [Electron 自定义标题栏](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar)，Mac 主窗口保留系统按钮和拖动区域，导航与标题栏合并。悬浮窗把收件人、附件和发送放在一行，菜单栏按待确认、执行中和最近对话分组。打包测试检查窄窗口、草稿、收件人、授权移除和菜单面板里的待决策跳转。
 
 折叠悬浮窗松手时以透明窗口的外沿判断是否贴边。默认缩放下窗口宽 128 点，磁针圆盘宽 60 点。这样窗口被菜单栏挡住时，剩余的透明留白也能触发吸附。采用 [Apple 窗口指南](https://developer.apple.com/design/human-interface-guidelines/windows)的窗口操作习惯，拖动时保留自由移动，释放时才贴边。位置测试覆盖多种缩放和屏幕原点，桌面测试模拟拖到上沿再移开。
+
+## 在 Windows 上检查折叠罗盘
+
+在仓库根目录安装开发依赖后，运行 `node desktop/test-mini-windows.mjs "解压目录\司南.exe"`。测试使用独立的临时组织和窗口配置，在应用内模拟指针事件，核对真实窗口的位置、大小、贴边和展开状态。另可用鼠标按住罗盘再拖动，中途停住，松手后检查是否仍在原位。
+
+[Windows 窗口变化也可能引发鼠标移动消息](https://devblogs.microsoft.com/oldnewthing/20031001-00/?p=42343)。司南通过 [Electron 的屏幕指针接口](https://www.electronjs.org/docs/latest/api/screen#screengetcursorscreenpoint)核对实际位置，并在拖动中固定窗口尺寸，避免系统缩放取整累积误差。
 
 ## 在 macOS 上构建与检查
 

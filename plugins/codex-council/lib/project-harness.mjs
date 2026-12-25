@@ -5,7 +5,7 @@ import { dimensions } from './acceptance.mjs'
 
 // An optional repository contract is data. It can only add obligations.
 // Freeze it before any implementation, including before a role opens a thread.
-export function projectHarness(directory) {
+export function projectHarness(directory, goal) {
   if (!directory) return
   const path = join(directory, 'sinan.harness.json')
   let fd
@@ -20,7 +20,7 @@ export function projectHarness(directory) {
     const doc = JSON.parse(data)
     if (
       doc.version !== 1 ||
-      Object.keys(doc).some((k) => !['version', 'checks', 'capabilities'].includes(k)) ||
+      Object.keys(doc).some((k) => !['version', 'checks', 'capabilities', 'comparisonCases'].includes(k)) ||
       !doc.checks ||
       typeof doc.checks !== 'object' ||
       !Object.keys(doc.checks).length
@@ -59,9 +59,44 @@ export function projectHarness(directory) {
       )
         throw Error()
     }
+    // Retain just the selected case, never other tasks' wording. The digest
+    // pins the declarations along with all mandatory checks.
+    let comparisonCase
+    if (doc.comparisonCases !== undefined) {
+      if (!Array.isArray(doc.comparisonCases)) throw Error()
+      const ids = new Set(),
+        goals = new Set()
+      for (const row of doc.comparisonCases) {
+        if (
+          !row ||
+          Object.keys(row).some((k) => !['id', 'goals'].includes(k)) ||
+          typeof row.id !== 'string' ||
+          !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(row.id) ||
+          ids.has(row.id) ||
+          !Array.isArray(row.goals) ||
+          row.goals.length < 2
+        )
+          throw Error()
+        ids.add(row.id)
+        for (const text of row.goals) {
+          if (
+            typeof text !== 'string' ||
+            !text ||
+            text.length > 4000 ||
+            text.trim() !== text ||
+            text.includes('\0') ||
+            goals.has(text)
+          )
+            throw Error()
+          goals.add(text)
+          if (goal === text) comparisonCase = row.id
+        }
+      }
+    }
     return {
       digest: createHash('sha256').update(data).digest('hex'),
       checks: doc.checks,
+      ...(comparisonCase && { comparisonCase }),
       ...(c && { capabilities: c }),
     }
   } catch (e) {

@@ -35,7 +35,7 @@ export function MiniCompass({ desktop, edge, online, count, running, topic }) {
     return () => clearTimeout(timer)
   }, [dock, hover])
   function cancel() {
-    if (pointer.current?.moved) desktop.moveMini({ phase: 'cancel' })
+    if (pointer.current?.moved || pointer.current?.native) desktop.moveMini({ phase: 'cancel' })
     pointer.current = null
     setMoving(false)
   }
@@ -43,17 +43,31 @@ export function MiniCompass({ desktop, edge, online, count, running, topic }) {
     button.current.focus({ preventScroll: true })
     focus(false)
     window.addEventListener('blur', cancel)
-    return () => window.removeEventListener('blur', cancel)
+    const off =
+      desktop.nativeMiniMouse &&
+      desktop.onCommand((cmd) => {
+        if (cmd.miniDragging && pointer.current?.native) {
+          setMoving(true)
+          setSlim(false)
+        }
+      })
+    return () => {
+      window.removeEventListener('blur', cancel)
+      if (off) off()
+    }
   }, [])
   function down(e) {
     if (e.button !== 0 || !e.isPrimary) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    swallow.current = false
-    pointer.current = { id: e.pointerId, x: e.screenX, y: e.screenY }
+    const native = desktop.nativeMiniMouse && e.pointerType === 'mouse'
+    swallow.current = !!native
+    pointer.current = { id: e.pointerId, x: e.screenX, y: e.screenY, native }
+    if (native) desktop.moveMini({ phase: 'press' })
   }
   function move(e) {
     const start = pointer.current
     if (!start || start.id !== e.pointerId) return
+    if (start.native) return desktop.moveMini({ phase: 'move' })
     if (!start.moved) {
       if (Math.hypot(e.screenX - start.x, e.screenY - start.y) < 4) return
       swallow.current = start.moved = true
@@ -65,7 +79,7 @@ export function MiniCompass({ desktop, edge, online, count, running, topic }) {
   }
   function up(e) {
     if (pointer.current?.id !== e.pointerId) return
-    if (pointer.current.moved) {
+    if (pointer.current.native || pointer.current.moved) {
       desktop.moveMini({ phase: 'drop', x: e.screenX, y: e.screenY })
       setMoving(false)
       // A captured pointer might have left before the native window caught up.

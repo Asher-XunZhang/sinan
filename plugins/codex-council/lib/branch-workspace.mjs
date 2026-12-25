@@ -117,7 +117,7 @@ export function captureReviewBase(project, names) {
     const tests = []
     let remaining = 12000
     for (const name of names) {
-      const row = before.get(name)
+      const row = before.get(join(name))
       if (!row || row.data.length > remaining || row.data.includes(0)) continue
       tests.push({ path: name, sha256: row.digest, text: row.data.toString('utf8') })
       remaining -= row.data.length
@@ -135,7 +135,11 @@ export function captureReviewBase(project, names) {
       } catch {
         // Unavailable comparison is distinct from an unchanged directory.
       }
-      return { tests, changed: changed?.slice(0, 32), count: changed?.length }
+      return {
+        tests,
+        changed: changed?.slice(0, 32).map((path) => path.split(sep).join('/')),
+        count: changed?.length,
+      }
     }
   } catch {
     // Oversized or unsafe directories keep the ordinary review path.
@@ -218,6 +222,7 @@ export function forkWorkspace(project, home) {
     // to an unoccupied name if a later path fails.
     const backups = [],
       created = [],
+      published = [],
       folders = []
     try {
       for (const [path, file, original] of added) {
@@ -252,6 +257,9 @@ export function forkWorkspace(project, home) {
           created.push([full, identity(fstatSync(fd))])
           writeFileSync(fd, file.data)
           if (original) chmodSync(full, original.mode)
+          // Windows may report a different mode from the POSIX creation mask.
+          // Sign the actual published file while we still own its handle.
+          published.push({ path, digest: file.digest, mode: fstatSync(fd).mode & 0o777 })
         } finally {
           closeSync(fd)
         }
@@ -263,11 +271,7 @@ export function forkWorkspace(project, home) {
           rmdirSync(folder)
         } catch {}
       }
-      return added.map(([path, file, original]) => ({
-        path,
-        digest: file.digest,
-        mode: original?.mode ?? file.mode & 0o755 & ~process.umask(),
-      }))
+      return published
     } catch (e) {
       for (const [file, id] of created.reverse()) {
         try {

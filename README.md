@@ -87,7 +87,7 @@ https://github.com/user-attachments/assets/559a29f9-9be1-469c-ae0a-96830a829250
 
 桌面版默认沿用插件的本机服务、组织和任务。升级前请等任务结束。若仍在使用只支持 Codex 的旧后台，请先查看[服务切换与独立试用](docs/desktop.md#先选用哪份数据)。
 
-> Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名，尚未在 Windows 真机上验收。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.10.0/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
+> Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.10.0/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
 
 ### Codex 插件
 

@@ -3183,15 +3183,28 @@ test('a file gate is checked again at claim and rejects empty files, deleted fil
   h.update((s) => finish(s, id, 'done'))
   const attach = (artifact) => h.act({ type: 'run', id: p, after: id, artifact })
   assert.throws(() => attach('../other'))
-  const child = attach('data.txt'),
-    path = join(h.dir, 'data.txt')
+  const folder = join(h.dir, 'deliverable')
+  mkdirSync(folder)
+  const child = attach('deliverable/data.txt'),
+    path = join(folder, 'data.txt')
   assert.equal(nextJob(h.state()), undefined)
   writeFileSync(path, '')
   assert.equal(nextJob(h.state()), undefined)
   writeFileSync(path, 'verified')
   assert.equal(nextJob(h.state()), child)
   rmSync(path)
-  symlinkSync(join(h.dir, 'council.sqlite'), path)
+  try {
+    symlinkSync(join(h.dir, 'council.sqlite'), path)
+  } catch (e) {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e
+    // File symlinks require an extra Windows privilege. A junction must
+    // also fail the gate even when its target is a nonempty regular file.
+    const other = join(h.dir, 'other')
+    mkdirSync(other)
+    writeFileSync(join(other, 'data.txt'), 'substituted')
+    rmSync(folder, { recursive: true })
+    symlinkSync(other, folder, 'junction')
+  }
   assert.throws(() => h.update((s) => claim(s, child)), /交付/)
   h.act({ type: 'cancel', id: child })
   assert.equal(nextJob(h.state()), undefined)
@@ -4366,6 +4379,71 @@ test('voted trial is scoped, bounded, separately signed, reusable after restart 
   assert.equal(h.state().jobs.find((x) => x.id === id).deliveryTrial.id, trial.id)
 })
 import { applyPlan } from '../plugins/codex-council/lib/governance.mjs'
+test('trial dispatch and comparison use the same frozen scope across restart and later orders', (t) => {
+  const h = harness(t)
+  const goal = '修复账单导出中重复订单被重复计费的问题'
+  const alias = '导出对账单时，订单号相同的记录只算一笔'
+  const broader = goal + '，并迁移全部历史账目'
+  const contract = join(h.dir, 'sinan.harness.json')
+  const configure = (entry) =>
+    writeFileSync(
+      contract,
+      JSON.stringify({
+        version: 1,
+        checks: { entry },
+        comparisonCases: [{ id: 'billing', goals: [goal, alias] }],
+      }),
+    )
+  configure('同一编号只计一次')
+  // Even the project default must match the trial's actual baseline.
+  const p = h.project({ owner: 'auto', review: 'adaptive', goal: broader })
+  function complete(text) {
+    const id = h.act({ type: 'run', id: p, goal: text })
+    h.update((s) => {
+      const j = claim(s, id)
+      startTrial(s, j)
+      j.started -= 1000
+      j.steps.push({
+        actor: s.orgs[0].roles[4].id,
+        phase: 'work',
+        status: 'done',
+        summary: 'ok',
+        at: Date.now(),
+        tokens: 100,
+      })
+      finish(s, id, 'done')
+      Object.assign(j.cooperation, { verified: true, tokens: 100 })
+    })
+    return h.state().jobs.find((j) => j.id === id)
+  }
+  const baseline = [complete(goal).id, complete('完全不同的交付').id]
+  const o = h.org()
+  const plan = prepare(h.state(), o, proposedTrial(o, p, { baseline }), models)
+  h.update((s) => applyPlan(s, s.orgs[0], { id: 'decision', org: o.id, revision: o.rev, plan }))
+  assert.equal(complete(broader).deliveryTrial, undefined)
+  configure('必须核对更改过的汇率')
+  assert.equal(complete(alias).deliveryTrial, undefined)
+  assert.equal(h.org().deliveryTrials[0].used, 0)
+  configure('同一编号只计一次')
+  const job = complete(alias)
+  assert.equal(job.deliveryTrial.id, h.org().deliveryTrials[0].id)
+  h.reset()
+  const evidence = () => trialEvidence(h.state(), h.org())[0]
+  assert.equal(evidence().adoptionBlock, undefined)
+  assert.deepEqual(evidence().results[0].matches, [baseline[0]])
+  assert.equal(evidence().excludedBaselines, 1)
+  assert.equal(evidence().comparison[0].measured, 1)
+  h.update((s) => {
+    s.jobs.find((j) => j.id === baseline[0]).routingFeedback = { kind: 'miss' }
+  })
+  assert.match(evidence().adoptionBlock, /基线/)
+  h.update((s) => {
+    delete s.jobs.find((j) => j.id === baseline[0]).routingFeedback
+    s.jobs.find((j) => j.id === job.id).dialogue = [{ id: 'order', kind: 'order', text: '追加历史迁移' }]
+  })
+  assert.match(evidence().adoptionBlock, /基线/)
+  assert.equal(evidence().comparison[1].measured, 0)
+})
 test('scope changes, missing evidence and late negative feedback prevent adopting stale trials', (t) => {
   const h = harness(t),
     [, , , , fe, , pm] = h.org().roles
@@ -4979,7 +5057,8 @@ test('explicit parallel chains replan a single lead before any writes and verify
       if (spec.phase === 'dispatch') {
         if (spec.role.id === chief.id) {
           assert.equal(workers, 0)
-          if (++plans === 1) return { ...split({ ...tech, task: 'obsolete-entry.js' }), reason: '只派一个团队' }
+          if (++plans === 1)
+            return { ...split({ ...tech, task: 'obsolete-entry.js' }), reason: '只派一个团队' }
           assert.match(spec.prompt, /只覆盖一条实施指挥链/)
           return {
             ...split(
@@ -5077,7 +5156,10 @@ test('review baseline excludes traversal, absolute paths, links and oversized te
   symlinkSync(h.dir, join(root, 'tests'), 'junction')
   linkSync(join(h.dir, 'test_secret.py'), join(root, 'test_link.py'))
   writeFileSync(join(root, 'test_big.py'), 'a'.repeat(262145))
-  assert.deepEqual(testNames('../tests/test_one.py /test_other.py X:/tests/test_path.py .tmp/test_dir.py'), [])
+  assert.deepEqual(
+    testNames('../tests/test_one.py /test_other.py X:/tests/test_path.py .tmp/test_dir.py'),
+    [],
+  )
   const goal = 'tests/test_secret.py, test_link.py, test_big.py'
   assert.deepEqual(acceptanceSource(root, goal).baseline, {})
 })

@@ -16,9 +16,12 @@ import { assess } from '../plugins/codex-council/lib/governance.mjs'
 import { pack } from '../plugins/codex-council/lib/portable.mjs'
 
 const models = [{ name: 'test', levels: ['medium'] }]
-const root = (t) => {
+const root = (t, close) => {
   const path = realpathSync(mkdtempSync(join(tmpdir(), 'sinan-editions-')))
-  t.after(() => rmSync(path, { recursive: true, force: true }))
+  t.after(() => {
+    close?.()
+    rmSync(path, { recursive: true, force: true })
+  })
   return path
 }
 function setup(s = seed(models)) {
@@ -105,9 +108,9 @@ function setup(s = seed(models)) {
   return { s, o, r, b, skill, task, delivery, act }
 }
 test('claims, late replicas and SQLite recovery keep role v3 and local v2, new claims use v4', async (t) => {
-  const path = root(t)
-  let db = openStore(path, models)
-  t.after(() => db.close())
+  let db
+  const path = root(t, () => db?.close())
+  db = openStore(path, models)
   const { id, actor, project } = db.update((s) => {
     const { o, r, b } = setup(s)
     const act = (a) => change(s, { org: o.id, rev: o.rev, ...a }, models)

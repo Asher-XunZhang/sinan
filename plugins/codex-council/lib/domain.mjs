@@ -1117,7 +1117,7 @@ export function claim(s, id) {
         .filter((g) => g.instruction && (!g.project || g.project === j.project))
         .map(({ project, role, phase, instruction }) => ({ project, role, phase, instruction }))
     }
-    j.harness = projectHarness(j.directory)
+    j.harness = projectHarness(j.directory, j.goal)
     pinCapabilities(o, j, origin)
     if (j.restart?.steps.length && origin?.harness?.digest !== j.harness?.digest)
       j.harness = { error: '项目验收约定已变化，不能复用原验收记录。请从头执行。' }

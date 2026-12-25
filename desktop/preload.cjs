@@ -26,6 +26,7 @@ if (process.argv.includes('--sinan-panel')) {
   }
   contextBridge.exposeInMainWorld('sinanDesktop', {
     mac: process.platform === 'darwin',
+    nativeMiniMouse: process.platform === 'win32',
     mode: (mode) => ipcRenderer.send('sinan:mode', mode),
     moveMini: (event) => ipcRenderer.send('sinan:mini', event),
     passThrough: (pass) => ipcRenderer.send('sinan:pass', pass),

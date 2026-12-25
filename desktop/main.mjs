@@ -63,6 +63,11 @@ function placeMini(point, edge, area, save = false) {
 }
 function moveMini(p) {
   if (mode !== 'mini' || !mini) return
+  if (process.platform === 'win32' && p?.phase === 'press') {
+    overlay.setIgnoreMouseEvents(false)
+    drag = { origin: screen.getCursorScreenPoint() }
+    return
+  }
   if (p?.phase === 'dock' && sides.includes(p.edge)) {
     drag = null
     placeMini(mini, p.edge, screen.getDisplayNearestPoint(mini).workArea, true)
@@ -72,6 +77,26 @@ function moveMini(p) {
     drag = null
     placeMini(mini, mini.edge, screen.getDisplayNearestPoint(mini).workArea)
     return
+  }
+  // Moving the transparent Windows host can produce more pointer moves.
+  // Sample the cursor independently, in the window's display-independent units.
+  if (drag?.origin && (p?.phase === 'move' || p?.phase === 'drop')) {
+    const cursor = screen.getCursorScreenPoint()
+    const { origin, last } = drag
+    if (!last) {
+      if (Math.hypot(cursor.x - origin.x, cursor.y - origin.y) < 4) {
+        if (p.phase === 'drop') {
+          drag = null
+          command({ mode: 'float' })
+        }
+        return
+      }
+      drag.dx = mini.edge ? 0 : mini.x - origin.x
+      drag.dy = mini.edge ? 0 : mini.y - origin.y
+      view.webContents.send('sinan:command', { miniDragging: true })
+    } else if (p.phase === 'move' && last.x === cursor.x && last.y === cursor.y) return
+    drag.last = cursor
+    p = { phase: p.phase, ...cursor }
   }
   if (!validPoint(p)) return
   if (p.phase === 'start') {
@@ -84,7 +109,11 @@ function moveMini(p) {
   const zoom = view.webContents.getZoomFactor()
   if (p.phase === 'move') {
     const half = Math.round(64 * zoom)
-    overlay.setPosition(point.x - half, point.y - half)
+    if (drag.origin) {
+      // setPosition reuses rounded bounds, which can grow by a DIP at fractional scales.
+      const size = Math.ceil(128 * zoom)
+      overlay.setBounds({ x: point.x - half, y: point.y - half, width: size, height: size })
+    } else overlay.setPosition(point.x - half, point.y - half)
   } else if (p.phase === 'drop') {
     drag = null
     const area = screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea

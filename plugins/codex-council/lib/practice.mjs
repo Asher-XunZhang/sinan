@@ -1,7 +1,8 @@
 import { capability, originOf, conflictFor, deferChange } from './capabilities.mjs'
 import { scoreTransfer, transferred } from './transfer.mjs'
 import { intervals } from './timeline.mjs'
-import { comparable, lostOrders } from './collaboration.mjs'
+import { lostOrders } from './collaboration.mjs'
+import { similar } from './comparable.mjs'
 import { personal } from './methodology.mjs'
 import { tokenReview, actions, stageUsage, preferEfficient } from './efficiency.mjs'
 import { uid } from './templates.mjs'
@@ -51,7 +52,7 @@ export function dispatchMemory(s, o, r, j) {
   // finish() discards the role snapshot. Use the matching book edition;
   // a legacy decision can only be replayed under its original roster revision.
   const history = new Set(bookFor(o, r)?.history.map((row) => row.job))
-  const matches = new Set(comparable(s.jobs, j))
+  const matches = new Set(similar(s.jobs, j))
   const past = s.jobs
     .filter(
       (x) =>

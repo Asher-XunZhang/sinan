@@ -31,7 +31,7 @@ function Measurements({ title, items = [], stats }) {
           {x.longestDependencyMs > 0
             ? ' · 最长前置等待 ' + Math.round(x.longestDependencyMs / 1000) + ' 秒'
             : ''}
-          {x.matches && !x.matches.length ? ' · 暂无可比基线' : ''}
+          {x.matches && !x.matches.length ? ' · 暂无可比基线，未计入对照统计' : ''}
           {x.dispatchConflicts ? ' · ' + x.dispatchConflicts + ' 次协调冲突' : ''}
         </p>
       ))}
@@ -71,6 +71,9 @@ export function Trial({ trial: t, roles, stop }) {
       {t.adoptionBlock && <p>暂缓采纳 · {t.adoptionBlock}</p>}
       {stop && (
         <>
+          {!!t.excludedBaselines && (
+            <small>有 {t.excludedBaselines} 项历史任务未匹配本次试验，未计入对照统计。</small>
+          )}
           <Measurements title="原分工" items={t.baselineMetrics} stats={t.comparison?.[0]} />
           <Measurements title="本次分工" items={t.results} stats={t.comparison?.[1]} />
           <small>仅统计已记录的指令、用量和问题反馈。未反馈不代表没有问题。重叠等待不可相加。</small>

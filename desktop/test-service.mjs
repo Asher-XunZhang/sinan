@@ -32,12 +32,20 @@ try {
   const port = await launch()
   writeFileSync(join(dir, 'busy'), '')
   const start = () => launch(port)
-  await assert.rejects(switchService(port, start), /等待任务/)
+  const mac = process.platform === 'darwin'
+  await assert.rejects(switchService(port, start), mac ? /等待任务/ : /原安装方式/)
   assert.equal(servers.length, 1)
   rmSync(join(dir, 'busy'))
-  await switchService(port, start)
-  assert.equal(servers.length, 2)
-  console.log('Only the idle verified test service switched')
+  if (mac) {
+    await switchService(port, start)
+    assert.equal(servers.length, 2)
+    console.log('Only the idle verified test service switched')
+  } else {
+    await assert.rejects(switchService(port, start), /原安装方式/)
+    assert.equal(servers.length, 1)
+    assert.equal(servers[0].exitCode, null)
+    console.log('The macOS-only handover preserved the original service while busy and idle')
+  }
 } finally {
   for (const child of servers)
     if (child.exitCode === null && child.signalCode === null) {

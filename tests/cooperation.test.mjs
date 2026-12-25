@@ -31,7 +31,9 @@ function previous(n, worker = 'c', tokens = 100, seconds = 10) {
   const j = {
     ...next,
     id: 'job' + n,
-    goal: '核算账单去重后的实际收款 ' + n,
+    // Distinct jobs repeat the same input. Varying the work itself no
+    // longer establishes which configuration was more efficient.
+    goal: next.goal,
     kind: 'work',
     status: 'done',
     started: n * 100000,

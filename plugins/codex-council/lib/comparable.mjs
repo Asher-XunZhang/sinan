@@ -13,9 +13,40 @@ function terms(goal) {
   )
 }
 
-export function comparable(jobs, j) {
+// A later order may change the scope without changing the original goal.
+export function stableScope(j) {
+  return (
+    !!j.goal &&
+    !j.harness?.error &&
+    !j.directive &&
+    !j.resumeOf &&
+    !j.restart &&
+    !j.addedTo &&
+    !j.replaces &&
+    !(j.direction && !j.direction.opening) &&
+    !j.dialogue?.some((m) => m.kind === 'order' && !m.relay && !m.issuer && !m.notice && !m.parentMessage)
+  )
+}
+
+function sameScope(x, j) {
+  if (!stableScope(x) || !stableScope(j) || x.harness?.digest !== j.harness?.digest) return false
+  return (
+    x.goal === j.goal ||
+    !!(
+      j.harness?.digest &&
+      j.harness.comparisonCase &&
+      x.harness?.comparisonCase === j.harness.comparisonCase
+    )
+  )
+}
+
+// Similarity can retrieve a past lesson. Only the stricter path may rank a
+// plan, relax a review, start an experiment or count a baseline.
+export const comparable = (jobs, j) => history(jobs, j, false)
+export const similar = (jobs, j) => history(jobs, j, true)
+function history(jobs, j, recall) {
   if (!j.contextKey) return []
-  const goal = terms(j.goal)
+  const goal = recall && terms(j.goal)
   return jobs
     .filter((x) => {
       if (
@@ -27,6 +58,8 @@ export function comparable(jobs, j) {
         !['done', 'blocked'].includes(x.status)
       )
         return false
+      if (sameScope(x, j)) return true
+      if (!recall) return false
       if (x.goal === j.goal) return true
       const t = terms(x.goal)
       const intersection = [...t].filter((k) => goal.has(k)).length
