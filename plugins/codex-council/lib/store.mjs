@@ -21,6 +21,9 @@ export function openStore(home, models) {
         d.companyNameMigrated = true
       }
       for (const o of d.orgs) {
+        // Before project isolation limits could come from the model or the old
+        // editor default. Keep the original decisions and step receipts intact.
+        for (const role of o.roles) if (role.limitSource !== 'user') delete role.instanceLimit
         o.links ??= []
         if (!d.historySourcesMigrated && !o.sources) {
           const previous = d.jobs

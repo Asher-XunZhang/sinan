@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { supports } from './agents.mjs'
 import { check, item } from './domain.mjs'
 
-// Capacity belongs to the role. A lease covers one delivery, including its
+// Each execution has its own role pool. A lease covers a delivery and its
 // corrections. It never holds a model slot while waiting for an assessor.
-export const capacity = (role) => ([1, 2, 3, 4].includes(role.instanceLimit) ? role.instanceLimit : 2)
+export const capacity = (role) =>
+  Number.isSafeInteger(role.instanceLimit) && role.instanceLimit > 0 ? role.instanceLimit : Infinity
 export function instancePool(store) {
   const handles = new Map()
   function change(h, patch) {
@@ -63,9 +64,9 @@ export function instancePool(store) {
       org: j.org,
       actor: role.id,
       // A delivery keeps its lease while awaiting a reviewer. Two roles may
-      // review one another, so never wait for a nested delivery lease. All
-      // actual turns still share the same role and global limits in slots().
-      key: JSON.stringify([j.org, role.id, meta.reviewOf ? 'review' : 'delivery']),
+      // review one another, so never wait for a nested delivery lease.
+      // Both kinds of turns observe the user's per-project setting in slots().
+      key: JSON.stringify([j.org, j.id, role.id, meta.reviewOf ? 'review' : 'delivery']),
       waits: [],
       limit: capacity(role),
       controller,
@@ -95,7 +96,7 @@ export function instancePool(store) {
         ...(meta.reviewOf && { kind: 'review', reviewOf: meta.reviewOf, attempt: meta.attempt }),
         assignedBy: meta.assignedBy,
         route: meta.route,
-        limit: h.limit,
+        limit: Number.isFinite(h.limit) ? h.limit : 0,
         capacityWaits: [],
         created: Date.now(),
         status: 'queued',

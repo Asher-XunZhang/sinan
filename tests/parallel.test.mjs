@@ -302,3 +302,22 @@ test('a review fork can run beside private writers but cannot bypass an integrat
   ;(await write)()
   ;(await second)()
 })
+
+test('unlimited stages still bound overtaking of a queued integrated reader', async () => {
+  const take = slots()
+  const signal = AbortSignal.timeout(2000)
+  const release = await take('j', 'first', true, signal, 'branch')
+  const read = take('j', 'review', false, signal)
+  for (let n = 0; n < 3; n++) {
+    const finish = await take('j', 'branch-' + n, true, signal, 'branch')
+    finish()
+  }
+  let reason
+  const last = take('j', 'last', true, signal, 'branch', (r) => {
+    reason = r
+  })
+  assert.equal(reason, 'directory')
+  release()
+  ;(await read)()
+  ;(await last)()
+})

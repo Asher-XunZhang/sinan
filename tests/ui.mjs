@@ -1,3 +1,4 @@
+import { materialBrowser } from './material-browser.mjs'
 import { graphLayout } from './graph-layout.mjs'
 import { checkPreparation } from './preparation.mjs'
 import { officeReports } from './office-reports.mjs'
@@ -260,9 +261,7 @@ try {
   await btn('取消执行').click()
   await btn('司南设置').click()
   await btn('保存的资料').click()
-  await page.locator('.pref-line').getByText('删除', { exact: true }).first().click()
-  await btn('确认删除').click()
-  await page.getByText('共 0 项').waitFor()
+  await materialBrowser({ page, home, output })
   await btn('关闭').click()
   await btn('组织架构').click()
   assert.equal(await btn('交给 CEO').count(), 0)
@@ -453,10 +452,23 @@ try {
   await page.reload()
   await card('前端工程师').click()
   await btn('编辑角色').click()
+  const ceiling = page.getByRole('spinbutton', { name: /每个项目的同岗并发上限/ })
+  assert.equal(await ceiling.inputValue(), '')
+  await ceiling.fill('6')
   await page.getByLabel('角色名称').fill('前端工程师 02')
   await choose(page.getByLabel('推理档位'), 'low')
   await btn('保存').click()
   await card('前端工程师 02').waitFor()
+  await card('前端工程师 02').click({ button: 'right' })
+  await page.locator('.role-menu').getByText('编辑角色').click()
+  assert.equal(await ceiling.inputValue(), '6')
+  await ceiling.fill('')
+  await btn('保存').click()
+  await ceiling.waitFor({ state: 'hidden' })
+  assert.equal(
+    (await state()).orgs[0].roles.find((x) => x.title === '前端工程师 02').instanceLimit,
+    undefined,
+  )
   await btn('项目').click()
   await btn('接入项目').click()
   await page.getByLabel('项目名称').fill('验证目录')

@@ -61,6 +61,10 @@ export function scheduleEvidence(job, phase = 'work') {
     blocked: rows.filter((x) => x.status === 'blocked').length,
   }
 }
+// A request for simultaneous implementations is a lower bound for verification.
+// It never grants capacity or sets a ceiling for this role.
+export const requiresReplicas = (count) => Number.isSafeInteger(count) && count >= 2
+
 // Only the applied roster delta can identify the new role. A slot, a review or
 // two consecutive turns cannot prove simultaneous implementation.
 export function newRoleIssue(job) {

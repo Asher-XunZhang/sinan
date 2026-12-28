@@ -1,3 +1,4 @@
+import { markProof } from './continuity.mjs'
 import { capability, originOf, conflictFor, deferChange } from './capabilities.mjs'
 import { scoreTransfer, transferred } from './transfer.mjs'
 import { intervals } from './timeline.mjs'
@@ -969,6 +970,7 @@ export function learn(s, j) {
           if (list.length > 24) list.shift()
         }
         if (c.disabled || c.replacedBy) continue
+        markProof(j, step, c, reviews)
         row.method ??= c.id
         if (proposal.correction && !row.prevention?.includes(c.id)) (row.prevention ??= []).push(c.id)
         // Generating a method is not evidence of using it. Only a later task
@@ -991,6 +993,7 @@ export function learn(s, j) {
     if (c.scored.length > 120) c.scored.shift()
     if (grade === 'unconfirmed') continue
     if (grade === 'failed') {
+      delete c.proof
       c.bad++
       if (c.candidate) c.trialPasses = 0
       c.streak++

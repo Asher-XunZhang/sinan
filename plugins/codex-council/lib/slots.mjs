@@ -1,11 +1,9 @@
-// All turns consume capacity and own their actor. A ballot or a blind
-// criteria turn has no project workspace. Private writers may share a
-// cohort, but readers of the integrated project wait for publication.
-export function slots(limit = 4) {
+// One queue per execution. The optional cap applies only to that queue.
+export function slots(limit = Infinity) {
   const running = new Set(),
     queue = []
   // Automatic review gets a separate read-only session but still consumes
-  // a seat in the same role quota and the global model budget.
+  // a seat in the same optional in-task role quota.
   // A blind criteria check has no project access or shared thread. It may
   // overlap another actor, including a review by the same role, within quota.
   const separate = (a, b) =>
@@ -68,7 +66,7 @@ export function slots(limit = 4) {
       })
     }
   }
-  return (job, actor, write, signal, mode = 'project', wait, role = actor, roleLimit = 1) =>
+  return (job, actor, write, signal, mode = 'project', wait, role = actor, roleLimit = Infinity) =>
     new Promise((resolve, reject) => {
       signal.throwIfAborted()
       const r = {
@@ -81,7 +79,8 @@ export function slots(limit = 4) {
         resolve,
         mode,
         wait,
-        remaining: limit - 1,
+        // Fairness for an integrated reader is independent of stage capacity.
+        remaining: Math.min(3, limit - 1),
       }
       r.cancel = () => {
         queue.splice(queue.indexOf(r), 1)

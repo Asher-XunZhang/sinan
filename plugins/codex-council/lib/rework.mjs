@@ -18,7 +18,7 @@ export function issuesFor(job, actor, branch, attempt) {
       x.actor === actor ||
       x.advisory ||
       x.status !== 'blocked' ||
-      !x.returnForCorrection ||
+      (!x.returnForCorrection && x.blockedBy !== 'delivery') ||
       external(x) ||
       !(x.attempt < attempt) ||
       !steps.some(
@@ -45,6 +45,23 @@ export function issuesFor(job, actor, branch, attempt) {
   return issues
 }
 
+// A supervisor sees the same numbered evidence as the assignee. Progress
+// summaries omit findings and can end mid-record when clipped for display.
+export function recoveryEvidence(job, actor, branch, attempt) {
+  const findings = issuesFor(job, actor, branch, attempt + 1)
+  if (!findings.length) return
+  const steps = executionSteps(job).filter(
+    (x) => x.branch === branch && x.attempt <= attempt && !x.advisory,
+  )
+  const work = steps.findLast((x) => x.phase === 'work' && x.actor === actor && x.status === 'done')
+  return findings.map(({ id, reviewer, issue }) => {
+    const last = steps.findLast(
+      (x) => x.phase === 'review' && x.subject === actor && x.actor === reviewer && x.rechecks?.[id],
+    )
+    return { id, issue, lastFix: work?.prevention?.[id]?.how, lastCheck: last?.rechecks[id]?.verdict }
+  })
+}
+
 // Add fields only to the affected turns. The agent responds during the repair,
 // before the next reviewer runs. A later reflection is not a prerequisite.
 export function prepareRework(job, spec, meta, schema) {
@@ -69,6 +86,7 @@ export function prepareRework(job, spec, meta, schema) {
   const issues = issuesFor(job, actor, meta.branch, meta.attempt).filter(
     (x) => !review || x.reviewer === role.id,
   )
+  if (meta.acceptIssue) issues.push({ id: 'A1', issue: meta.acceptIssue })
   if (!issues.length) return
   const field = review ? 'rechecks' : 'prevention'
   const shape = review
@@ -87,7 +105,7 @@ export function prepareRework(job, spec, meta, schema) {
     JSON.stringify(issues.map(({ id, issue }) => ({ id, issue, 上次回应: work?.prevention?.[id] }))) +
     (review
       ? '按编号独立重跑每个反例，rechecks 逐条写明最新版本实测 proof。已修复填 fixed，原判断有误填 mistaken，未修复填 unresolved，无法确认填 unknown。复查已修正项，不能用执行人的自述代替复验。findings 只列新发现。'
-      : '在本次返工中逐项填写 prevention。kind 区分实现遗漏 defect、证据不足 evidence、不同意退回 disputed、未知 unknown。proof 写复现、处理和回归实测。确认遗漏时立刻总结本人下次可用的检查方法，when 写触发条件和遗漏原因，how 写如何避免，verify 写能发现同类遗漏的反例与预期，各限 160 字，不含项目私有信息、路径和答案。有争议或无法判断时说明依据，方法留空。')
+      : '先结合各轮反例定位共同原因。对允许变化和必须保持的条件，交叉构造此前未给出的组合，实测应通过和应拒绝的情形。将同类缺陷一并修复，不能只补列出的样例。说明改变了哪条规则及实测结果。在本次返工中逐项填写 prevention。kind 区分实现遗漏 defect、证据不足 evidence、不同意退回 disputed、未知 unknown。proof 写复现、处理和回归实测。确认遗漏时立刻总结本人下次可用的检查方法，when 写触发条件和遗漏原因，how 写如何避免，verify 写能发现同类遗漏的反例与预期，各限 160 字，不含项目私有信息、路径和答案。有争议或无法判断时说明依据，方法留空。')
   return { field, issues, work }
 }
 
@@ -145,6 +163,12 @@ export function recordRework(plan, result, phase, canRetry) {
 }
 
 export function returnedFindings(result) {
-  if (!result.returnForCorrection || external(result) || !Array.isArray(result.findings)) return
+  // The ordinary retry budget controls scheduling, not which counterexamples survive.
+  if (
+    (!result.returnForCorrection && result.blockedBy !== 'delivery') ||
+    external(result) ||
+    !Array.isArray(result.findings)
+  )
+    return
   return [...new Set(result.findings.map(trim).filter(Boolean))]
 }

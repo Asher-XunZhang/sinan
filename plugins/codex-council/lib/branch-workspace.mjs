@@ -204,7 +204,7 @@ export function forkWorkspace(project, home) {
     dispose()
     throw e
   }
-  function publish() {
+  function publish(restrictTo) {
     checkRoot(project)
     if (directory(cwd) !== key) throw Error('独立目录已变化，未合入并行交付。')
     const branch = snapshot(cwd, true),
@@ -226,6 +226,8 @@ export function forkWorkspace(project, home) {
       if (!original && present) conflict(path)
       added.push([path, file, original])
     }
+    if (restrictTo && added.some(([path]) => !restrictTo.some((f) => f.path === path)))
+      throw Error('验收整改超出原分支已合入的文件范围。')
     // Move a changed baseline aside on its own filesystem. Check its identity
     // and bytes again before publishing with exclusive creation. Restore only
     // to an unoccupied name if a later path fails.
@@ -268,7 +270,12 @@ export function forkWorkspace(project, home) {
           if (original) chmodSync(full, original.mode)
           // Windows may report a different mode from the POSIX creation mask.
           // Sign the actual published file while we still own its handle.
-          published.push({ path, digest: file.digest, mode: fstatSync(fd).mode & 0o777 })
+          published.push({
+            path,
+            before: original?.digest ?? null,
+            digest: file.digest,
+            mode: fstatSync(fd).mode & 0o777,
+          })
         } finally {
           closeSync(fd)
         }
@@ -324,5 +331,48 @@ export function forkWorkspace(project, home) {
         throw Error('复核版本已变化，请重新核验：' + path.slice(0, 180))
     }
   }
-  return { cwd, publish, dispose, verify }
+  function verifyInputs() {
+    checkRoot(project)
+    if (directory(cwd) !== key) throw Error('构建目录已变化。')
+    const current = snapshot(project.root)
+    if (current.size !== base.size) throw Error('构建期间项目已变化。')
+    for (const [name, file] of base) {
+      const path = join(cwd, name),
+        stat = lstatSync(path)
+      if (
+        !same(file, current.get(name)) ||
+        realpathSync(path) !== path ||
+        !stat.isFile() ||
+        stat.size !== file.data.length ||
+        (stat.mode & 0o777) !== file.mode
+      )
+        throw Error('构建输入发生变化。')
+      const fd = openSync(
+        path,
+        constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0),
+      )
+      try {
+        const buffer = Buffer.alloc(file.data.length)
+        if (readSync(fd, buffer, 0, buffer.length, 0) !== buffer.length || !buffer.equals(file.data))
+          throw Error('构建输入发生变化。')
+      } finally {
+        closeSync(fd)
+      }
+    }
+  }
+  return { cwd, publish, dispose, verify, verifyInputs }
+}
+
+// Bind read-only custody to actual contents (including late additions), never
+// to a timestamp or a model-supplied version string.
+export function deliveryVersion(root) {
+  try {
+    const files = [...snapshot(root)].map(([path, f]) => [path, f.digest, f.mode])
+    files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return createHash('sha256')
+      .update(JSON.stringify([directory(root), files]))
+      .digest('hex')
+  } catch {
+    return undefined
+  }
 }

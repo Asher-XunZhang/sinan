@@ -120,11 +120,15 @@ function move(s, o, id, to, source = '手动', extra = {}) {
   const event = log(s, o, message, { source, from, to, role: id, ...extra })
   r.lastMove = event.id
 }
-function addJob(s, o, fields) {
-  check(
-    fields.replaces || s.jobs.filter((j) => pending(j) && !j.replacedBy).length < 200,
-    '队列已满，请先处理存量任务。',
+// Bound pending work for a single project, never the number of running projects.
+function fullQueue(s, o, project) {
+  return (
+    s.jobs.filter((x) => x.org === o.id && x.project === project && x.status === 'queued' && !x.replacedBy)
+      .length >= 200
   )
+}
+function addJob(s, o, fields) {
+  check(fields.replaces || !fullQueue(s, o, fields.project), '队列已满，请先处理存量任务。')
   const job = { id: uid(), org: o.id, status: 'queued', created: Date.now(), steps: [], ...fields }
   if (o.autoStructure === false) job.manualStructure = true
   s.jobs.unshift(job)
@@ -780,8 +784,17 @@ export function change(s, a, models) {
       }
       const title = str(a.title, 36)
       if (a.instanceLimit !== undefined) {
-        check([1, 2, 3, 4].includes(Number(a.instanceLimit)), '岗位并发上限须为 1 至 4。')
-        r.instanceLimit = Number(a.instanceLimit)
+        check(
+          Number.isSafeInteger(a.instanceLimit) && a.instanceLimit >= 0,
+          '并发上限须为正整数，0 表示不限。',
+        )
+        if (a.instanceLimit) {
+          r.instanceLimit = a.instanceLimit
+          r.limitSource = 'user'
+        } else {
+          delete r.instanceLimit
+          delete r.limitSource
+        }
       }
       check(!o.roles.some((x) => x.id !== r.id && x.title === title), '该角色名称已存在。')
       if (existing && r.parent !== a.parent) move(s, o, r.id, a.parent)
@@ -958,6 +971,8 @@ export function change(s, a, models) {
     case 'archive': {
       const p = own(s.projects)
       check(!s.jobs.some((j) => j.project === p.id && pending(j)), '仍有任务，请先取消或等待完成。')
+      for (const d of o.retired)
+        if (d.procedures) d.procedures = d.procedures.filter((x) => x.project !== p.id)
       if (o.deliveryTrials) o.deliveryTrials = o.deliveryTrials.filter((t) => t.project !== p.id)
       o.links = o.links.filter((l) => l.project !== p.id)
       refreshTree(o)
@@ -1059,7 +1074,6 @@ export function due(s, now) {
 }
 export function schedule(s, now) {
   for (const p of due(s, now)) {
-    if (s.jobs.filter(pending).length >= 200) break
     dispatch(s, item(s.orgs, p.org), p, p.goal, p.owner, '周期')
     p.next = now + p.interval * 60000
   }
@@ -1069,6 +1083,8 @@ function workConflict(j, busy) {
   if (busy.some((b) => overlap(b.directory, j.directory))) return '等待同一工作目录释放'
   for (const b of busy) {
     if (b.org !== j.org) continue
+    if (b.kind === 'work' && j.kind === 'work' && b.project && j.project && b.project !== j.project)
+      continue
     if (b.status === 'interrupted') return '等待解除中断任务的占用'
     if (b.kind !== 'audit' && j.kind !== 'audit') continue
     if (backgroundReview(b) && j.kind === 'work') continue
@@ -1081,13 +1097,10 @@ export function queueReason(s, j) {
   const dependency = waitingFor(s, j)
   if (dependency) return dependency
   const busy = s.jobs.filter((b) => ['running', 'stopping', 'interrupted'].includes(b.status))
-  const reason = workConflict(j, busy)
-  if (reason) return reason
-  if (busy.filter((b) => b.status !== 'interrupted').length >= 2) return '等待空闲执行名额'
+  return workConflict(j, busy)
 }
 export function nextJob(s, now = Date.now()) {
   const busy = s.jobs.filter((j) => ['running', 'stopping', 'interrupted'].includes(j.status))
-  if (busy.filter((x) => x.status !== 'interrupted').length >= 2) return
   const barriers = new Set(),
     candidates = []
   // Replacements precede queued work and reviews, without bypassing active writers.
@@ -1235,12 +1248,41 @@ export function finish(s, id, status, message) {
   if (j.study && (j.status === 'done' || j.learned)) indexStudy(o, j)
   if (j.prepares && j.status === 'done' && j.appliedDecision) continuePreparedWork(s, o, j)
   delete j.snapshot
+  if (
+    j.kind === 'audit' &&
+    j.administrator &&
+    j.origin &&
+    !j.prepares &&
+    o.policy.mode !== 'off' &&
+    seats(o).length >= 2
+  ) {
+    const work = s.jobs.find(
+      (x) => x.org === o.id && x.id === j.origin && x.reviewCheck && (x.divisionIdea || x.deliveryTrial),
+    )
+    if (
+      work &&
+      !work.reviewCheck.audit &&
+      !s.jobs.some((x) => x.org === o.id && x.kind === 'audit' && pending(x)) &&
+      !fullQueue(s, o)
+    ) {
+      const decision = audit(
+        s,
+        o,
+        false,
+        '依据本次交付的分工建议与实际结果，审议有限试验、维持现状或退出。不得混用不同配置的基线。',
+      )
+      decision.source = '自动复盘 · 分工试验'
+      decision.reviewOf = [work.id]
+      if (work.manualStructure) decision.manualStructure = true
+      work.reviewCheck.audit = decision.id
+    }
+  }
   if (j.kind === 'work' && ['done', 'blocked', 'failed'].includes(j.status)) finishHandoffs(s, o, j)
   if (j.kind === 'work' && ['done', 'blocked'].includes(j.status)) {
     for (const [actor, goal] of Object.entries(j.organizationRequests || {})) {
       try {
         check(
-          j.revision === o.rev && s.jobs.filter(pending).length < 200,
+          j.revision === o.rev && !fullQueue(s, o),
           '组织配置已变化或任务队列已满，本次架构调整未排队。',
         )
         const auth = j.applications?.[actor]
@@ -1269,14 +1311,18 @@ export function finish(s, id, status, message) {
     }
     const repeated = j.revision === o.rev ? routine.filter((r) => r.previous || r.missing) : []
     const shortage = repeated.some((r) => r.kind === 'reviewGap')
-    const pressure = repeated?.length > 0
+    const trial = o.deliveryTrials?.find((t) => j.deliveryTrial && t.id === j.deliveryTrial.id)
+    const evaluate = trial && (trial.used >= trial.limit || j.status !== 'done' || !j.cooperation?.verified)
+    const pressure = repeated?.length > 0 || !!j.divisionIdea || !!evaluate
     const entry = (j.reviewCheck = { position: o.count, revision: j.revision, routine, progress, interval })
     const reason =
       (shortage
         ? '独立复核人缺失或同项目多次出现复核能力缺口。'
-        : pressure
-          ? '同项目管理者在多次执行中承担常规工作。'
-          : '') + (current && timing.reason ? timing.reason : '按组织复盘间隔判断。')
+        : evaluate || j.divisionIdea
+          ? '需要审议分工试验及退出条件。'
+          : pressure
+            ? '同项目管理者在多次执行中承担常规工作。'
+            : '') + (current && timing.reason ? timing.reason : '按组织复盘间隔判断。')
     const scheduled = s.jobs.find((x) => x.org === o.id && x.kind === 'audit' && pending(x))
     if (o.policy.mode === 'off') entry.reason = '自动复盘已关闭。'
     else if (!pressure && progress < interval)
@@ -1291,8 +1337,7 @@ export function finish(s, id, status, message) {
       )
     )
       entry.reason = '已有组织审议 ' + scheduled.id + ' 在处理，未重复发起。' + reason
-    else if (!scheduled && s.jobs.filter(pending).length >= 200)
-      entry.reason = '任务队列已满，未发起复盘。' + reason
+    else if (!scheduled && fullQueue(s, o)) entry.reason = '任务队列已满，未发起复盘。' + reason
     else if (seats(o).length < 2) entry.reason = '决策者不足两位，未发起复盘。' + reason
     else {
       const review = scheduled || audit(s, o, false)
@@ -1308,7 +1353,7 @@ export function finish(s, id, status, message) {
       o.lastCheck = o.count
       entry.audit = review.id
       entry.reason = (scheduled ? '已并入排队中的复盘。' : '已发起复盘。') + reason
-      if (pressure) {
+      if (repeated.length) {
         review.workload = [
           ...(review.workload || []),
           ...repeated.map((r) => ({
@@ -1331,6 +1376,11 @@ export function finish(s, id, status, message) {
         review.source = '自动复盘 · ' + (timing.interval ? timing.role : '备用间隔')
       }
       if (review.workload) review.source = '自动复盘 · 分工'
+      if (evaluate || j.divisionIdea) {
+        review.source = '自动复盘 · 分工试验'
+        review.goal +=
+          ' 结合实际完成情况、用户干预、代价与授权评估分工试验。已有试验须核对生效结果与退出条件。'
+      }
     }
   }
 }

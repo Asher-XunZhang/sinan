@@ -20,6 +20,7 @@ function edition(o, r) {
       const {
         id,
         version,
+        proof,
         phase,
         project,
         when,
@@ -37,6 +38,7 @@ function edition(o, r) {
       return {
         id,
         version,
+        ...(proof && { proof }),
         phase,
         project,
         when,
@@ -147,6 +149,7 @@ export function capability(o, r, j) {
     if (
       !x ||
       x.disputed ||
+      x.replacedBy ||
       x.disabled ||
       m.disabled ||
       m.replacedBy ||

@@ -1,3 +1,4 @@
+import { changeMaterial } from './material-actions.mjs'
 import { removeConversation } from './history-removal.mjs'
 import { check, item, pending } from './domain.mjs'
 import { parseYaml, blueprint } from './blueprint.mjs'
@@ -57,6 +58,8 @@ export function configure(s, o, a, models) {
       config.templates[a.id] = a.source
       validateSeats(organization('校验', a.id, models, savedTemplate(s, a.id, models)))
     }
+  } else if (a.section === 'materials') {
+    changeMaterial(s, o, a)
   } else if (a.section === 'remove') {
     check(a.confirm === true, '请确认删除。')
     const jobs = s.jobs.filter((j) => j.org === o.id)

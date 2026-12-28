@@ -20,7 +20,7 @@ export function trialContext(j) {
       JSON.stringify([
         j.contextKey,
         j.harness?.digest,
-        j.snapshot.map((r) => [r.id, r.instanceLimit ?? 2]),
+        j.snapshot.map((r) => [r.id, r.instanceLimit ?? 0]),
       ]),
     )
     .digest('hex')
@@ -37,7 +37,7 @@ function fingerprint(o, p) {
           write: p.write,
           links: o.links.filter((l) => inScope(l, p)),
         }),
-        o.roles.map((r) => [r.id, r.instanceLimit ?? 2]),
+        o.roles.map((r) => [r.id, r.instanceLimit ?? 0]),
       ]),
     )
     .digest('hex')
@@ -175,6 +175,12 @@ export function schedulingReview(s, o, jobs) {
       项目: p.id,
       结果: j.status,
       调度: dispatched,
+      待验证分工建议: j.divisionIdea,
+      最终接管: j.steps.filter((x) => x.takeover).map((x) => [x.actor, x.status, x.confirmed]),
+      协调整改: j.steps.filter((x) => x.recovery).map((x) => [x.branch, x.recovery, x.retry]),
+      基线配置: j.trialContext,
+      变更岗位: j.addedRoles,
+      试验: j.deliveryTrial?.id,
       实施: contributors,
       复核: reviewers,
       兼任调度与复核: dispatched.filter((x) => reviewers.includes(x)),
@@ -242,6 +248,21 @@ export function compareGroup(rows) {
     reportedDuplicates: rows.filter((r) => r.feedback === 'duplicate').length,
   }
 }
+// Never keep spending the trial allowance after a hard failure. A missing
+// comparison pauses adoption, not the collection of otherwise safe samples.
+export function stopReason(results) {
+  if (
+    results.some(
+      (r) =>
+        r.status !== 'done' ||
+        !r.verified ||
+        r.reviewGaps ||
+        r.missed ||
+        ['miss', 'route', 'duplicate', 'mistaken', 'unnecessary'].includes(r.feedback),
+    )
+  )
+    return '试验发现未完成交付、验证缺口或负面反馈，暂停后续试用。'
+}
 export function trialEvidence(s, o) {
   return (o.deliveryTrials || []).map((t) => {
     const p = s.projects.find((x) => x.id === t.project && x.org === o.id)
@@ -249,7 +270,8 @@ export function trialEvidence(s, o) {
     const matched = new Set(results.flatMap((x) => x.matches))
     const paired = baseline.filter((b) => matched.has(b.job))
     const assessment = evaluateTrial(t, baseline, results)
-    const suspended = t.state === 'adopted' && assessment.block
+    const suspended =
+      t.state === 'adopted' ? assessment.block : t.state === 'testing' && stopReason(results)
     return {
       ...t,
       active: !!currentTrial(o, p) && !suspended,
@@ -290,7 +312,7 @@ export function checkTrialCommit(s, o, trial) {
   if (trial.state === 'stopped' && current?.id === trial.id) trial.used = current.used
 }
 export const trialGuide =
-  '先核对强制条件、独立验收、漏检和返工。首次通过不能证明没有缺陷。质量相当时优先缩短用户等待、减少纠偏，再看每次合格交付的总成本。尊重项目预算和时限，按同类任务的整体表现判断，不要求每轮更省。' +
+  '先评估调度复盘的待验证建议与相反证据。比较责任分离、合并、授权与维持现状，授权不足时只在审议范围内单独提出有边界的项目授权变化。优先选择一个可推翻、可撤回的替代方案，记录可比基线和退出条件，无可靠依据时保留现状。先核对强制条件、独立验收、漏检和返工。首次通过不能证明没有缺陷。质量相当时优先缩短用户等待、减少纠偏，再看每次合格交付的总成本。尊重项目预算和时限，按同类任务的整体表现判断，不要求每轮更省。' +
   'evaluation 按用例比较原分工和本次分工的首次通过数、每次交付平均 Token 和秒数。gain 仅表示样本改善，tradeoff 有得有失，须结合既定标准解释取舍。suspended 表示已暂停套用，请复查或停止。' +
   '只用 matches 里对应的原分工比较收益。文字相似只能参考经验，目标不同且未绑定同一验收用例、临时追加工作或配置改变时不计成绩。' +
   '区分专业判断、项目调度与实际派工。根据职责而非头衔评估由不同岗位主持、技术指导、专业签收和调度的收益。检查接口约定、复核等待、交接、成本和实际并行。遇到重复派工或排队，可优先小范围试验不同分工，不要只考虑增减员。trials 默认 []。adoptionBlock 非空时无法采纳，结合原因选择保持观察或停止，不能绕过未覆盖的验收。reviewGaps 表示已有复核但记录了未覆盖项。在未绑定负责人且 owner=auto 的项目，如有具体依据可提一个项目分工试验。start 时 project 填项目 id，mode=direct 表示 lead 岗位单实例交付，mode=team 表示 lead 是已有下属或获派工授权的协调岗位 id，guide 可选只读指导人 id（无需则空串），signers 是需单独签收的专业岗位 id 数组，不含协调人。优先比较最少必要协作，包括单实例加独立复核、复用成熟指导、回收无收益的实例。Agent 内部探索不增加岗位或独立复核资格。团队调度者须能调度所需人员。试验本身不授予派工权，不改变固定指派。纳入工作之前定义假设 hypothesis、验收比较标准 criteria、撤回条件 rollback、限量 limit。baseline 填同项目可比任务 id 列表，暂无填 []。结合试验数据、同类任务难度、质量、等待和单次交付总成本重新审议，证据充分才 adopt，恶化可 stop，二者复用原 id 填 trial，无需变更不填。只改试验时 keep=false，roster 原样返回。若试验先要扩大授权或改变职责、模型及名额，请先单独审议调整，积累新配置基线。分工试验不得改写组织硬规则，若不兼容，先由规则维护人处理。调度复盘的提交到汇报秒包含排队，不等同于已验收。elapsedSeconds 包含排队和岗位复盘，seconds 为开工到汇报。chainWaitMs 仅估算最后完成的分支链上可观测的排队，已合并重叠区间。recordedOrders 仅含任务内留存的用户指令，不等同纠偏或人工耗时。reportedDuplicates、reportedMisses 仅为收到反馈的任务数，未反馈不证明未发生。缺失数据不得按零计算。使用 longestDependencyMs 查看单个分支最长前置等待，waitMs 是实例排队总量，两者不可相加。missed 是遗漏指令数，feedback=miss 指复核漏检。核对 missed、rework、dispatchConflicts，不能将冲突计作已证实的重复派工。'
@@ -312,10 +334,23 @@ export function prepareTrial(s, o, plan, roles, links, ids, changes) {
     changes.push((a.action === 'stop' ? '停止' : '采纳') + '分工试验 · ' + p.name)
     return { ...old, evidence, state: a.action === 'stop' ? 'stopped' : 'adopted', reason: plan.reason }
   }
-  requireValue(
+  // Replaying an identical proposal, including after expiry, must not
+  // replenish the allowance or erase the evidence for the original trial.
+  if (
     a.action === 'start' &&
-      (!old || old.state === 'stopped' || (old.state === 'testing' && old.used >= old.limit)),
-    '项目已有生效的分工方案。',
+    old?.state === 'testing' &&
+    old.scope === scope &&
+    old.mode === (a.mode ?? 'team') &&
+    old.lead === ids.get(a.lead) &&
+    old.guide === (a.guide ? ids.get(a.guide) : null) &&
+    JSON.stringify(old.signers) === JSON.stringify((a.signers || []).map((x) => ids.get(x))) &&
+    JSON.stringify(old.baseline) === JSON.stringify(a.baseline || []) &&
+    ['limit', 'hypothesis', 'criteria', 'rollback'].every((k) => old[k] === a[k])
+  )
+    return
+  requireValue(
+    a.action === 'start' && (!old || old.state === 'stopped'),
+    '项目已有分工试验。到期或暂停也须先评估并单独停止，再发起新试验。',
   )
   requireValue(scope === fingerprint(o, p), '请先单独调整组织或授权并核实生效，再试验分工。')
   const mode = a.mode ?? 'team'
@@ -380,8 +415,10 @@ export function prepareTrial(s, o, plan, roles, links, ids, changes) {
 export function applicableTrial(s, o, p, job) {
   const t = currentTrial(o, p)
   if (!t || !stableScope(job)) return
+  const { baseline: control, results } = observations(s, o, t)
+  if (stopReason(results)) return
   if (t.state === 'adopted') {
-    const { baseline, results } = observations(s, o, t)
+    const baseline = control
     if (evaluateTrial(t, baseline, results).block) return
   }
   let j = job

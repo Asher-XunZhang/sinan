@@ -436,18 +436,19 @@ export function Forms({
               )}
             {!chief && (
               <label>
-                同岗并发上限
-                <select
-                  value={d.instanceLimit ?? 2}
-                  onChange={(e) => set({ ...d, instanceLimit: Number(e.target.value) })}
-                >
-                  {[1, 2, 3, 4].map((n) => (
-                    <option key={n} value={n}>
-                      {n} 个实例{n === 1 ? '（串行）' : ''}
-                    </option>
-                  ))}
-                </select>
-                <small>独立分工可按需增配。每个实例单独调用模型，共用岗位手册和投票席位。</small>
+                每个项目的同岗并发上限
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  step="1"
+                  placeholder="不限"
+                  value={d.instanceLimit || ''}
+                  onChange={(e) =>
+                    set({ ...d, instanceLimit: e.target.value === '' ? 0 : e.target.valueAsNumber })
+                  }
+                />
+                <small>留空不限。填写 1 时，每个项目内该岗位串行，项目之间仍可并行。</small>
               </label>
             )}
             <AgentPicker agent={d.agent} onChange={(patch) => set({ ...d, ...patch })} />

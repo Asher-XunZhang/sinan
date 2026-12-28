@@ -112,6 +112,19 @@ export function restartPlan(old, org, key = 'continue') {
       advisory: t.advisory,
       summary: t.summary,
       assignments: t.assignments,
+      rejectedPlan: t.rejectedPlan,
+      takeover: t.takeover,
+      correctBranch: t.correctBranch,
+      counterexample: t.counterexample,
+      acceptIssue: t.acceptIssue,
+      confirmed: t.confirmed,
+      waitingFor: t.waitingFor,
+      verification: t.verification,
+      recovery: t.recovery,
+      retry: t.retry,
+      scratch: t.scratch,
+      upstream: t.upstream,
+      reviewedFiles: t.reviewedFiles,
       delegateTo: t.delegateTo,
       evidence: t.evidence,
       checks: t.checks,
@@ -141,6 +154,9 @@ export function continueStages(j, stage) {
     const index = remaining.findIndex(
       (t) =>
         t.phase === phase &&
+        !t.takeover &&
+        !t.rejectedPlan &&
+        !!t.recovery === !!meta.recovery &&
         t.actor === role.id &&
         t.branch === meta.branch &&
         t.subject === meta.subject &&

@@ -1,3 +1,5 @@
+import { amendedNeeds } from './branch-contract.mjs'
+import { takeCustody } from './takeover.mjs'
 import { teamCandidates } from './relations.mjs'
 import { dispatchSignals } from './staffing.mjs'
 import { renderSections } from './prompt-sections.mjs'
@@ -41,6 +43,8 @@ export function validate(parts, allowed) {
       !allowed.some((x) => x.id === p.role) ||
       typeof p.task !== 'string' ||
       !p.task.trim() ||
+      (p.takeover != null &&
+        (typeof p.takeover !== 'string' || p.takeover.length > 1000 || p.takeover.includes('\0'))) ||
       p.task.length > 4000
     )
       return false
@@ -60,7 +64,7 @@ export function validate(parts, allowed) {
 }
 
 // Both project-managed and hierarchical teams use the same dependency graph.
-export function runParts({ j, store, parts, roles, branch }, dispatchPart) {
+export async function runParts({ j, store, parts, roles, branch }, dispatchPart) {
   const promises = new Map()
   function run(part) {
     if (promises.has(part)) return promises.get(part)
@@ -69,7 +73,7 @@ export function runParts({ j, store, parts, roles, branch }, dispatchPart) {
       const number = branch + '.' + (parts.indexOf(part) + 1)
       const inputs = dependencies(parts, part)
       const waiting = inputs.length
-      const record = (done) =>
+      const record = (done, sources = inputs) =>
         store.update((s) => {
           const job = item(s.jobs, j.id)
           job.dependencyWaits ||= []
@@ -79,8 +83,8 @@ export function runParts({ j, store, parts, roles, branch }, dispatchPart) {
               actor: child.id,
               role: child.title,
               at: Date.now(),
-              upstream: inputs.map((x) => item(roles, x.role).title),
-              upstreamBranches: inputs.map((x) => branch + '.' + (parts.indexOf(x) + 1)),
+              upstream: sources.map((x) => item(roles, x.role).title),
+              upstreamBranches: sources.map((x) => branch + '.' + (parts.indexOf(x) + 1)),
             })
           else {
             const row = job.dependencyWaits.findLast((w) => w.branch === number && !w.end)
@@ -95,8 +99,27 @@ export function runParts({ j, store, parts, roles, branch }, dispatchPart) {
         if (waiting) record(true)
       }
       if (deps.some((d) => d.status !== 'done'))
-        return stop('前置工作受阻，未执行 ' + child.title + ' 的分工。')
-      return dispatchPart(part, number, deps, child)
+        return { ...stop('前置工作受阻，未执行 ' + child.title + ' 的分工。'), waiting: true }
+      const out = await dispatchPart(part, number, deps, child)
+      if (!out.recover) return out
+      // The dispatch promise has released the instance and project lease.
+      // A validated new edge can join its own peers without a batch barrier.
+      const needs = amendedNeeds(item(store.read().jobs, j.id), number)
+      if (!needs.length) return out
+      const peers = needs.map((b) => parts.find((_, i) => b === branch + '.' + (i + 1)))
+      if (peers.some((p) => !p || p === part)) return stop('调整后的前置分支无效。')
+      record(false, peers)
+      let receipts
+      try {
+        receipts = await Promise.all(peers.map(run))
+      } finally {
+        record(true)
+      }
+      if (receipts.some((x) => x.status !== 'done')) return out
+      const ready = receipts.map((r, i) => ({ ...brief(r), branch: needs[i] }))
+      const { recover, ...original } = out
+      const next = await recover(ready)
+      return next ? { ...next, role: out.role, branch: number } : original
     }
     const promise = dispatch().catch((e) => ({
       ...stop(child.title + ' 的分支未完成，' + String(e.message).slice(-500)),
@@ -105,7 +128,50 @@ export function runParts({ j, store, parts, roles, branch }, dispatchPart) {
     promises.set(part, promise)
     return promise
   }
-  return Promise.all(parts.map(run))
+  // A dynamically discovered dependency must not hold an instance slot or
+  // wait on a descendant. Join peers first, wake only skipped dependants.
+  let results = await Promise.all(parts.map(run))
+  const tried = new Set()
+  for (;;) {
+    const job = item(store.read().jobs, j.id)
+    // Let actionable corrections produce a receipt first. Otherwise the order
+    // of the original array could spend a waiting consumer's sole opportunity
+    // before its missing producer was repaired.
+    let index = -1
+    for (const [i, r] of results.entries()) {
+      if (!r.recover || tried.has(parts[i])) continue
+      const required = amendedNeeds(job, branch + '.' + (i + 1))
+      if (required.some((key) => results[Number(key.split('.').at(-1)) - 1]?.status !== 'done')) continue
+      if (r.recoveryCause !== 'dependency' || required.length) {
+        index = i
+        break
+      }
+      if (index === -1 && results.some((x) => x.status === 'done')) index = i
+    }
+    if (index < 0) return results.map(({ recover, recoveryCause, waiting, ...out }) => out)
+    const part = parts[index],
+      out = results[index]
+    tried.add(part)
+    const ready = results.flatMap((r, i) =>
+      r.status === 'done' ? [{ ...brief(r), branch: branch + '.' + (i + 1) }] : [],
+    )
+    let next
+    try {
+      next = await out.recover(ready)
+    } catch (e) {
+      next = stop('协调整改未完成。' + e.message.slice(0, 300))
+    }
+    if (!next || next.status !== 'done') {
+      if (next) {
+        results[index] = { ...out, ...next }
+        promises.set(part, Promise.resolve(results[index]))
+      }
+      continue
+    }
+    promises.set(part, Promise.resolve({ ...next, role: out.role, branch: out.branch }))
+    for (const [i, r] of results.entries()) if (r.waiting) promises.delete(parts[i])
+    results = await Promise.all(parts.map(run))
+  }
 }
 
 // A manager releases its own model slot before waiting for children.
@@ -212,7 +278,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       }
       return summarize([stop('没有可用的下一级成员。')])
     }
-    async function summarize(results) {
+    async function summarize(results, plan = []) {
       if (!root && single && results.length === 1 && results[0].status === 'done') {
         const current = store.read()
         const job = item(current.jobs, j.id)
@@ -239,6 +305,8 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           }
         }
       }
+      if (root && results.every((x) => x.status === 'done'))
+        results = [...results, ...(await takeCustody(store, j, stage, context))]
       // Functional sign-off is separate from the coordinator's handoff and mandatory reviews.
       if (root && approval.length && results.every((x) => x.status === 'done')) {
         const packageSummary = JSON.stringify(results.map(brief))
@@ -261,12 +329,28 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       }
       const delivery = results.map(brief)
       const blocked = results.some((r) => r.status !== 'done')
+      const eligible = () => {
+        if (root || blocked || !plan.length) return []
+        const job = item(store.read().jobs, j.id)
+        return results.filter(
+          (r, i) =>
+            r.amend &&
+            r.issuer === leader.id &&
+            r.branch === branch + '.' + (i + 1) &&
+            !plan.some(
+              (p, k) =>
+                dependencies(plan, p).includes(plan[i]) ||
+                amendedNeeds(job, branch + '.' + (k + 1)).includes(r.branch),
+            ),
+        )
+      }
+      const correctable = eligible().map((x) => x.branch)
       const result = await stage(
         leader,
         root ? 'report' : 'accept',
         (root
           ? '你是唯一向用户汇报的负责人。汇总各部门结论、证据与待决事项，不再派工。'
-          : '你负责本层验收。对照本项任务检查各交付的依赖、证据和风险，明确需上级协调的阻塞项。') +
+          : '只用既定分工与事先验收条件判断缺陷。区分真实运行结果、交付的回归用例、用于检测任意实现的评测工具。变体实验需说明违反了哪项约定及实际影响，不把对未约定变体的泛化当成交付要求。另行登记的最终接管要等全局合入，本层不得提前要求确认。你负责本层验收。对照本项任务检查各交付的依赖、证据和风险，明确需上级协调的阻塞项。') +
           (j.review === 'adaptive'
             ? '依据独立复核证据作最终判断。核对高风险和未覆盖项，不重复执行已有充分证据的常规测试。'
             : '') +
@@ -278,14 +362,27 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           packet +
           '直接下属交付 ' +
           JSON.stringify(delivery),
-        { ...meta, deliveries: delivery },
+        { ...meta, deliveries: delivery, ...(correctable.length && { correctable }) },
       )
+      if (
+        result.status === 'blocked' &&
+        result.correctBranch &&
+        result.counterexample?.trim() &&
+        !['dependency', 'environment'].includes(result.blockedBy)
+      ) {
+        const target = eligible().find((x) => x.branch === result.correctBranch)
+        if (target && correctable.includes(target.branch)) {
+          const fixed = await target.amend(result.counterexample.trim().slice(0, 3000))
+          if (fixed.status !== 'done') return { ...fixed, role: leader.title }
+          return summarize(results.map((x) => (x === target ? { ...fixed, role: target.role } : x)))
+        }
+      }
       return { role: leader.title, summary: result.summary, status: blocked ? 'blocked' : result.status }
     }
     const candidates = allowed.map((r) => ({
       ...item(options, r.id),
       本次新增岗位: j.addedRoles?.includes(r.id) || undefined,
-      同岗并发上限: r.instanceLimit || 2,
+      同岗并发上限: r.instanceLimit || '不限',
       同岗等待参照: signals.get(r.id),
       路径: forwarded
         ? '对话选定团队'
@@ -297,7 +394,8 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       可调度岗位: [...reachable(r, path)].slice(0, 24).map((id) => item(roles, id).title),
       当前排队: store
         .read()
-        .jobs.flatMap((x) => x.live || [])
+        .jobs.filter((x) => x.org === j.org && x.project === j.project)
+        .flatMap((x) => x.live || [])
         .filter((x) => x.actor === r.id).length,
     }))
     const propose = (correction = '') =>
@@ -334,9 +432,11 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
                 (j.review === 'adaptive'
                   ? '把技术指导、验收标准和边界写入分工。若有合适的独立验收岗位，不要亲自承担常规执行。'
                   : '') +
-                '共享接口、文件路径、加载顺序和交互约定写在共同决议中，明确由谁接入、何时联合验收。下级沿用已定约定，不另起一套。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
+                '共享接口、文件路径、加载顺序和交互约定写在共同决议中，明确由谁接入、何时联合验收。涉及自动核验时，分工前明确稳定的可观察结果和允许变化的部分，区分程序断言与人工或独立复核判断。保留用户允许的自由表述，不要求随附用例理解任意改写。下级沿用已定约定，不另起一套。可通过项目管理线跨部门安排工作，不要让不同部门重复派同一份任务。' +
                 'assignments 内 role 必须为直接候选 id，task 写清边界和验收条件。给每项说明对应需求、难度、工期估计、接口与唯一写入范围、交接及验收。独立任务并行，needs 填空数组。依赖具体工作时 needs 填前置工作在本次数组的序号（从1开始），包括同岗的独立子项。仅依赖某岗全部工作时 after 填同层 role ID，其余填空数组。' +
-                '同一执行岗位可分配多项不同功能。若用户要求展示新增岗位的多实例，须给该新岗位分配至少两项独立、可并行的工作（同一 role 分列），并保留其他岗位的真实并行工作。parallel 仅在范围独立、可同时验收且预计缩短交付时间时为 true。先约定接口样例和文件归属。优先拆出可独立验证、没有前置依赖的分支，按同岗并发上限派工。上限为 1 时不能依靠创建多个实例并行，可按职责把独立部分交给有能力且有授权的其他岗位。共享迁移或外部写入由一个实例负责。核对可用实例和复核负荷，避免形式并行。勿拆分同一修复。' +
+                '同一执行岗位可分配多项不同功能。若用户要求展示新增岗位的多实例，须给该新岗位分配至少' +
+                Math.max(2, j.requiredNewRole || 0) +
+                '项独立、可并行的工作（同一 role 分列），并保留其他岗位的真实并行工作。parallel 仅在范围独立、可同时验收且预计缩短交付时间时为 true。先约定接口样例和文件归属。优先拆出可独立验证、没有前置依赖的分支，同岗默认不限，仅在用户设置本项目内的上限时遵守该限制。上限为 1 时不能依靠创建多个实例并行，可按职责把独立部分交给有能力且有授权的其他岗位。共享迁移或外部写入由一个实例负责。核对可用实例和复核负荷，避免形式并行。勿拆分同一修复。' +
                 'write 仅在本项获准且该分支需要修改文件时为 true。reason 简述依据。上级背景 ' +
                 context(leader.id, task) +
                 '本层范围 ' +
@@ -463,7 +563,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           ),
       })
     })
-    return summarize(results)
+    return summarize(results, parts)
   }
   return (await visit(ceo, j.goal, [], '1', j.write, guidance)).status
 }

@@ -38,7 +38,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.10.0'
+const version = '0.11.0'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -156,7 +156,8 @@ async function serve() {
           req.url === '/api/import' ? { type: 'importOrg', bundle: JSON.parse(body) } : JSON.parse(body)
         if (req.url === '/api/action' && body.length > 1024 * 1024)
           check(
-            action.uploads && JSON.stringify({ ...action, uploads: undefined }).length <= 1024 * 1024,
+            (action.type === 'settings' && action.section === 'materials') ||
+              (action.uploads && JSON.stringify({ ...action, uploads: undefined }).length <= 1024 * 1024),
             '内容过长。',
           )
         if (req.url === '/api/replies') {

@@ -2,7 +2,7 @@ import { sourceAgent } from '../plugins/codex-council/lib/agents.mjs'
 import { AgentSettings, SourcePicker, sourceLabel } from './agent-picker'
 import { ruleEditor } from '../plugins/codex-council/lib/relations.mjs'
 import { ruleOutcome } from './permissions'
-import { threads } from './history.mjs'
+import { Materials } from './materials'
 import { Picker } from './picker'
 import React, { useState, useEffect, useRef } from 'react'
 import {
@@ -245,84 +245,23 @@ function Templates({ config, save, o, state, notify }) {
     </>
   )
 }
-function Records({ o, jobs, save, history, open }) {
+function Records({ o, save, open }) {
   const [source, filter] = useState('')
-  const rows = history
-    ? (o.sources || [])
-        .filter((t) => !source || sourceAgent(t.id) === source)
-        .map((t) => [
-          t.title,
-          sourceLabel(t.id) + ' · ' + t.id.split(':').at(-1),
-          { kind: 'source', id: t.id },
-        ])
-    : [
-        ...o.roles.flatMap((r) => {
-          const b = o.books?.[r.id]
-          if (!b) return []
-          return [
-            ...(b.methodology
-              ? [
-                  [
-                    r.title + ' · 方法论',
-                    b.methodology.text,
-                    {
-                      kind: 'methodology',
-                      actor: r.id,
-                      version: b.methodology.version,
-                      updated: b.methodology.updated,
-                    },
-                  ],
-                ]
-              : []),
-            ...b.methods.map((m) => [
-              r.title + ' · Skill',
-              m.how,
-              { kind: 'method', actor: r.id, id: m.id },
-            ]),
-            ...(b.history.length
-              ? [
-                  [
-                    r.title + ' · 复盘记录',
-                    b.history.length + ' 条',
-                    { kind: 'history', actor: r.id, last: b.last },
-                  ],
-                ]
-              : []),
-          ]
-        }),
-        ...threads(o.dialogue).map(({ id, title, at, messages }) => [
-          '独立对话 · ' + title,
-          messages.length + ' 条消息 · ' + fmt(at),
-          { kind: 'dialogue', conversation: id, last: messages.at(-1).id },
-        ]),
-        ...jobs
-          .filter((x) => x.dialogue?.length)
-          .map((x) => [
-            x.goal,
-            x.dialogue.length + ' 条消息 · ' + fmt(x.dialogue.at(-1).at),
-            { kind: 'dialogue', job: x.id, last: x.dialogue.at(-1).id },
-          ]),
-      ]
+  const rows = (o.sources || [])
+    .filter((t) => !source || sourceAgent(t.id) === source)
+    .map((t) => [t.title, sourceLabel(t.id) + ' · ' + t.id.split(':').at(-1), { kind: 'source', id: t.id }])
   return (
     <>
-      <h3>
-        {history ? '会话检索' : '保存的资料'} · {o.name}
-      </h3>
-      <p>
-        {history
-          ? '本组织的角色可以按需检索已授权的会话。移除后停止提供新检索结果，已有引用保留。'
-          : '可删除岗位学到的方法、复盘记录和司南对话。删除不影响历史任务报告、各 Agent 的原始会话、备份或已安装的插件技能。'}
-      </p>
-      {history && (
-        <div className="source-actions">
-          <SourcePicker all value={source} change={filter} />
-          <button className="btn primary" onClick={() => open('study', { authorize: true, source })}>
-            添加会话
-          </button>
-        </div>
-      )}
+      <h3>会话检索 · {o.name}</h3>
+      <p>本组织的角色可以按需检索已授权的会话。移除后停止提供新检索结果，已有引用保留。</p>
+      <div className="source-actions">
+        <SourcePicker all value={source} change={filter} />
+        <button className="btn primary" onClick={() => open('study', { authorize: true, source })}>
+          添加会话
+        </button>
+      </div>
       <h4>共 {rows.length} 项</h4>
-      {history && !rows.length && <p>还没有授权的会话。添加后，角色可引用已完成的问答。</p>}
+      {!rows.length && <p>还没有授权的会话。添加后，角色可引用已完成的问答。</p>}
       {rows.map(([title, desc, key]) => (
         <div className="pref-line" key={JSON.stringify(key)}>
           <span>
@@ -331,10 +270,10 @@ function Records({ o, jobs, save, history, open }) {
           </span>
           <ConfirmButton
             className="btn destructive"
-            question={history ? '停止检索？' : '删除后无法撤销。'}
+            question="停止检索？"
             onConfirm={() => save({ section: 'remove', confirm: true, ...key })}
           >
-            {history ? '移除' : '删除'}
+            移除
           </ConfirmButton>
         </div>
       ))}
@@ -608,7 +547,7 @@ const tabs = [
   ['对话偏好', Keyboard, Composer],
   ['组织规则', ScrollText, OrganizationRules],
   ['YAML 模板', FileCode2, Templates],
-  ['保存的资料', BookOpen, Records],
+  ['保存的资料', BookOpen, Materials],
   ['会话检索', Search, Records],
   ['Agent 接入', CircleUserRound, AgentSettings],
 ]
@@ -619,7 +558,11 @@ export function Settings(props) {
   const save = (a) =>
     props.act(
       { type: 'settings', revision: config.revision, ...a },
-      a.section === 'permissions' ? undefined : a.section === 'remove' ? '已移除' : '设置已保存',
+      ['permissions', 'materials'].includes(a.section)
+        ? undefined
+        : a.section === 'remove'
+          ? '已移除'
+          : '设置已保存',
     )
   return (
     <Modal name="司南设置" close={props.close}>
@@ -637,7 +580,7 @@ export function Settings(props) {
             Account={Account}
             {...props}
             config={config}
-            history={tabs[page][0] === '会话检索'}
+
             save={save}
           />
         </div>

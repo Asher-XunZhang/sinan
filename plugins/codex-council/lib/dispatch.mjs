@@ -3,13 +3,13 @@ import { score } from './relations.mjs'
 import { negotiate, sameWork } from './negotiation.mjs'
 
 const blocked = (summary) => ({ status: 'blocked', summary })
-const keyOf = (j, target) => j.org + '/' + target.id
+const keyOf = (j, target) => j.id + '/' + target.id
 const order = (now) => (a, b) =>
   score(b.j, now) - score(a.j, now) ||
   a.j.created - b.j.created ||
   a.branch.localeCompare(b.branch, 'en', { numeric: true })
 
-// Withdrawing a queued claim must not wait for another project's worker.
+// Withdrawing a queued claim must not wait for another branch.
 async function waitForTurn(previous, signal) {
   signal.throwIfAborted()
   const stopped = Promise.withResolvers()
@@ -22,7 +22,7 @@ async function waitForTurn(previous, signal) {
   }
 }
 
-// One broker per scheduler. A planning marker covers just the model decision,
+// One broker per execution. A planning marker covers just the model decision,
 // never the wait for its own children. Dependencies enter only when ready.
 export function dispatchBroker(store) {
   const planning = new Set(),
@@ -75,7 +75,7 @@ export function dispatchBroker(store) {
     const entries = [...waiting.entries()]
     // Work from upstream to downstream even if the shallower path replied
     // first. Cross edges can form cycles, so only live planners are hard waits.
-    const reaches = (p, r) => p.j.org === r.j.org && p.reach.has(r.target.id)
+    const reaches = (p, r) => p.j.id === r.j.id && p.reach.has(r.target.id)
     const ready = entries.filter(
       ([key, [r]]) => !talks.has(key) && !reserved.has(key) && ![...planning].some((p) => reaches(p, r)),
     )
@@ -131,8 +131,7 @@ export function dispatchBroker(store) {
     let decision
     const independent =
       group.every(
-        (r) =>
-          r.concurrent && !r.reach.size && r.j.id === group[0].j.id && (r.target.instanceLimit || 2) > 1,
+        (r) => r.concurrent && !r.reach.size && r.j.id === group[0].j.id && r.target.instanceLimit !== 1,
       ) && peers.every((p) => p.concurrent && p.j.id === group[0].j.id)
     if (issuers.size > 1 && !independent) {
       talks.add(key)
@@ -145,7 +144,7 @@ export function dispatchBroker(store) {
           talks.has(k) ||
           active.has(k) ||
           reserved.has(k) ||
-          store.read().jobs.some((j) => j.live?.some((x) => x.actor === role.id))
+          store.read().jobs.some((j) => j.id === group[0].j.id && j.live?.some((x) => x.actor === role.id))
         )
           return false
         held.add(k)

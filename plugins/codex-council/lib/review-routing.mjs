@@ -48,7 +48,13 @@ export function reviewOptions(j, worker, jobs, cache = new Map()) {
       id: r.id,
       岗位: r.title,
       职责: r.duty?.slice(0, 100),
-      忙碌: jobs.some((x) => x.status === 'running' && x.live?.some((y) => y.actor === r.id)),
+      忙碌: jobs.some(
+        (x) =>
+          x.org === j.org &&
+          x.project === j.project &&
+          x.status === 'running' &&
+          x.live?.some((y) => y.actor === r.id),
+      ),
       近期核验: recent.length,
       参与任务的反馈: peers.map((p) => feedbackKinds[p.routingFeedback?.kind]).filter(Boolean),
       退回后通过: peers.filter((p) => p.cooperation?.rework && p.status === 'done').length,

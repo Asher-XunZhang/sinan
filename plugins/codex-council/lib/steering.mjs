@@ -17,7 +17,17 @@ const outputSchema = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['message', 'target', 'branch', 'mode', 'task', 'after', 'artifact'],
+        required: [
+          'message',
+          'target',
+          'branch',
+          'mode',
+          'task',
+          'after',
+          'artifact',
+          'contract',
+          'needsBranches',
+        ],
         properties: {
           message: field,
           target: field,
@@ -26,6 +36,8 @@ const outputSchema = {
           task: field,
           after: { type: 'string', enum: ['independent', 'success', 'artifact'] },
           artifact: field,
+          contract: field,
+          needsBranches: { type: 'array', items: field },
         },
       },
     },

@@ -1,3 +1,4 @@
+import { materials, materialBundle, materialLimit } from './materials.mjs'
 import { binding } from './agents.mjs'
 import { approach, personal } from './methodology.mjs'
 import { portablePolicy, timingFields } from './cadence.mjs'
@@ -241,14 +242,35 @@ export async function destination(directory) {
 
 export async function savePackage(
   s,
-  { org, template, output = template ? 'template' : 'json', directory, source },
+  { org, template, output = template ? 'template' : 'json', directory, source, keys },
   models,
 ) {
-  check(['template', 'yaml', 'json'].includes(output), '请选择组织模板或组织包。')
+  check(['template', 'yaml', 'json', 'materials'].includes(output), '请选择组织模板或组织包。')
   const o = item(s.orgs, org)
   let name = o.name,
     contents
-  if (source !== undefined) {
+  if (output === 'materials') {
+    check(
+      template === undefined &&
+        source === undefined &&
+        Array.isArray(keys) &&
+        keys.length &&
+        keys.length <= 20000,
+      '请选择 1 至 20000 条资料。',
+    )
+    const all = new Map(materials(o, s.projects, s.jobs).map((r) => [r.key, r]))
+    check(
+      new Set(keys).size === keys.length && keys.every((k) => all.has(k)),
+      '导出范围有变化，请重新选择。',
+    )
+    contents = JSON.stringify(
+      materialBundle(
+        o,
+        keys.map((k) => all.get(k)),
+      ),
+    )
+    check(Buffer.byteLength(contents) <= materialLimit, '超过 16 MB，请按分类或搜索结果分批导出。')
+  } else if (source !== undefined) {
     check(
       typeof source === 'string' && output !== 'json' && template === undefined,
       '请选择要导出的 YAML 内容。',
@@ -275,7 +297,12 @@ export async function savePackage(
     .slice(0, 40)
     .join('')
   const stem = template ? 'sinan-' + template : '司南-' + safeName
-  const extension = { template: '.yaml', yaml: '.sinan.yaml', json: '.sinan.json' }[output]
+  const extension = {
+    template: '.yaml',
+    yaml: '.sinan.yaml',
+    json: '.sinan.json',
+    materials: '.materials.json',
+  }[output]
   try {
     const dir = await destination(directory)
     const file = join(dir, stem + '-' + uid() + extension)

@@ -3,6 +3,8 @@ import { stagePrinciple } from './capability-review.mjs'
 import { binding } from './agents.mjs'
 import { mayOrganize } from './authority.mjs'
 import { personal } from './methodology.mjs'
+import { archiveChoices, archiveRole, inherit } from './continuity.mjs'
+import { custodyIssue, recipients } from './takeover.mjs'
 import { bookFor, focus, samePractice } from './practice.mjs'
 import { backgroundReview, changesOrganization, decisionFacts, tally } from './decision.mjs'
 import { restructure, scopes, validateMatrix } from './matrix.mjs'
@@ -81,10 +83,8 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
       effort: r.effort,
       voter: !!r.voter,
     }
-    if (r.instanceLimit !== undefined) {
-      check([1, 2, 3, 4].includes(r.instanceLimit), '岗位并发上限无效。')
-      if (r.instanceLimit !== (old?.instanceLimit ?? 2)) next.instanceLimit = r.instanceLimit
-    }
+    // Existing manual limits survive roster edits via ...old. A proposal
+    // can vary assignments, but cannot grant itself a different user limit.
     if (administrator === ceo.id && r.canImproveResponse !== undefined) {
       check(typeof r.canImproveResponse === 'boolean', '指令响应权限值无效。')
       if (r.canImproveResponse !== !!old?.canImproveResponse) {
@@ -128,7 +128,6 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
           model: '模型',
           effort: '推理档位',
           voter: '表决资格',
-          instanceLimit: '同岗并发上限',
         }
         changes.push(
           '调整「' +
@@ -193,7 +192,9 @@ export function prepare(s, o, plan, models, administrator, mandateJob) {
   for (const p of projects) check(p.owner !== p.review, '交接后执行人和复核人冲突。')
   const links = restructure(o, proposed, projects, ids, transfer, plan.relations || [], changes)
   const trial = prepareTrial(s, o, plan, proposed, links, ids, changes)
-  const methods = []
+  const methods = inherit(s, o, mandateJob, plan, ids)
+  for (const m of methods)
+    changes.push(item(proposed, m.actor).title + ' · 试用撤岗归档方法「' + m.when + '」')
   for (const m of plan.methods || []) {
     if (!personal(o, [m.when, m.how, m.avoid, m.verify])) continue
     const r = item(proposed, ids.get(m.role))
@@ -240,7 +241,8 @@ export function applyTemplate(s, o, value, models) {
       return next
     }
     if (old.department && !next.department) next.department = old.department
-    if (old.instanceLimit !== undefined) next.instanceLimit = old.instanceLimit
+    if (old.limitSource === 'user')
+      Object.assign(next, { instanceLimit: old.instanceLimit, limitSource: 'user' })
     if (data.roles.find((r) => r.title === row.title)?.canManageRules === undefined)
       next.canManageRules = old.canManageRules ?? !old.parent
     if ((old.canManageRules ?? !old.parent) !== next.canManageRules) {
@@ -366,11 +368,26 @@ function enact(s, o, plan) {
   // A historical vote must not alias the live roster when the next UI edit is committed.
   const root = executive(o)
   check(plan.roles.find((r) => !r.parent)?.id === root.id, '不能替换最高负责人。')
+  const existing = new Map(o.roles.map((r) => [r.id, r]))
   o.roles = structuredClone(plan.roles)
+  for (const role of o.roles) {
+    // Neither an old pending proposal nor rollback may create an implicit cap.
+    const source = existing.get(role.id) ?? role
+    if (source.limitSource === 'user')
+      Object.assign(role, { instanceLimit: source.instanceLimit, limitSource: 'user' })
+    else {
+      delete role.limitSource
+      delete role.instanceLimit
+    }
+  }
   o.roles[o.roles.findIndex((r) => r.id === root.id)] = root
   fillRanks(o.roles)
   o.links = structuredClone(plan.links || [])
-  o.retired.push(...structuredClone(plan.departures))
+  for (const d of structuredClone(plan.departures)) {
+    const procedures = archiveRole(o, d)
+    if (procedures.length) d.procedures = procedures
+    o.retired.push(d)
+  }
   const projects = scopes(s, o)
   for (const p of projects) Object.assign(p, item(plan.projects, p.id))
   validateMatrix(o, projects)
@@ -391,6 +408,35 @@ export function applyPlan(s, o, event) {
     links: o.links,
     retired: o.retired.length,
     projects: mapping(s, o),
+  }
+  const audit = s.jobs.find((x) => x.org === o.id && x.id === event.job)
+  const origins = new Set([audit?.origin, ...(audit?.reviewOf || [])].filter(Boolean))
+  for (const origin of s.jobs) {
+    if (origin.org !== o.id || origin.kind !== 'work' || !origins.has(origin.id)) continue
+    if (event.plan.departures.some((x) => origin.addedRoles?.includes(x.id)) && recipients(origin).size) {
+      check(
+        origin.status === 'done' && !custodyIssue(s, origin),
+        '最终交付或接管版本未确认，保留本次新增岗位。',
+      )
+    }
+  }
+  // A manual vote may be applied after feedback, a project move, or a
+  // changed handoff. Revalidate the source at commit as well as proposal.
+  for (const method of event.plan.methods || []) {
+    if (!method.inherited) continue
+    const { author, method: source, version } = method.inherited
+    check(
+      !o.roles.some((r) => r.id === method.actor) &&
+        archiveChoices(s, o, audit).some(
+          (x) =>
+            x.author === author &&
+            x.id === source &&
+            x.version === version &&
+            x.proof.job === method.reference.job &&
+            ['project', 'phase', 'when', 'how', 'avoid', 'verify'].every((k) => x[k] === method[k]),
+        ),
+      '归档方法的来源或适用范围已变化，未执行岗位调整。',
+    )
   }
   checkTrialCommit(s, o, event.plan.trial)
   if (event.plan.trial) undo.deliveryTrials = structuredClone(o.deliveryTrials || [])

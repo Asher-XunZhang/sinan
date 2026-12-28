@@ -25,7 +25,7 @@ export function intervals(job, now = Date.now()) {
   }
   const current = new Set(job.live || [])
   const ongoing = job.ended ?? (job.status === 'running' || !job.status ? now : undefined)
-  for (const x of [...(job.steps || []), ...current]) {
+  for (const x of [...(job.steps || []), ...(job.stoppedWaits || []), ...current]) {
     const end = x.at ?? (current.has(x) ? ongoing : undefined)
     const derived = !finite(x.startedAt) && !finite(x.since)
     const start =

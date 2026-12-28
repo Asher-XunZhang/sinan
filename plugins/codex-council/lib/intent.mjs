@@ -1,4 +1,4 @@
-import { evidenceGuide } from './schedule-evidence.mjs'
+import { evidenceGuide, requiresReplicas } from './schedule-evidence.mjs'
 import { applicableTrial } from './delivery-trials.mjs'
 import { supports } from './agents.mjs'
 import { cleanTitle, titleGuide } from './titles.mjs'
@@ -86,7 +86,7 @@ function assignment(s, o, m, output, memory) {
     team,
     ...(output.requiresNewRole === true && {
       requiresNewRole: true,
-      ...([2, 3, 4].includes(output.newRoleConcurrency) && {
+      ...(requiresReplicas(output.newRoleConcurrency) && {
         newRoleConcurrency: output.newRoleConcurrency,
       }),
     }),
@@ -249,7 +249,7 @@ export function roleRequest(s, o, j, m, context, memory = intakeMemory(s, o, m))
         reason: { type: 'string' },
         delivery: { type: 'string', enum: ['', 'direct', 'team'] },
         requiresNewRole: { type: 'boolean' },
-        newRoleConcurrency: { type: 'integer', enum: [0, 2, 3, 4] },
+        newRoleConcurrency: { type: 'integer' },
         requiresParallelLeads: { type: 'boolean' },
         ...consultationFields,
         used: { type: 'string' },
@@ -324,7 +324,7 @@ export function roleRequest(s, o, j, m, context, memory = intakeMemory(s, o, m))
       ...(choices.length
         ? [
             consultationGuide +
-              '仅在用户明确要求本次在当前组织真实新设岗位时将 requiresNewRole 设为 true。复用旧岗、只增加实例、开发角色管理功能、其他动作均填 false。明确要求为本次新增岗位增配副本并行时，newRoleConcurrency 填包括首个实例在内的最低总数（2 至 4），未要求额外副本时填 0。仅当用户明确要求多条指挥链同时实施时 requiresParallelLeads 填 true。普通并行、跨部门讨论或会签均填 false。参会人须是项目可用的非最高负责人岗位。assign 或 confirm 时填写会议安排。confirm 中的分工只作预选。',
+              '仅在用户明确要求本次在当前组织真实新设岗位时将 requiresNewRole 设为 true。复用旧岗、只增加实例、开发角色管理功能、其他动作均填 false。明确要求为本次新增岗位增配副本并行时，newRoleConcurrency 填包括首个实例在内的最低同时实施数（至少 2，保留用户明确指定的数量），未要求额外副本时填 0。仅当用户明确要求多条指挥链同时实施时 requiresParallelLeads 填 true。普通并行、跨部门讨论或会签均填 false。参会人须是项目可用的非最高负责人岗位。assign 或 confirm 时填写会议安排。confirm 中的分工只作预选。',
             '新任务 assign 或 confirm 时按交付和职责选择一名候选人，assignee 填岗位 id。delivery=direct 表示由选中的本人执行，team 表示交给该岗位决定如何向团队派工，仅 team 非空的候选人支持。明确要求本人执行时尊重指定人选。可以选自己或其他合适岗位。无人适合时用 answer 说明。其余动作这些字段留空。',
             ...(trial
               ? [
@@ -754,7 +754,7 @@ export function confirmedRequest(s, j) {
               新增岗位: j.addedRoles,
               新增岗位并发上限: o.roles
                 .filter((r) => j.addedRoles?.includes(r.id))
-                .map((r) => ({ id: r.id, 岗位: r.title, 名额: r.instanceLimit || 2 })),
+                .map((r) => ({ id: r.id, 岗位: r.title, 名额: r.instanceLimit || '不限' })),
               核实要求:
                 '按当前名额和独立工作范围核对实际并行条件。上限为 1 时同岗多个实例仍会排队。只安排已经具备条件的分工，不假定后续会自动扩容。',
             }

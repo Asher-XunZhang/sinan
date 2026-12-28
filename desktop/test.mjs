@@ -1,3 +1,4 @@
+import { materialBrowser } from '../tests/material-browser.mjs'
 import { zstdCompressSync } from 'node:zlib'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { _electron as electron } from 'playwright-core'
@@ -115,6 +116,9 @@ try {
   await page.locator('nav').getByRole('button', { name: '角色对话', exact: true }).click()
   await button('司南设置').click()
   await page.getByText('司南设置', { exact: true }).first().waitFor()
+  await button('保存的资料').click()
+  mkdirSync(join(temp, 'Desktop'), { recursive: true })
+  await materialBrowser({ page, home: temp, output: out, resize })
   await button('Agent 接入').click()
   const directory = page.getByRole('region', { name: '本机已检测到' })
   const codex = directory.getByRole('button', { name: /Codex/ })

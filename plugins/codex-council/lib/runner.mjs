@@ -1,10 +1,14 @@
 import {
   evidenceGuide,
+  requiresReplicas,
   handoffContext,
   receiptContext,
   scheduleEvidence,
   collaborationIssue,
 } from './schedule-evidence.mjs'
+import { archiveChoices, reviewReferences } from './continuity.mjs'
+import { amendments, amendedNeeds } from './branch-contract.mjs'
+import { custodyIssue, recipients } from './takeover.mjs'
 import { startTrial, trialEvidence, trialGuide, schedulingReview } from './delivery-trials.mjs'
 import { candidatesFor, writingVersion } from './capabilities.mjs'
 import { evaluateProposals } from './capability-review.mjs'
@@ -139,7 +143,6 @@ const contracts = {
       model: null,
       effort: null,
       voter: bool,
-      instanceLimit: { type: 'integer', enum: [1, 2, 3, 4] },
     }),
     relations: array({
       op: ['add', 'remove'],
@@ -164,6 +167,7 @@ const contracts = {
       needs: { type: 'array', items: { type: 'integer' } },
       write: bool,
       parallel: bool,
+      takeover: null,
     }),
   }),
 }
@@ -275,7 +279,7 @@ function evidence(s, j, digest) {
         effort,
         pinned,
         voter,
-        instanceLimit = 2,
+        instanceLimit = 0,
         canManageOrg,
         canImproveResponse,
       }) => ({
@@ -348,6 +352,13 @@ function label(r) {
 function snapshotJob(store, id) {
   return item(store.read().jobs, id)
 }
+// A completed instance is distinct from a position on the roster.
+function closeout(s, j) {
+  if (!j.administrator || !j.origin || j.prepares || j.study) return
+  const work = s.jobs.find((x) => x.id === j.origin && x.org === j.org && x.kind === 'work')
+  if (work?.status !== 'done' || !work.addedRoles?.length) return
+  return work
+}
 async function govern(store, id, stage, models, records, references) {
   const s = store.read(),
     j = item(s.jobs, id),
@@ -360,8 +371,19 @@ async function govern(store, id, stage, models, records, references) {
   const samples = !j.administrator && !records ? examplesForReview(s, o) : undefined
   const groups = !records && !j.administrator ? staffingEvidence(s, j) : []
   const digest = j.focusedReview && reviewDigest(s, j)
+  const delivered = closeout(s, j)
   const facts = JSON.stringify({
     ...evidence(s, j, digest),
+    本次交付收尾: delivered && {
+      任务: delivered.id,
+      新增岗位: delivered.addedRoles,
+      实例: (delivered.instances || [])
+        .filter((x) => delivered.addedRoles.includes(x.actor))
+        .map((x) => [x.actor, x.id, x.status, x.ended]),
+      最终接管: delivered.steps
+        .filter((x) => x.takeover)
+        .map((x) => [x.actor, x.status, x.confirmed, x.takeover.version]),
+    },
     selectedTurns: records,
     samples,
     组织方法论: o.principles?.current?.text,
@@ -383,12 +405,15 @@ async function govern(store, id, stage, models, records, references) {
         x.prerequisite.actor === j.administrator,
     )?.prerequisite
   const minimum = prerequisite?.newRoleConcurrency
-  const needsCapacity = [2, 3, 4].includes(minimum)
+  const needsCapacity = requiresReplicas(minimum)
   const propose = (correction = '') =>
     stage(
       proposer,
       'propose',
       historyRules +
+        (delivered
+          ? '实例有结束回执即已结束。先核对交接、在途任务和授权，再按原目标决定是否撤岗。需要撤岗且条件已满足时，从 roster 移除并登记 handoffs；决定保留时写明依据。不得把调整并发设置当成回收实例或撤岗。'
+          : '') +
         (!records ? trialGuide : '') +
         (!records && !j.prepares
           ? '对照调度复盘中实际派工、承担复核者、授权覆盖和等待。等待按原因分别去重，可能重叠，不可相加或视作可节省工时。reason 指出最有依据的瓶颈与反证，比较维持和一项替代分工。若证据支持并在审议范围内，用 trials 给出可撤回的试验，写明失败条件。若需先变更职责或授权，不替代审议或擅自授权。无可比依据可保持现状并指出下一次需采集什么。专项申请不得借机改变无关项目。'
@@ -415,7 +440,7 @@ async function govern(store, id, stage, models, records, references) {
         (records ? '变更组织时 evidence 列出提案所依据的轮次 key，无需变更时留空。' : '') +
         '若用户明确要求自主增岗并行，优先选择能直接贡献项目产物、可拆分为多个实质成果的新岗位。不要仅为记录协作或汇报而设岗，相关信息司南会自动记录。确保协调人能调度新增岗位和核心交付岗位。需要跨部门调度时可按职责给协调人添加仅限该项目的委派关系，覆盖所需实施岗位，按需试行专业指导、调度与签收分离。不要让专业人员重复派工。' +
         '根据用户目标、近期任务、岗位和既往调整，拟订组织方案。可调整整个部门、层级、分工、决策席位、同岗人数、招募新职能、替换低效或交接负担过重的成员。' +
-        '不以近期没有记录作为唯一解聘依据。reason 说明证据、人数依据和预期效果。无需变更则 keep=true 且所有数组为空。否则 roster 提供除最高负责人外的全量人员，每人一个唯一名称，通常临时并行无需新岗位。用户明确要求组织真实新增岗位时，按目标设计新的专业职责，保留原成员和授权。instanceLimit 是岗位并发上限，1 到 4，默认 2，无明确依据沿用原值。按资源和独立任务需求调整，不增加席位。' +
+        '不以近期没有记录作为唯一解聘依据。reason 说明证据、人数依据和预期效果。无需变更则 keep=true 且所有数组为空。否则 roster 提供除最高负责人外的全量人员，每人一个唯一名称，通常临时并行无需新岗位。用户明确要求组织真实新增岗位时，按目标设计新的专业职责，保留原成员和授权。新岗位默认不限并发。instanceLimit 为 0 或未设置表示不限，正整数是用户设置的单项目内同岗并发上限。不能修改上限。组织自主决定实际分工与实例数，不增加席位。' +
         '保留者沿用 id，新增用 new-英文编号。parent 为上级 id。最高负责人为 1 级，其余层级仅由直属上级推导，项目管理与任务委派不改变层级。各项目内禁止回派成环。保持 pinned 成员原样。' +
         (j.administrator && o.policy.mode === 'off' ? '' : '至少保留两名 voter。') +
         '移除每人必须在 handoffs 填原 id、接任者 to 和可执行交接 note。' +
@@ -427,7 +452,7 @@ async function govern(store, id, stage, models, records, references) {
         (needsCapacity
           ? '。本次开工前提要求新增岗位可同时处理至少 ' +
             minimum +
-            ' 项独立工作。请在本次提案为对应新岗位设置足够的 instanceLimit。上限不会预先启动实例。不能满足时选择 keep 并说明原因，不要假定有第二次自动扩容。'
+            ' 项独立工作。请设计能独立拆分的职责，新增岗位默认不限并发，实际实例由后续派工启动。不能满足时选择 keep 并说明原因，不要假定有第二次自动扩容。'
           : '') +
         '。决策资料为 ' +
         facts +
@@ -443,8 +468,7 @@ async function govern(store, id, stage, models, records, references) {
           (r) =>
             r?.id?.startsWith('new-') &&
             !o.roles.some((x) => x.id === r.id) &&
-            [1, 2, 3, 4].includes(r.instanceLimit ?? 2) &&
-            (r.instanceLimit ?? 2) >= minimum,
+            (!r.instanceLimit || r.instanceLimit >= minimum),
         ))
     if (!satisfies(plan))
       plan = await propose(
@@ -571,12 +595,13 @@ export function scheduler(
 ) {
   const empty = join(home, 'review')
   mkdirSync(empty, { recursive: true })
-  const broker = dispatchBroker(store)
-  const active = new Map(),
-    acquire = slots()
+  const active = new Map()
   let stopping = false
   async function perform(id, entry) {
-    const { controller } = entry
+    // Directory ownership is decided before claim. Each execution has its own
+    // actor sessions, delivery leases, assignment arbitration and turn queue.
+    const { controller, broker } = entry
+    const acquire = slots()
     const { signal } = controller
     let seq = 0,
       timingChoice
@@ -780,6 +805,8 @@ export function scheduler(
         meta.reconsider === true ||
         (blank && phase === 'dispatch' && !meta.dependsOnPrior && meta.single === false)
       const canRequest =
+        !meta.takeover &&
+        !meta.recovery &&
         j.kind === 'work' &&
         ['work', 'accept', 'report', 'review', 'dispatch', 'delegate', 'inspect'].includes(phase)
       const spec = {
@@ -799,7 +826,40 @@ export function scheduler(
         study: !!j.study,
         prompt: label(role) + prompt,
       }
+      if (meta.recovery) {
+        Object.assign(spec.outputSchema.properties, {
+          retry: bool,
+          scratch: bool,
+          upstream: { type: 'string' },
+        })
+        spec.outputSchema.required.push('retry', 'scratch', 'upstream')
+      }
+      if (meta.correctable?.length) {
+        Object.assign(spec.outputSchema.properties, {
+          correctBranch: { type: 'string' },
+          counterexample: { type: 'string' },
+        })
+        spec.outputSchema.required.push('correctBranch', 'counterexample')
+        spec.prompt +=
+          '\n如果本层发现违反既定要求且可由原执行者在已合入文件中修正的新问题，填 blocked，并在 correctBranch 选一个可退回分支，counterexample 明确原要求、复现、预期、实测与复验方法。只能退回一次，仍由原复核人复验。涉及外部动作、授权、跨分支变更、缺少前置或无法安全重做时不要退回。其他情况两字段填空字符串。可退回分支 ' +
+          JSON.stringify(meta.correctable)
+      }
+      if (meta.takeover) {
+        Object.assign(spec.outputSchema.properties, {
+          confirmed: bool,
+          verification: { type: 'string' },
+          waitingFor: { type: 'array', items: { type: 'string' } },
+        })
+        spec.outputSchema.required.push('confirmed', 'verification', 'waitingFor')
+      }
+      if (spec.outputSchema.properties.assignments)
+        spec.prompt +=
+          '\nassignments[].takeover 通常留空。若有明确的维护交接，请在本层实际承担接管的成员的分工上填写最终接管范围和必要复验，司南会在全部分支合入后单独唤起该成员。接管人仍可提前完成开发，不等他人后续交付。若应由下级选择接管人，在 task 说明要求，由下级登记，不要重复登记或要求提前签收。'
       const list = { type: 'array', items: { type: 'string' } }
+      const archive =
+        phase === 'propose' && j.prepares && !j.study
+          ? archiveChoices(store.read(), item(store.read().orgs, j.org), j)
+          : []
       if (phase === 'propose' && !j.study) {
         spec.outputSchema.properties.trials = array({
           action: ['start', 'adopt', 'stop'],
@@ -853,6 +913,13 @@ export function scheduler(
         }
         spec.prompt = label(role) + prompt
       }
+      if (archive.length) {
+        spec.outputSchema.properties.inherit = array({ role: null, method: null, reason: null })
+        spec.outputSchema.required.push('inherit')
+        spec.prompt +=
+          '\n撤岗时留下的本项目方法。比较新岗位的职责和适用边界，只有确有相同工作时在 inherit 填新岗临时编号 role、方法 id 填 method、适用理由 reason。只试用，不复制身份、权限和历史，无匹配填空数组。' +
+          JSON.stringify(archive)
+      }
       if (phase === 'review' && meta.independent) {
         spec.outputSchema.properties.coverage = byDimension({
           status: ['pass', 'fail', 'unknown', 'na'],
@@ -871,7 +938,7 @@ export function scheduler(
       }
       if (meta.reconsider) {
         spec.prompt +=
-          '\nparallelLeads 仅在用户明确要求不同派工人所带分支同时实施（多条指挥链并行）时填 required。选有权覆盖这些分支的团队交付；若需跨团队调度，安排有权各方开工共同决策，不要只邀会签。主动并行、单主管带多个实例或仅要求多部门协作均填 none。用户明确撤销要求时才填 withdrawn。roleRequirement 表达用户对本次真实增岗的要求，明确要求填 new，只有用户补充明确撤销该要求时填 withdrawn，其他填 none。已有新岗决议时仍保留原要求。临时岗位需要收回时，派工前约定常设岗位接手哪些产物、如何验证交接，并在最终汇报中按已获授权申请后续调整，尚无生效回执不得宣称已撤。未满足时，请由有权限的角色填写 organizationGoal 并设 beforeWork 为 true，不能复用旧岗。若要求实际新增岗位并为它增配副本参与并行实施，必须保留首个实例与额外实例，newRoleConcurrency 填所需的最低总名额（2 到 4）。仅一个新岗位执行一项工作时填 0。需要增配时，在 organizationGoal 写出对应岗位、可并行的工作及资源边界。否则填 0。不把实例数量当作已并行的证据。'
+          '\nparallelLeads 仅在用户明确要求不同派工人所带分支同时实施（多条指挥链并行）时填 required。选有权覆盖这些分支的团队交付；若需跨团队调度，安排有权各方开工共同决策，不要只邀会签。主动并行、单主管带多个实例或仅要求多部门协作均填 none。用户明确撤销要求时才填 withdrawn。roleRequirement 表达用户对本次真实增岗的要求，明确要求填 new，只有用户补充明确撤销该要求时填 withdrawn，其他填 none。已有新岗决议时仍保留原要求。临时岗位需要收回时，派工前约定常设岗位接手哪些产物、如何验证交接，并在最终汇报中按已获授权申请后续调整，尚无生效回执不得宣称已撤。未满足时，请由有权限的角色填写 organizationGoal 并设 beforeWork 为 true，不能复用旧岗。若要求实际新增岗位并为它增配副本参与并行实施，必须保留首个实例与额外实例，newRoleConcurrency 填所需的最低同时实施数（至少 2，保留用户明确指定的数量）。仅一个新岗位执行一项工作时填 0。需要增配时，在 organizationGoal 写出对应岗位、可并行的工作及资源边界。否则填 0。不把实例数量当作已并行的证据。'
         spec.outputSchema = schema({
           assignee: null,
           delivery: ['direct', 'team'],
@@ -882,7 +949,7 @@ export function scheduler(
           beforeWork: bool,
           roleRequirement: ['none', 'new', 'withdrawn'],
           parallelLeads: ['none', 'required', 'withdrawn'],
-          newRoleConcurrency: { type: 'integer', enum: [0, 2, 3, 4] },
+          newRoleConcurrency: { type: 'integer' },
           ...consultationFields,
         })
       } else if (phase === 'dispatch' && j.review === 'adaptive') {
@@ -893,6 +960,29 @@ export function scheduler(
         spec.prompt += '\n' + reviewGuidance
       }
       if (phase === 'report' && j.kind === 'work') {
+        const state = store.read(),
+          org = item(state.orgs, j.org)
+        const project = state.projects.find((x) => x.id === j.project && x.org === j.org)
+        if (
+          org.policy.mode !== 'off' &&
+          !project?.manager &&
+          project?.owner === 'auto' &&
+          j.steps.some((x) => x.phase === 'work') &&
+          (j.deliveryTrial || j.steps.some((x) => x.phase === 'dispatch' && x.assignments?.length))
+        ) {
+          spec.outputSchema.properties.divisionIdea = { type: 'string' }
+          spec.outputSchema.required.push('divisionIdea')
+          spec.prompt +=
+            '\n依据实际调度而非头衔判断本项目是否值得发起有限分工试验。若有证据支持，divisionIdea 写明一种替代方案、反证、比较指标与回退条件（限 400 字），供有权者在组织复盘审议。不得自行扩权。无依据填空，不影响交付判定。'
+        }
+        if (recipients(j).size)
+          spec.prompt +=
+            '\n最终接管记录（检查内容、版本及接管人）' +
+            JSON.stringify(
+              j.steps
+                .filter((x) => x.takeover)
+                .map((x) => [x.role, x.status, x.takeover.version, x.verification]),
+            )
         if (j.addedRoles?.length && role.canManageOrg)
           spec.prompt +=
             '\n核对用户对临时岗位及实例的收尾要求。需要回收时，分清交付验收、交接和组织决议。已完成交接且没有在途工作，可用 organizationGoal 申请按授权缩减或撤销，写明接手岗位、复验结果和范围。仅有计划时列明缺口，实际变更以生效记录为准。'
@@ -966,6 +1056,8 @@ export function scheduler(
           mode: ['adjust', 'delegate', 'pause'],
           after: ['independent', 'success', 'artifact'],
           artifact: null,
+          contract: null,
+          needsBranches: list,
           task: null,
         })
         spec.outputSchema.required.push('handoffs')
@@ -1011,7 +1103,7 @@ export function scheduler(
           '\n用户已终止旧方案。以下最新决定适用于本次任务的所有岗位，优先于此前安排。先核对已有进度和文件，遵守原有权限、复核要求和输出格式，不再执行被替换的方案。\n' +
           j.goal
       const key = ++seq
-      let release, branch, inspection, script
+      let release, branch, inspection, script, buildCopy
       function assertAccess() {
         signal.throwIfAborted()
         const s = store.read(),
@@ -1026,6 +1118,28 @@ export function scheduler(
       function live(update) {
         store.update((s) => {
           const x = item(s.jobs, id)
+          if (
+            !update &&
+            signal.aborted &&
+            waits.length &&
+            x.live?.some((v) => v.key === key && v.phase === 'waiting')
+          ) {
+            // A canceled request never starts a turn. Preserve its actual waits
+            // without synthesizing a step or a second receipt.
+            ;(x.stoppedWaits ??= []).push({
+              phase: 'waiting',
+              waitingFor: phase,
+              role: role.title,
+              actor: role.id,
+              branch: meta.branch,
+              instanceId: meta.instanceId,
+              instanceNumber: meta.instanceNumber,
+              since: queuedAt,
+              at: Date.now(),
+              status: 'canceled',
+              waits,
+            })
+          }
           x.live = (x.live || []).filter((v) => v.key !== key)
           if (update)
             x.live.push({
@@ -1082,6 +1196,7 @@ export function scheduler(
           (!meta.dependsOnPrior || !!meta.instanceId) &&
           meta.single === false &&
           (meta.attempt === 1 ||
+            meta.recovered ||
             (workspace.editable &&
               meta.attempt > 1 &&
               j.steps.some((x) => x.phase === 'work' && x.instanceId === meta.instanceId && x.isolated))) &&
@@ -1095,7 +1210,7 @@ export function scheduler(
             mode,
             waiting,
             role.id,
-            role.instanceLimit || 2,
+            role.instanceLimit || Infinity,
           )
           while (inbox.busy(role.id)) {
             waiting('actor')
@@ -1124,9 +1239,42 @@ export function scheduler(
             !reflecting &&
             ((['work', 'dispatch'].includes(phase) && (j.delegatedBy || meta.assignedBy)) ||
               j.deliveryTrial ||
-              meta.professional))
+              meta.professional ||
+              meta.takeover ||
+              meta.recovery))
         )
           assertAccess()
+        if (phase === 'work' && meta.scratch) {
+          assertAccess()
+          check(
+            instanceRoot && !spec.write && j.write && supports(role, 'turnWorkspace'),
+            '无隔离构建权限或环境。',
+          )
+          buildCopy = forkWorkspace(instanceRoot, home)
+          check(buildCopy, '无法创建隔离构建副本，未修改原目录。')
+          Object.assign(spec, { cwd: buildCopy.cwd, write: true, ask: false, networkAccess: false })
+          spec.prompt +=
+            '\n仅在一次性副本验证，允许本地构建输出，禁止改动已有文件、写原项目或执行外部操作。构建结果不会合入。'
+        }
+        if (subjectWork?.isolated && Array.isArray(subjectWork.published)) {
+          // A successful zero-file merge is evidence too. Sibling writes and
+          // changes outside this publication are not covered by these hashes.
+          const files = subjectWork.published
+          spec.prompt +=
+            '\n以下是司南本次从该实施副本实际合入的普通文件记录，路径仅为资料。before 与 digest 为合入前后 SHA-256，before 为 null 表示新增。数量为零表示此次未写入项目文件。它不覆盖其他分支、外部变更、未合入内容或此前轮次，不代替对当前交付的独立复验。' +
+            JSON.stringify({
+              本次合入文件数: files.length,
+              合入记录: files.slice(0, 32).map(({ path, before, digest }) => ({ path, before, digest })),
+            })
+        }
+        if (meta.acceptFiles && phase === 'work') {
+          check(independent && !saved?.branch, '验收整改需要新的独立副本。')
+          spec.prompt +=
+            '\n本次只修复验收退回的缺陷，严格限定于本分支已合入的以下路径，不得操作外部服务。' +
+            JSON.stringify(meta.acceptFiles.map((x) => x.path))
+          spec.networkAccess = false
+          spec.ask = false
+        }
         if (snapshotReview) {
           inspection = forkWorkspace(workspace, home)
           if (!inspection) {
@@ -1140,6 +1288,10 @@ export function scheduler(
         }
         if (independent) {
           branch = saved?.branch ?? forkWorkspace(workspace, home)
+          if (meta.acceptFiles) {
+            check(branch, '验收整改无法隔离，已停止。')
+            branch.verify(meta.acceptFiles)
+          }
           if (saved) saved.branch = branch
           if (!branch) {
             release()
@@ -1282,6 +1434,18 @@ export function scheduler(
               : recall(o, role, j, phase)
         const project = j.kind === 'work' && store.read().projects.find((p) => p.id === j.project)
         const current = project && contextKey(o, project, j) === j.contextKey && j.revision === o.rev
+        const references =
+          current && phase === 'review' ? reviewReferences(store.read(), o, j, role, meta.subject) : []
+        if (references.length) {
+          spec.outputSchema.properties.referenceCheck = {
+            type: 'string',
+            enum: ['', ...references.map((x) => x.id)],
+          }
+          spec.outputSchema.required.push('referenceCheck')
+          spec.prompt +=
+            '\n同项目其他复核岗位已核验的检查要点。只在适用时参考，依据本次输入独立构造正反例，不能把历史结论当成当前证据。referenceCheck 仅填本轮实际采用并在 checks 写明实测结果的一项 ID，否则留空。' +
+            JSON.stringify(references)
+        }
         const repair = prepareRework(j, spec, meta, schema)
         const feedback = current && economyAdvice(store.read(), j, role, phase, meta, memory.methods)
         if (feedback) spec.prompt += feedback
@@ -1472,7 +1636,7 @@ export function scheduler(
           spec.prompt +=
             '\n上轮因暂停而中断，现已明确恢复。先核对工作目录、已有结果和外部状态，只继续未完成的工作。切勿重放已执行的外部操作，状态无法确认时报告阻碍。'
         if (latest.kind === 'work' && ['dispatch', 'work', 'accept', 'criteria', 'review'].includes(phase))
-          spec.prompt += handoffContext(latest, meta.branch)
+          spec.prompt += handoffContext(latest, meta.branch) + amendments(latest, meta.branch)
         if (latest.kind === 'work' && phase === 'work' && meta.branch)
           spec.prompt +=
             '\n按本分支当前阶段的交付目标判定状态。本分支提交 done 后才能进入后续复核和上级验收，尚未开始的本分支复核、上级签收只列为待办，不能提前宣称通过，也不以缺少这些后续回执阻塞提交。' +
@@ -1536,6 +1700,13 @@ export function scheduler(
               ? '\n开工讨论后确定的统一交付约定，以分支任务为执行范围，不扩大授权。' +
                 latest.deliveryPlan.decision
               : '\n' + latest.agreement.text
+        if (latest.kind === 'work' && (phase === 'review' || phase === 'accept')) {
+          spec.prompt +=
+            '\n验收依据按被测对象分别记录。真实交付和明确要求的检测能力都须按原约定核验，已退回项逐条复验。若替换了被测实现，区分模拟输入、实际交付的缺陷与仅在替换版中出现的错误。只有事先约定由随附用例自动识别该类变化，才能据此认定用例漏检或误拒。明确由复核人判断的内容须亲自实测并留证。约定外的改进另记建议，不据此退回。' +
+            (phase === 'review'
+              ? '在 checks.method 先写核验对象及职责依据，checks.verified 分列真实版本与替换实验的结果。findings 只写有原始要求和失败证据的阻塞项。'
+              : '验收引用独立复核结论时核对适用范围及版本。')
+        }
         const notify = (update) => {
           if (signal.aborted) return
           live({
@@ -1636,8 +1807,36 @@ export function scheduler(
               result.summary.trim(),
             'Agent 未返回有效任务结论。',
           )
+        if (buildCopy) {
+          assertAccess()
+          buildCopy.verifyInputs()
+        }
+        if (phase === 'work' && meta.branch && result.status === 'done') {
+          const added = amendedNeeds(snapshotJob(store, id), meta.branch).filter(
+            (x) => !meta.confirmedInputs?.includes(x),
+          )
+          if (added.length)
+            result = {
+              ...result,
+              status: 'blocked',
+              blockedBy: 'dependency',
+              summary: '当前快照未核实调整后的前置交付，合入后须重新核对。' + result.summary,
+            }
+        }
+        if (meta.correctable?.length && result.correctBranch?.trim())
+          result = { ...result, status: 'blocked' }
+        if (meta.takeover) {
+          assertAccess()
+          if (result.confirmed !== true || !result.verification?.trim() || result.waitingFor?.length)
+            result = {
+              ...result,
+              status: 'blocked',
+              summary: '最终接管尚未确认或缺少复验依据。' + result.summary,
+            }
+        }
         if (phase === 'report' && result.status === 'done' && j.kind === 'work') {
-          const issue = collaborationIssue(snapshotJob(store, id))
+          const issue =
+            collaborationIssue(snapshotJob(store, id)) || custodyIssue(store.read(), snapshotJob(store, id))
           if (issue) result = { ...result, status: 'blocked', summary: issue }
         }
         const receipt = {
@@ -1686,7 +1885,7 @@ export function scheduler(
           repair,
           result,
           phase,
-          meta.attempt < (meta.independent || j.review === 'adaptive' ? 3 : 2),
+          !meta.recovered && meta.attempt < (meta.independent || j.review === 'adaptive' ? 3 : 2),
         )
         const checks = phase === 'review' && fieldsOf(result.checks, ['mode', 'method', 'verified', 'gaps'])
         let coverage
@@ -1710,7 +1909,7 @@ export function scheduler(
               ...result,
               status: 'blocked',
               blockedBy: external ? result.blockedBy : fixable ? 'delivery' : result.blockedBy,
-              returnForCorrection: !external && fixable && meta.attempt < 3,
+              returnForCorrection: !meta.recovered && !external && fixable && meta.attempt < 3,
               summary:
                 (verdict.failures.length ? '整体验收未通过。' + verdict.failures.join('；') + '\n' : '') +
                 result.summary,
@@ -1752,7 +1951,7 @@ export function scheduler(
           if (result.status === 'done' || result.blockedBy === 'dependency') {
             assertAccess()
             try {
-              receipt.published = branch.publish()
+              receipt.published = branch.publish(meta.acceptFiles)
             } catch (error) {
               const summary = '并行交付未合入。' + error.message.slice(0, 300)
               result = {
@@ -1779,6 +1978,13 @@ export function scheduler(
             x.organizationRequests ??= {}
             x.organizationRequests[role.id] = result.organizationGoal.trim().slice(0, 4000)
           }
+          if (
+            phase === 'report' &&
+            spec.outputSchema.properties.divisionIdea &&
+            typeof result.divisionIdea === 'string' &&
+            result.divisionIdea.trim()
+          )
+            x.divisionIdea = result.divisionIdea.trim().slice(0, 400)
           if (phase === 'work')
             for (const m of x.dialogue || []) {
               if (
@@ -1796,6 +2002,20 @@ export function scheduler(
             phase,
             ...meta,
             ...receipt,
+            ...(meta.recovery && {
+              retry: result.retry === true,
+              scratch: result.scratch === true,
+              upstream: result.upstream,
+            }),
+            ...(meta.takeover && {
+              confirmed: result.status === 'done' && result.confirmed === true,
+              waitingFor: Array.isArray(result.waitingFor)
+                ? result.waitingFor
+                    .filter((x) => typeof x === 'string' && x.length <= 100)
+                    .slice(0, j.snapshot.length)
+                : [],
+              verification: result.verification?.trim().slice(0, 1000),
+            }),
             evidence:
               phase === 'work' ? fieldsOf(result.evidence, ['source', 'verified', 'gaps']) : undefined,
             checks: checks || undefined,
@@ -1852,6 +2072,11 @@ export function scheduler(
             model: role.model,
             effort: role.effort,
             professional: meta.professional || undefined,
+            ...(meta.correctable?.length &&
+              result.correctBranch && {
+                correctBranch: result.correctBranch.slice(0, 120),
+                counterexample: result.counterexample?.slice(0, 3000),
+              }),
             assignments: result.assignments?.map((a) => ({
               ...a,
               title: j.snapshot.find((r) => r.id === a.role)?.title,
@@ -1867,6 +2092,16 @@ export function scheduler(
               version,
               requires,
             })),
+            ...(references.length && {
+              offeredChecks: references.map(({ id, version, author, job }) => ({
+                id,
+                version,
+                author,
+                job,
+              })),
+              referencedCheck:
+                checks?.verified && references.find((x) => x.id === result.referenceCheck)?.id,
+            }),
             usedMethod: memory.methods.find((m) => m.id === result.used),
             reviewScript: script?.save(x, result),
             playbook:
@@ -1906,6 +2141,7 @@ export function scheduler(
         throw error
       } finally {
         try {
+          buildCopy?.dispose()
           script?.dispose()
           inspection?.dispose()
           if (!saved) branch?.dispose()
@@ -2195,7 +2431,7 @@ export function scheduler(
             result = await stage(role, 'dispatch', prompt, { reconsider: true })
             // Freeze the confirmed requirement before opening a meeting or touching project files.
             const withdrawn = initial.assignment.hasClarification && result.roleRequirement === 'withdrawn'
-            const requested = [2, 3, 4].includes(result.newRoleConcurrency)
+            const requested = requiresReplicas(result.newRoleConcurrency)
               ? result.newRoleConcurrency
               : Number(result.roleRequirement === 'new')
             const minimum = initial.preparedBy
@@ -2258,7 +2494,10 @@ export function scheduler(
       const final = snapshotJob(store, id)
       if (state === 'done') {
         message =
-          collaborationIssue(final) || deliveryIssue(final) || reviewIssue(instanceRoot, final.steps)
+          collaborationIssue(final) ||
+          custodyIssue(store.read(), final) ||
+          deliveryIssue(final) ||
+          reviewIssue(instanceRoot, final.steps)
         if (!message && final.acceptBy && !approvedStep(final, final.acceptBy))
           message = '缺少指定验收人对最终交付的独立验收依据。'
         if (message) state = 'blocked'
@@ -2275,7 +2514,13 @@ export function scheduler(
         const step =
           final.steps.findLast((t) => {
             if (t.advisory || t.phase === 'report') return false
-            const key = JSON.stringify([t.phase, t.branch, t.actor, t.subject, t.workerId])
+            const key = JSON.stringify([
+              t.phase,
+              t.branch,
+              t.actor,
+              t.subject,
+              t.branch ? undefined : t.workerId,
+            ])
             if (t.status === 'done') resolved.add(key)
             return t.status === 'blocked' && !resolved.has(key)
           }) ?? final.steps.findLast((t) => !t.advisory && t.phase === 'report' && t.status === 'blocked')
@@ -2308,6 +2553,14 @@ export function scheduler(
         store.update((s) => {
           const j = item(s.jobs, id)
           if (signal.aborted && j.status === 'running') j.status = 'stopping'
+          if (!signal.aborted && j.status === 'running' && j.kind === 'work' && state === 'done') {
+            const issue = custodyIssue(s, j)
+            if (issue) {
+              state = 'blocked'
+              j.outcome = state
+              message = issue
+            }
+          }
           if (!signal.aborted && j.status === 'running' && ['done', 'blocked'].includes(state))
             for (const { step, practice } of notes.flat()) j.steps[Number(step) - 1].practice = practice
           if (!signal.aborted && !j.study && j.status === 'running' && ['done', 'blocked'].includes(state))
@@ -2340,24 +2593,24 @@ export function scheduler(
       store.update((s) => {
         for (const o of s.orgs) if (o.rankExpiry <= now) refreshTree(o, now)
       })
-    if (
-      due(store.read(), now).length &&
-      store.read().jobs.filter((x) => x.status === 'queued').length < 198
-    )
-      store.update((s) => schedule(s, now))
-    while (active.size < 2) {
+    if (due(store.read(), now).length) store.update((s) => schedule(s, now))
+    while (!stopping) {
       const id = nextJob(store.read())
       if (!id) break
       store.update((s) => claim(s, id))
       const controller = new AbortController()
-      const entry = { controller }
+      const entry = { controller, broker: dispatchBroker(store) }
       active.set(id, entry)
       entry.done = perform(id, entry)
     }
   }
   return {
     tick,
-    control: (action) => broker.fleet.control(action, models),
+    control: (action) => {
+      const run = active.get(action.job)
+      check(run, '实例已结束或不属于此任务。')
+      return run.broker.fleet.control(action, models)
+    },
     activity: (id) => active.get(id)?.activity,
     deliver: (id, actor) => active.get(id)?.deliver?.(actor),
     convene: (id) => active.get(id)?.convene?.(),

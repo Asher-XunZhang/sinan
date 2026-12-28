@@ -1,3 +1,4 @@
+import { amendment } from './branch-contract.mjs'
 import { depend, artifactPath } from './dependencies.mjs'
 import { incoming } from './uploads.mjs'
 import { annotated, needsConfirmation } from './annotations.mjs'
@@ -152,7 +153,7 @@ export function selectWorkers(j, view, actor, branch, mode) {
   return chosen.map((x) => item(j.instances, x.id))
 }
 export const handoffGuide =
-  '由你结合本轮编号指令、依赖和在办工作，判断哪些分支需要改变。无关工作继续，普通知会不触发暂停。需要主管自行协调下属时用 adjust 转交主管，branch 留空。调整执行中的做法用 adjust，需要立即停下实施时用 pause 并在 task 写明原因和恢复条件。委派授权只允许追加任务，暂停和调整须有管理权且为该分支实际派工人。只能暂停明确指派给你管理的实施分支，不会递归暂停主管下属。target 填授权下属名称，branch 填具体分支编号，仅当该岗全部在办实施均受影响时填 *。同岗多分支可分别安排。pause 仅能依据本轮指令或主管转交，须明确恢复才会继续，不要声称已经停下。pause 和 adjust 填 after=independent，artifact 留空。'
+  '由你结合本轮编号指令、依赖和在办工作，判断哪些分支需要改变。无关工作继续，普通知会不触发暂停。需要主管自行协调下属时用 adjust 转交主管，branch 留空。调整执行中的做法用 adjust，需要立即停下实施时用 pause 并在 task 写明原因和恢复条件。委派授权只允许追加任务，暂停和调整须有管理权且为该分支实际派工人。只能暂停明确指派给你管理的实施分支，不会递归暂停主管下属。target 填授权下属名称，branch 填具体分支编号，仅当该岗全部在办实施均受影响时填 *。同岗多分支可分别安排。pause 仅能依据本轮指令或主管转交，须明确恢复才会继续，不要声称已经停下。pause 和 adjust 填 after=independent，artifact 留空。若改变协作接口或构建条件，在实际执行分支的 adjust 上用 contract 写给同层共享的接口差异（不含私有对话、数据、凭据），needsBranches 填新增的同层前置分支号。核对尚未执行的消费方和后续验收，不要沿用已失效的约定。无变化一律留空串和空数组。'
 export function relayOrders(s, j, role, turnId, requests, view = controlScope(j)) {
   const actors = new Set()
   if (!Array.isArray(requests) || !turnId || j.kind !== 'work' || j.status !== 'running' || j.outcome)
@@ -235,6 +236,7 @@ export function relayOrders(s, j, role, turnId, requests, view = controlScope(j)
       )
         continue
       try {
+        const delta = amendment(j, worker, role.id, request)
         const mid = post(s, {
           type: 'directRole',
           org: o.id,
@@ -247,6 +249,7 @@ export function relayOrders(s, j, role, turnId, requests, view = controlScope(j)
           [incoming]: source.files,
         })
         Object.assign(item(j.dialogue, mid), {
+          ...delta,
           relay: ref,
           parentMessage: source.id,
           issuerTurn: turnId,

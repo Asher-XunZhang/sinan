@@ -1,5 +1,14 @@
 # 版本记录
 
+## 0.11.0
+
+- 不同项目独立调度。移除全局两项任务、四个模型阶段的限制。升级清除旧版所有岗位的并发上限。新旧岗位默认不限，用户可以主动给岗位设置上限，每个项目单独计数。相同目录、嵌套目录和明确的前置依赖仍会等待。
+- [保存的资料](docs/guide.md#整理保存的资料)分为岗位手册、复盘记录和角色对话。支持正文搜索、分页、编辑、跨页多选、批量删除、导出和多文件导入。导入前预览重复与冲突，副本不自动成为工作依据。
+- [需求变更后的调度](docs/delivery-recovery.md)可登记新的依赖与接口约定。指定上游通过后重新调度相关分支。常规返工结束时保留具体反例，有新依据时由主管安排整改，仍须独立复验。主管验收发现新的反例时，可将尚无下游依赖的独立交付退回原分支修正。只读复核需要构建时，可在原授权内使用临时副本。
+- 交接按合入后的版本确认。接收人可以核对文件校验值，等所需的复验记录到齐后继续接管。区分实例结束与撤岗，组织复盘也须核对交接版本。复核按约定区分程序行为、回归用例与检测工具。复核人可参考同一项目中已验证的检查办法。临时岗位撤销后，有依据的方法可由新岗位重新试用。分工试验出现失败时暂停，同一提案不会刷新试验次数。
+
+资料列表参考 Apple 的[列表与表格](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)、[搜索框](https://developer.apple.com/design/human-interface-guidelines/search-fields)和[反馈](https://developer.apple.com/design/human-interface-guidelines/feedback)设计。列表只显示摘要，搜索可跳过中间层级。跨页操作显示选中总数，删除前展示实际范围。数据归属和导入规则由司南单独校验。
+
 ## 0.10.0
 
 - 修复 Windows 主窗口最小化后经托盘切换悬浮窗再返回时，页面尺寸可能停在零、导致白屏的问题。司南在 Electron 的[窗口恢复](https://www.electronjs.org/docs/latest/api/base-window#event-restore)和[系统唤醒](https://www.electronjs.org/docs/latest/api/power-monitor#event-resume)事件后，等窗口可见并取得有效尺寸再调整页面。回归测试同时核对窗口、页面尺寸和未发送的草稿。
