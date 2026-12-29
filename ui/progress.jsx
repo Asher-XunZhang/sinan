@@ -1,4 +1,11 @@
-import { TaskFacts, stageLabel } from './task-facts'
+import {
+  TaskFacts,
+  stageLabel,
+  progressRole as who,
+  waitReason,
+  hasLiveSummary,
+  LiveProgress,
+} from './task-facts'
 import { CommandChain } from './trial'
 import { intervals, auditJobs } from '../plugins/codex-council/lib/timeline.mjs'
 import { preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
@@ -7,13 +14,7 @@ import { Circle, CircleAlert, CircleCheck, Clock3 } from 'lucide-react'
 import { phases, statuses } from './common'
 import { TaskMeter } from './task-meter'
 import './progress.css'
-const reasons = {
-  instance: '等同岗名额',
-  actor: '等岗位空闲',
-  directory: '等项目目录释放',
-  capacity: '等执行名额',
-}
-const reason = (x) => reasons[x.waitReason] || '等待' + (phases[x.waitingFor] || '执行')
+const reason = (x) => waitReason(x.waitReason) || '等待' + (phases[x.waitingFor] || '执行')
 function action(x) {
   if (x.waitingFor === 'review' || x.phase === 'review') return stageLabel(x)
   if (x.phase === 'waiting') return reason(x)
@@ -24,10 +25,6 @@ function action(x) {
 const stamp = (n) => new Date(n).toLocaleTimeString('zh-CN', { hour12: false })
 const date = (n) => new Date(n).toLocaleDateString('zh-CN')
 const when = (n, long) => (long ? date(n) + ' ' + stamp(n) : stamp(n))
-const who = (x) =>
-  [x.role, x.instanceNumber || x.number ? '#' + (x.instanceNumber || x.number) : '']
-    .filter(Boolean)
-    .join(' ')
 const pageSize = 24
 function usePage(items, extra) {
   const [index, set] = useState(null)
@@ -113,7 +110,7 @@ function Timeline({ job }) {
                   {wait
                     ? cause === 'upstream'
                       ? '等上游 · ' + (x.upstream || []).join('、')
-                      : reasons[cause] || '等待原因未知'
+                      : waitReason(cause) || '等待原因未知'
                     : action(x) + (x.status ? ' · ' + (statuses[x.status] || x.status) : '')}
                 </small>
               </span>
@@ -201,7 +198,7 @@ function KeyEvents({ job, preparation }) {
         x.since,
         wait ? 'wait' : 'active',
         [who(x), title].filter(Boolean).join(' · '),
-        wait ? reasons[x.waitReason] || (x.waitingFor === 'respond' ? '待协调' : '等待中') : '进行中',
+        wait ? waitReason(x.waitReason) || (x.waitingFor === 'respond' ? '待协调' : '等待中') : '进行中',
         x.branch,
       )
     }
@@ -380,7 +377,16 @@ export function TaskProgress({ job, org, pending, path = [job], jobs = [], showU
       : '查看任务进度'
   return (
     <div className="chat-progress" data-active={active} data-meter={showUsage}>
-      <button type="button" aria-expanded={open} onClick={() => toggle(!open)} title={summary}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={(event) => {
+          // The sticky toggle stays in view even when the first branch has scrolled behind it.
+          if (open) event.currentTarget.parentElement.scrollTop = 0
+          toggle(!open)
+        }}
+        title={hasLiveSummary(job) ? undefined : summary}
+      >
         <span role={job.kind === 'work' ? undefined : 'status'}>
           {job.kind === 'work'
             ? open
@@ -394,6 +400,7 @@ export function TaskProgress({ job, org, pending, path = [job], jobs = [], showU
         <span aria-hidden>{open ? '⌃' : '⌄'}</span>
       </button>
       {showUsage && <TaskMeter key={job.id} job={job} jobs={jobs} />}
+      <LiveProgress job={job} />
       {job.kind === 'work' && <TaskFacts job={job} org={org} pending={pending} prep={prep} chat />}
       {open && <ProgressDetail job={job} path={path} jobs={jobs} />}
     </div>

@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { delimiter, dirname, join, isAbsolute } from 'node:path'
 
 // npm's Windows shim needs a shell. Run its JS entry directly so paths and
@@ -60,9 +61,37 @@ export function codexArgsFor(command, args) {
   return /\.m?js$/i.test(command) ? [process.execPath, [command, ...args]] : [command, args]
 }
 
+// On macOS a linked host skill can trigger a Documents prompt before a turn
+// even starts. Only a locally prepared profile can opt into a smaller catalog.
+// Never provision credentials, edit the global CLI settings or switch on timeout.
+export function codexProfile(env, userHome = homedir(), platform = process.platform) {
+  if (platform !== 'darwin' || env.CODEX_HOME || env.CODEX_SQLITE_HOME) return env
+  const home = join(userHome, '.local/share/codex-council')
+  if (env.COUNCIL_HOME && env.COUNCIL_HOME !== home) return env
+  const profile = join(home, 'agent-runtime')
+  const stat = (path) => lstatSync(path, { throwIfNoEntry: false })
+  const marker = stat(join(profile, '.use-shared-state'))
+  if (!marker) return env
+  const own = (file) => file?.uid === process.getuid() && (file.mode & 0o077) === 0
+  if (
+    !marker.isFile() ||
+    !own(marker) ||
+    ![home, profile].every((dir) => {
+      const info = stat(dir)
+      return info?.isDirectory() && own(info)
+    })
+  )
+    throw Error('司南的 Codex 运行目录或启用文件不属于当前用户、权限过宽或使用了链接。请检查本机设置。')
+  return { ...env, CODEX_HOME: profile, CODEX_SQLITE_HOME: join(userHome, '.codex') }
+}
+
 export function spawnCodex(args, options) {
   const [file, argv] = codexArgsFor(codexCommand(), args)
-  return spawn(file, argv, { ...options, windowsHide: true })
+  return spawn(file, argv, {
+    ...options,
+    env: codexProfile(options?.env ?? process.env),
+    windowsHide: true,
+  })
 }
 
 export function agentCommand(id, env = process.env) {

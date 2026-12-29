@@ -525,6 +525,175 @@ async function waits(page, open, sample, expectEqual, transitionOnly) {
   console.log('Wait controls', sample.review, phases)
 }
 
+// Read only the visible progress summary. The tooltip, blocker panel and
+// timeline already knew the reason before it was visible in the collapsed view.
+async function liveProgress(page, open, { job, state, work, other, waiting, dependency }, expectEqual) {
+  const progress = page.locator('.chat-progress')
+  const toggle = progress.locator(':scope > button[aria-expanded]')
+  const detail = progress.locator('.progress-detail')
+  const summary = progress.locator('.progress-live')
+  const since = job.started - 180000
+  const running = {
+    ...other,
+    key: 'running',
+    actor: work.actor,
+    role: work.role,
+    branch: work.branch,
+    since,
+    task: '生成两份文件',
+  }
+  const waits = [{ at: since, reason: 'directory' }]
+  const queued = { ...other, phase: 'waiting', waitingFor: 'work', waitReason: 'directory', since, waits }
+  const directory = '等项目目录释放'
+  const executing = [running, '执行中', running.task]
+  const delayed = [queued, directory]
+  const steps = job.steps
+  job.steps = []
+  job.started = job.created = since
+  async function check(name, turns) {
+    job.live = turns.map(([turn]) => turn)
+    await open('chat', state, name === 'directory')
+    await progress.locator('.facts-line').waitFor()
+    await checkCollapsed(name, turns)
+  }
+  async function checkCollapsed(name, turns) {
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+    assert.equal(await detail.isVisible(), false)
+    await fits(progress)
+    const items = summary.locator(':scope > span:visible')
+    // Read the displayed fields separately. Task text can contain the same
+    // punctuation as the stage label, and its tooltip can outlive a change.
+    const rows = await items.evaluateAll((items) =>
+      items.map((item) => Array.from(item.children, (field) => field.innerText)),
+    )
+    console.log('Live progress', name, rows)
+    const normalize = (value) => value.normalize('NFKC').replace(/\s+/gu, ' ').trim()
+    const actual = rows.map(([owner, stage, ...rest]) => [
+      normalize(owner),
+      ...normalize(stage).split(/[()]/).filter(Boolean),
+      ...rest.map(normalize),
+    ])
+    const expected = turns.map(([x, ...labels]) => [
+      normalize([x.branch, x.role, x.instanceNumber && '#' + x.instanceNumber].filter(Boolean).join(' ')),
+      ...labels.map(normalize),
+    ])
+    expectEqual(name, actual.sort(), expected.sort())
+    // A sticky control can cover a row even when the row fits the scroll container.
+    expectEqual(
+      name + '/visible',
+      await items.evaluateAll((items) =>
+        items.every((item) => {
+          const root = item.closest('.chat-progress')
+          const bounds = root.getBoundingClientRect()
+          const header = root.querySelector(':scope > button').getBoundingClientRect()
+          const box = item.getBoundingClientRect()
+          return (
+            box.top >= Math.max(bounds.top, header.bottom) &&
+            box.bottom <= bounds.bottom &&
+            item.scrollWidth <= item.clientWidth + 1 &&
+            Array.from(item.children).every((field) => {
+              const rects = Array.from(field.getClientRects()).filter((r) => r.width && r.height)
+              return (
+                rects.length > 0 &&
+                rects.every((r) =>
+                  field.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+                )
+              )
+            })
+          )
+        }),
+      ),
+      true,
+    )
+  }
+  // The office preview and the opened report must identify the same live branches,
+  // even when the scheduler lists the waiting turn first.
+  for (const entry of [queued, other]) {
+    job.live = [entry, running]
+    await open('office', state)
+    const report = page.locator(`.report-open[data-id="${job.id}"]`)
+    const facts = page.locator('.report-detail .task-facts')
+    for (const box of [report, facts]) {
+      if (box === facts) await report.press('Enter')
+      const live = box.locator('.progress-live')
+      await live.waitFor()
+      const rows = await live.locator(':scope > span').allInnerTexts()
+      assert.equal(rows.length, 2)
+      assert.ok(rows.some((r) => r.includes(work.role) && r.includes(running.task) && r.includes('执行中')))
+      assert.ok(
+        rows.some((r) => r.includes(other.role) && r.includes(entry === queued ? directory : other.task)),
+      )
+      assert.equal((await box.innerText()).includes(directory), entry === queued)
+    }
+  }
+  await check('directory', [executing, delayed])
+  // The next poll starts this same turn. Its wait remains in history only.
+  const resumed = { ...other, task: '校对索引并导出', since: Date.now(), waits }
+  job.live = [running, resumed]
+  state.seq++
+  await progress
+    .locator('.facts-branches > div')
+    .filter({ hasText: other.role })
+    .filter({ hasText: '执行中' })
+    .waitFor()
+  await checkCollapsed('released', [executing, [resumed, '执行中', resumed.task]])
+  assert.ok(!(await progress.innerText()).includes(directory))
+  assert.ok(!(await toggle.getAttribute('title'))?.includes(directory))
+  await toggle.click()
+  await detail.getByRole('button', { name: '分支时间线' }).click()
+  const history = detail.locator('.lane-row[data-wait=true]').filter({ hasText: directory })
+  assert.ok((await text(history)).includes(other.role))
+  await toggle.click()
+  await checkCollapsed('released/closed', [executing, [resumed, '执行中', resumed.task]])
+  const viewport = page.viewportSize()
+  if (viewport.width === 390 && (await page.evaluate(() => !document.documentElement.style.zoom)))
+    await page.setViewportSize({ width: 390, height: 710 })
+  await check('reordered', [delayed, executing])
+  await toggle.click()
+  await detail.getByRole('button', { name: '分支时间线' }).click()
+  await detail.locator('.lane-list').waitFor()
+  await toggle.click()
+  await checkCollapsed('reordered/closed', [delayed, executing])
+  await page.setViewportSize(viewport)
+  await check('swapped', [
+    [{ ...running, phase: 'waiting', waitingFor: 'work', waitReason: 'directory' }, directory],
+    [other, '执行中', other.task],
+  ])
+  const revision = { ...running, attempt: 2, task: '核对（样本） ·  修改\n摘要' }
+  await check('retry', [[revision, '返工中', '核对（样本） · 修改 摘要'], delayed])
+  await check('missingTask', [[{ ...running, task: undefined }, '执行中'], delayed])
+  for (const waitReason of [undefined, 'unrecognized'])
+    await check('unknown/' + waitReason, [executing, [{ ...queued, waitReason }, '等待执行', '原因待核实']])
+  job.steps = steps
+  await check('review', [[waiting, '等待复核', '等岗位空闲'], delayed])
+  await check('reviewDirectory', [
+    [{ ...waiting, waitReason: 'directory' }, '等待复核', directory],
+    [other, '执行中', other.task],
+  ])
+  const review = { ...waiting, phase: 'review', waitingFor: undefined, waitReason: undefined }
+  job.dependencyWaits = [{ ...dependency, branch: '1.3', role: work.role, actor: work.actor }]
+  state.settings = { ...state.settings, showTaskUsage: true }
+  const reviewing = [[review, '复核中', review.task], delayed]
+  await check('reviewing', reviewing)
+  const upstream = progress.locator('.facts-line > span').filter({ hasText: dependency.upstream[0] })
+  assert.deepEqual(branchIds(await text(upstream)), ['1.3', work.branch])
+  // https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/
+  await toggle.focus()
+  for (const key of ['Enter', 'Space']) {
+    for (const expanded of [true, false]) {
+      await page.keyboard.press(key)
+      await detail.waitFor({ state: expanded ? 'visible' : 'hidden' })
+      assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded))
+      assert.equal(await focusOn(toggle), true)
+      if (expanded) {
+        await detail.getByRole('button', { name: '分支时间线' }).click()
+        await detail.locator('.lane-list').waitFor()
+        await toggle.focus()
+      } else await checkCollapsed('reviewing/' + key, reviewing)
+    }
+  }
+}
+
 // A second delivery of the same role must stand on its own worker, files
 // and review instance, even if it was recorded before the invalid one.
 function controlDelivery(steps, check) {
@@ -776,7 +945,7 @@ export async function taskFactsUI(ctx, url, seed, directory) {
     }
     // Keep the full original matrix and run the transition controls at every size.
     const reviews = ['fixed', 'parent', 'adaptive'].map((review) => [waits, review, review !== fullReview])
-    for (const [test, review, transitionOnly] of [...reviews, ...cases]) {
+    for (const [test, review, transitionOnly] of [[liveProgress, fullReview], ...reviews, ...cases]) {
       const page = await ctx.newPage()
       try {
         page.on('pageerror', (error) => errors.push(error))

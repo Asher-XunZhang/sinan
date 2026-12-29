@@ -118,7 +118,11 @@ function connect(cwd) {
       r = Promise.withResolvers()
     pending.set(id, r)
     const timeout = setTimeout(() => {
-      const error = Error('等待 Codex 响应超时。' + method)
+      const error = Error(
+        method === 'thread/start' && process.platform === 'darwin'
+          ? '等待 Codex 创建会话超时（thread/start），本轮尚未开始执行。请查看 macOS 是否有文件夹访问提示，并检查本机技能目录的链接。处理后可从断点继续。'
+          : '等待 Codex 响应超时。' + method,
+      )
       if (method === 'turn/steer') r.reject(error)
       else stop(error)
     }, ms)
@@ -160,7 +164,7 @@ function connect(cwd) {
     else current.receive(m)
   })
   const ready = rpc('initialize', {
-    clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.11.1' },
+    clientInfo: { name: 'sinan_tasks', title: '司南 · 角色会话', version: '0.11.2' },
     capabilities: { experimentalApi: true },
   }).then(() => send({ method: 'initialized', params: {} }))
   async function turn(params, signal, onStart, onUpdate, onDelta, onRequest, onActivity, onUsage) {

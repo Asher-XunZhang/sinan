@@ -7,18 +7,71 @@ import { fmt, phases, statuses } from './common'
 import './task-facts.css'
 
 const unknown = '待核实'
-const reasons = {
-  actor: '等待岗位空闲',
-  instance: '等待同岗名额',
-  directory: '等待项目目录释放',
-  capacity: '等待执行名额',
-}
 export function stageLabel(x) {
   if (x.phase === 'waiting')
     return x.waitingFor === 'review' ? '等待复核' : '等待' + (phases[x.waitingFor] || '调度')
   if (x.phase === 'review') return '复核中'
   if (x.phase === 'work') return x.attempt > 1 ? '返工中' : '执行中'
   return phases[x.phase] || '进行中'
+}
+export const progressRole = (x) =>
+  [x.role, x.instanceNumber || x.number ? '#' + (x.instanceNumber || x.number) : '']
+    .filter(Boolean)
+    .join(' ')
+const waitTargets = {
+  __proto__: null,
+  instance: '同岗名额',
+  actor: '岗位空闲',
+  directory: '项目目录释放',
+  capacity: '执行名额',
+}
+export function waitReason(code, prefix = '等') {
+  const target = waitTargets[code]
+  return target && prefix + target
+}
+function liveLabel(x) {
+  if (x.phase !== 'waiting') return stageLabel(x)
+  const cause = waitReason(x.waitReason)
+  if (cause && x.waitingFor === 'work') return cause
+  return stageLabel(x) + '（' + (cause || '原因待核实') + '）'
+}
+function liveTask(turn) {
+  if (!['work', 'review'].includes(turn.phase) || typeof turn.task !== 'string') return ''
+  const task = turn.task.trim().replace(/\s+/gu, ' ')
+  const chars = Array.from(task)
+  return chars.length > 36 ? chars.slice(0, 36).join('') + '…' : task
+}
+
+export function hasLiveSummary(job) {
+  return (
+    job.kind === 'work' &&
+    job.status === 'running' &&
+    job.live?.some((s) => s.phase === 'waiting' || liveTask(s))
+  )
+}
+export function LiveProgress({ job, summary = false }) {
+  if (!hasLiveSummary(job)) return null
+  const turns = job.live.map((turn) => ({ turn, task: liveTask(turn) }))
+  return (
+    <span className="progress-live" role={summary ? undefined : 'status'}>
+      {turns.map(({ turn, task }, i) => (
+        <span key={turn.key ?? i}>
+          <span>
+            {turn.branch && turn.branch + ' '}
+            {progressRole(turn) || '岗位待核实'}
+          </span>
+          {' · '}
+          <strong>{liveLabel(turn)}</strong>
+          {task && (
+            <>
+              {' '}
+              · <span title={turn.task}>{task}</span>
+            </>
+          )}
+        </span>
+      ))}
+    </span>
+  )
 }
 const who = (x) =>
   (x?.role || unknown) +
@@ -811,6 +864,7 @@ export function TaskFacts({ job, pending, prep, chat, org }) {
         </span>
         <time>更新于 {fmt(time)}</time>
       </div>
+      {!chat && <LiveProgress job={job} />}
       {job.status === 'queued' && <div>{job.waitingReason || '等待调度'}</div>}
       {job.acceptedInput?.id && job.acceptedInput.id === job.dependency?.id && (
         <div>
@@ -860,7 +914,7 @@ export function TaskFacts({ job, pending, prep, chat, org }) {
                   .map((x, i) => (
                     <div key={i}>
                       分支 {r.branch || unknown} · {who(x)} · {stageLabel(x)} ·{' '}
-                      {reasons[x.waitReason] || '具体原因待核实'}
+                      {waitReason(x.waitReason, '等待') || '具体原因待核实'}
                     </div>
                   ))}
                 {r.open.map((w, i) => (
