@@ -444,3 +444,11 @@
 .pref-line > span {
   min-width: 0;
 }
+.remembered-permission {
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  padding-top: 10px;
+}
+.remembered-permission button {
+  flex-shrink: 0;
+}

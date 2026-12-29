@@ -61,6 +61,9 @@ export function TurnProcess({ step, job, active = false, hit, label }) {
               x.phase === step.phase &&
               x.actor === step.actor &&
               x.instanceId === step.instanceId &&
+              (!x.branch || x.branch === step.branch) &&
+              (!x.key || x.key === step.key) &&
+              (!x.attempt || x.attempt === step.attempt) &&
               (!x.turnId || x.turnId === step.turnId)),
     )
   const updates = step.progress || []

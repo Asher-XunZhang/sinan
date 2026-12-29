@@ -1,3 +1,4 @@
+import { stageLabel } from './task-facts'
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import {
   PanelRight,
@@ -49,10 +50,11 @@ function status(job, pending, prep) {
   if (!job) return '工作区'
   if (pending) return '待确认'
   if (prep) return prep.label
-  if (job.waitingReason) return job.waitingReason
+  if (job.status === 'queued') return ['已排队', job.waitingReason].filter(Boolean).join(' · ')
   if (job.status === 'running' && job.outcome) return '复盘中'
   if (job.status === 'running' && job.live?.length === 1) {
     const phase = job.live[0].phase
+    if (phase === 'waiting') return stageLabel(job.live[0])
     return (
       {
         work: '执行中',
@@ -90,10 +92,7 @@ export function WorkspaceButton({ trigger, current, pending, panel, setPanel, cl
 
 function Step({ step, live }) {
   const Icon = live ? CircleDashed : step.status === 'done' ? CircleCheck : CircleAlert
-  const label =
-    step.phase === 'waiting'
-      ? '等待' + (phases[step.waitingFor] || '执行')
-      : phases[step.phase] || step.phase
+  const label = live ? stageLabel(step) : phases[step.phase] || step.phase
   const detail = live ? step.task : step.summary
   const title = (
     <>
@@ -284,7 +283,12 @@ function Task({
           {x.role} · {x.reason} 已在原会话续接一次。
         </p>
       ))}
-      {current.resumeOf && <p className="ws-note">续接执行 · {current.resumeOf}</p>}
+      {current.resumeOf && (
+        <p className="ws-note">
+          {((current.replanned || current.restart) && current.source) || '续接执行'} · 原执行{' '}
+          {current.resumeOf}
+        </p>
+      )}
       <Restart job={current} {...{ jobs, o, act, online }} />
       {current.dependency && (
         <p className="ws-note">
@@ -311,15 +315,6 @@ function Task({
             </button>
           </p>
         ))}
-      {current.kind === 'work' &&
-        !prep?.waiting &&
-        !current.prerequisite?.next &&
-        ['failed', 'blocked'].includes(current.status) &&
-        !jobs.some((t) => t.resumeOf === current.id) && (
-          <button className="btn" onClick={() => act({ type: 'resumeWork', id: current.id }, '已安排续接')}>
-            从此处继续
-          </button>
-        )}
       {prep && (
         <div className="ws-note">
           <p>{prep.detail}</p>
@@ -333,6 +328,20 @@ function Task({
             查看组织调整记录
           </button>
         </div>
+      )}
+      {current.restart && (
+        <details className="ws-note">
+          <summary>续接依据 · 沿用 {current.restart.steps.length} 条记录</summary>
+          {current.restart.reasons?.map((x) => (
+            <p key={x.branch}>
+              {x.branch} · {x.reason}
+            </p>
+          ))}
+          {current.restart.recheck?.map((b) => (
+            <p key={b}>{b} · 重新核验交付</p>
+          ))}
+          {current.verifiedAbsent && <p>重试依据 · {current.verifiedAbsent.note}</p>}
+        </details>
       )}
       {!prep && current.assignment && <Assignment choice={current.assignment} />}
       <RoleTree {...{ linked, actor, roles, choose, treeOpen, expandTree }} />

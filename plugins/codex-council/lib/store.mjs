@@ -1,3 +1,4 @@
+import { stopPoints } from './resumption.mjs'
 import { preserveTurn } from './progress.mjs'
 import { migrateRules } from './org-rules.mjs'
 import { indexStudy } from './study.mjs'
@@ -72,6 +73,7 @@ export function openStore(home, models) {
         if (['running', 'stopping'].includes(j.status)) {
           // Only an interrupted working turn is eligible for manual recovery after unlock.
           if (j.kind === 'work' && j.status === 'running' && !j.outcome) j.recoverable = true
+          if (j.kind === 'work' && j.live?.length && !j.stoppedAt?.length) j.stoppedAt = stopPoints(j, true)
           j.status = 'interrupted'
           for (const w of j.instances || [])
             if (!w.ended) Object.assign(w, { status: 'interrupted', ended: Date.now() })

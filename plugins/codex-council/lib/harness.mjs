@@ -1,4 +1,4 @@
-import { contractIssue, projectHarness } from './project-harness.mjs'
+import { contractIssue, currentContractIssue } from './project-harness.mjs'
 import { verifyCoverage, readCriteria } from './acceptance.mjs'
 import { related } from './relations.mjs'
 import { reviewCandidates } from './review-routing.mjs'
@@ -35,9 +35,8 @@ export function requiredChecks(j, actor, plan) {
 // approval never covers a subsequent correction or a sibling delivery.
 export function deliveryIssue(j) {
   if (j.kind !== 'work') return
-  if (j.harness?.error) return j.harness.error
-  if (j.harness && projectHarness(j.directory)?.digest !== j.harness.digest)
-    return '项目验收约定已变化，需按新版本重新验收。'
+  const issue = currentContractIssue(j)
+  if (issue) return issue
   const final = new Map()
   const steps = executionSteps(j)
   for (const [index, x] of steps.entries()) {

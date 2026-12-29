@@ -1,3 +1,4 @@
+import { turnReceipt } from './turn-receipts.mjs'
 import { randomUUID } from 'node:crypto'
 import { addProgress, operationLog } from './progress.mjs'
 
@@ -43,7 +44,7 @@ function replyStreams() {
   function emit(org, frame) {
     for (const sub of listeners) if (sub.org === org) sub.send(frame)
   }
-  function start(a, id, field) {
+  function start(a, id, field, attempt) {
     let raw = '',
       itemId,
       timer,
@@ -58,14 +59,24 @@ function replyStreams() {
       instanceNumber: a.instanceNumber,
       role: a.role,
       phase: a.phase,
+      ...(attempt && {
+        branch: attempt.stage?.branch,
+        attempt: attempt.stage?.attempt,
+        key: attempt.stage?.key,
+      }),
+    }
+    function active() {
+      if (!attempt) return true
+      const row = attempt.live()
+      return row && row.turnId === info.turnId && row.threadId === info.threadId
     }
     const publish = () => {
       clearTimeout(timer)
       timer = null
-      if (!latest || last === latest) return
+      if (!latest || last === latest || !active()) return
       last = latest
       const frame = { ...info, text: latest }
-      buffers.set(info.id, frame)
+      buffers.set(info.id, { frame, active })
       emit(info.org, frame)
     }
     let ended = false,
@@ -74,10 +85,10 @@ function replyStreams() {
     function flushProgress() {
       clearTimeout(progressTimer)
       progressTimer = null
-      if (!progress) return
+      if (!progress || !active()) return
       const frame = { ...progress, text: progress.text.replace(/[\uD800-\uDBFF]$/, '') }
       if (!frame.text) return
-      buffers.set(frame.id, frame)
+      buffers.set(frame.id, { frame, active })
       emit(info.org, frame)
     }
     function endProgress() {
@@ -90,6 +101,13 @@ function replyStreams() {
     return {
       delta(chunk, item, kind, turnId) {
         if (ended) return
+        if (attempt) {
+          const row = attempt.live()
+          if (!row || (turnId && turnId !== row.turnId) || (info.turnId && info.turnId !== row.turnId))
+            return
+          info.turnId = row.turnId
+          info.threadId = row.threadId
+        }
         if (kind === 'progressEnd') {
           if (progress?.item === item) endProgress()
           return
@@ -105,7 +123,7 @@ function replyStreams() {
               parent: info.id,
               progress: true,
               item,
-              turnId,
+              turnId: turnId ?? info.turnId,
               at: Date.now(),
               text: '',
             }
@@ -146,7 +164,7 @@ function replyStreams() {
   function listen(org, send) {
     const sub = { org, send }
     listeners.add(sub)
-    for (const frame of buffers.values()) if (frame.org === org) send(frame)
+    for (const { frame, active } of buffers.values()) if (frame.org === org && active()) send(frame)
     return () => listeners.delete(sub)
   }
   return { start, listen }
@@ -161,13 +179,19 @@ export async function streamStep(
   instanceId,
   instanceNumber,
 ) {
+  const attempt = turnReceipt(store, job, role, phase, instanceId, run)
   const stream = streamsFor(store).start(
     { org: job.org, job: job.id, actor: role.id, role: role.title, phase, instanceId, instanceNumber },
-    null,
+    'stage-' + attempt.callId,
     field,
+    attempt,
   )
   try {
-    return await run(stream.delta)
+    const result = await run(stream.delta)
+    return attempt.received(result) ?? result
+  } catch (error) {
+    attempt.failed(error)
+    throw error
   } finally {
     stream.end()
   }

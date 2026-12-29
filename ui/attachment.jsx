@@ -85,7 +85,9 @@ export function Picture({ src: address, alt }) {
             if (!controller.signal.aborted) set({ src, error: e.message })
           })
       },
-      { rootMargin: '240px' },
+      // The transcript has its own scrollport. Viewport margin alone is
+      // clipped by that scrollport when the task header grows.
+      { root: ref.current.closest('.chat-feed'), rootMargin: '240px' },
     )
     observer.observe(ref.current)
     return () => {

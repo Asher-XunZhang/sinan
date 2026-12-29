@@ -7,6 +7,7 @@ import { choose } from './picker.mjs'
 import { embedded } from './embedded.mjs'
 import { chatSelection } from './chat-selection.mjs'
 import { activity } from './activity.mjs'
+import { taskFactsUI } from './task-facts-ui.mjs'
 import { chromium } from 'playwright-core'
 import { spawn, execFileSync } from 'node:child_process'
 import {
@@ -87,7 +88,7 @@ function processes() {
     .map((line) => line.trim().split(/\s+/).slice(0, 3))
 }
 let ctx, page
-try {
+async function run() {
   await Promise.race([
     once(app.stdout, 'data'),
     once(app, 'exit').then(() => {
@@ -99,7 +100,13 @@ try {
     executablePath: process.env.CHROMIUM_PATH || undefined,
     viewport: { width: 1440, height: 900 },
   })
-  console.log({ session, controller: process.pid, profile, browserAndChildren: processes() })
+  console.log({
+    session,
+    controller: process.pid,
+    service: app.pid,
+    profile,
+    browserAndChildren: processes(),
+  })
   page = ctx.pages()[0]
   const errors = []
   page.on('pageerror', (e) => {
@@ -136,6 +143,8 @@ try {
     await wait(380)
   }
   if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
+  await taskFactsUI(ctx, url, await state(), projectPath)
+  if (process.argv.includes('--task-facts')) return
   await graphLayout(ctx, url, await state(), output)
   await checkPreparation(ctx, url, await state(), output)
   await agentDirectory(ctx, url, await state(), output)
@@ -1457,15 +1466,15 @@ try {
   assert.equal((await state()).jobs[0].status, 'canceled')
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('.chat-side').waitFor({ state: 'hidden' })
-  await btn('复工').click()
-  const restart = page.getByRole('dialog', { name: '选择复工岗位' })
+  await btn('从断点继续').click()
+  const restart = page.getByRole('dialog', { name: '从断点继续' })
   assert.ok(await restart.getByRole('radio').first().isChecked())
   assert.ok(await restart.evaluate((el) => el.scrollWidth <= el.clientWidth))
   await page.screenshot({ path: output + '/restart-mobile.png' })
   await restart.getByRole('button', { name: '取消' }).click()
   assert.equal((await state()).jobs[0].status, 'canceled')
-  await btn('复工').click()
-  await btn('确认复工').click()
+  await btn('从断点继续').click()
+  await btn('确认从断点继续').click()
   await btn('立即终止').waitFor({ timeout: 7000 })
   let resumed
   for (let i = 0; i < 100; i++) {
@@ -1741,6 +1750,9 @@ try {
   assert.equal(freshState.orgs[0].dialogue.filter((m) => m.status === 'confirming').length, 0)
   assert.deepEqual(errors, [])
   console.log('UI passed')
+}
+try {
+  await run()
 } catch (err) {
   if (page && !process.env.SINAN_DEMO)
     await page.screenshot({ path: output + '/failure.png' }).catch(() => {})

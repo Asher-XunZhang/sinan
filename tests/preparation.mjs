@@ -84,6 +84,22 @@ export async function checkPreparation(ctx, url, state, output) {
     await page.route('**/api/state', (r) => r.fulfill({ json: state }))
     await page.route('**/api/action', (r) => {
       actions.push(r.request().postDataJSON())
+      const op = actions.at(-1)
+      if (op.type === 'resumeWork') {
+        const result = 'follow-' + op.id
+        state.jobs.unshift({
+          ...parent,
+          id: result,
+          resumeOf: parent.id,
+          followUp: parent.id,
+          steps: [],
+          status: 'queued',
+          created: Date.now(),
+          ended: undefined,
+        })
+        state.seq++
+        return r.fulfill({ json: { state, result } })
+      }
       decision.status = 'stopping'
       state.seq++
       return r.fulfill({ json: { state } })
@@ -160,8 +176,19 @@ export async function checkPreparation(ctx, url, state, output) {
     await progress.getByRole('button').first().click()
     await button('展开工作区').click()
     await button('查看组织调整记录').waitFor()
-    assert.equal(await button('从此处继续').count(), 0)
-    await button('切换工作区').click()
+    for (const name of ['从断点继续', '重新分工', '核对中断操作'])
+      assert.equal(await button(name).count(), 0)
+    // Move to the next control before the next paint, as a fast keyboard user can.
+    const focused = await button('切换工作区').evaluate(async (toggle) => {
+      const stop = toggle.closest('.conversation').querySelector('.chat-head .destructive')
+      toggle.click()
+      await Promise.resolve()
+      const restored = document.activeElement === toggle
+      stop.focus()
+      await new Promise(requestAnimationFrame)
+      return [restored, document.activeElement === stop]
+    })
+    assert.deepEqual(focused, [true, true], '收起工作区后，焦点应先回到入口，再留在用户选中的停止按钮')
     await page.setViewportSize({ width: 390, height: 760 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await button('停止组织调整').press('Enter')
@@ -291,6 +318,83 @@ export async function checkPreparation(ctx, url, state, output) {
     await page.waitForTimeout(200)
     assert.equal(actions.at(-1)?.type, 'stopTrial')
     assert.equal(actions.at(-1)?.trial, trial.id)
+    // Work blocked after dispatch offers two distinct starts. Check both
+    // the visible default and the action sent to the scheduler.
+    delete parent.prerequisite
+    parent.started = parent.created
+    parent.assignment = { team: true, from: ceo.id, to: ceo.id }
+    state.jobs = [parent]
+    for (const [width, label, mode] of [
+      [1240, '从断点继续', 'continue'],
+      [390, '重新分工', 'plan'],
+    ]) {
+      parent.id = o.dialogue[0].next = 'parent-' + mode
+      state.jobs = [parent]
+      state.seq++
+      await page.setViewportSize({ width, height: 760 })
+      await page.goto(url + '/?tab=chat')
+      await button('从断点继续').waitFor()
+      await button('重新分工').waitFor()
+      for (const name of ['从断点继续', '重新分工']) {
+        assert.ok(
+          await button(name).evaluate(
+            (el) =>
+              el.getBoundingClientRect().right <= innerWidth + 1 &&
+              el.getBoundingClientRect().left >= 0 &&
+              el.scrollWidth <= el.clientWidth + 1,
+          ),
+        )
+      }
+      await page.screenshot({ path: output + '/restart-' + width + '.png' })
+      await button(label).click()
+      const dialog = page.getByRole('dialog', { name: label, exact: true })
+      assert.equal(await dialog.locator('input:checked').inputValue(), mode)
+      assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      const [request] = await Promise.all([
+        page.waitForRequest('**/api/action'),
+        button('确认' + label).click(),
+      ])
+      const { type, id, restart } = request.postDataJSON()
+      assert.deepEqual([type, id, restart], ['resumeWork', parent.id, mode])
+      await dialog.waitFor({ state: 'hidden' })
+    }
+    state.jobs = [parent]
+    parent.id = o.dialogue[0].next = 'paused'
+    parent.stoppedAt = [{ actor: ceo.id, phase: 'work', uncertain: true, task: '发布结果待核实' }]
+    state.seq++
+    await page.reload()
+    await button('核对中断操作').click()
+    await button('开始只读核对').waitFor()
+    assert.equal(await button('重新分工').count(), 0)
+    await page.keyboard.press('Escape')
+    delete parent.stoppedAt
+    parent.status = 'done'
+    parent.id = o.dialogue[0].next = 'archived'
+    state.jobs = [
+      {
+        ...parent,
+        id: 'waiting',
+        created: Date.now(),
+        status: 'queued',
+        started: undefined,
+        ended: undefined,
+        steps: [],
+        dependency: { id: parent.id },
+        recheckUpstream: parent.id,
+        waitingReason: '项目验收约定已变化，需按新版本重新验收。',
+      },
+      parent,
+    ]
+    state.seq++
+    await page.reload()
+    await button('重新验收上游').click()
+    assert.equal(await button('重新分工').count(), 0)
+    const [recheck] = await Promise.all([
+      page.waitForRequest('**/api/action'),
+      button('确认重新验收上游').click(),
+    ])
+    assert.equal(recheck.postDataJSON().id, parent.id)
+    assert.equal(recheck.postDataJSON().restart, undefined)
     assert.deepEqual(errors, [])
   } finally {
     await page.close()

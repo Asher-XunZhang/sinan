@@ -368,7 +368,7 @@ export function Forms({
     rename: '修改组织名称',
     add: '新增角色',
     edit: '编辑角色',
-    send: d.kind === 'work' ? '运行一次' : '发起讨论',
+    send: d.kind === 'work' ? '从头运行' : '发起讨论',
     policy: '组织决策设置',
     project: d.id ? '项目设置' : '接入项目',
   }
@@ -557,7 +557,7 @@ export function Forms({
             </div>
             {d.review === 'adaptive' && (
               <p>
-                负责人按交付内容选择独立复核人，上级把关。保留必审和审计。直接指派时可能增加一次只读选人，最多返工两次。持续缺人会纳入组织复盘。
+                负责人选择独立复核人，保留必审和审计。直接指派时可能增加一次只读选人。返工不设固定次数，有新证据可继续修正。重复失败时由负责人判断是否换方法。持续缺人会纳入组织复盘。
               </p>
             )}
             {select(
@@ -650,6 +650,9 @@ export function Forms({
                     '项目',
                     projects.map((p) => [p.id, p.name]),
                   )}
+                  <p className="muted">
+                    按本轮目标新建任务，保留项目文件。要沿用上次有效的交付，请回原任务选择「从断点继续」。
+                  </p>
                   {area('goal', '本轮目标', '你希望 CEO 交付什么结果？')}
                   <div className="twocol">
                     {select(
@@ -715,7 +718,7 @@ export function Forms({
             {type === 'send' ? (
               <>
                 <Send />
-                {d.kind === 'work' ? '运行一次' : '发起讨论'}
+                {d.kind === 'work' ? '从头运行' : '发起讨论'}
               </>
             ) : (
               <>

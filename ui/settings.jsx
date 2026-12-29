@@ -83,7 +83,8 @@ function Permissions({ config, projects, save, o, jobs }) {
         <span>
           <b>允许 Agent 请求额外权限</b>
           <small>
-            按 Agent 支持的范围逐项审批。DeepSeek Harness 目前只支持单次命令审批。关闭时不提权。
+            Codex 可按项目记住你的批准。关闭时暂停复用，重新开启后恢复。DeepSeek Harness
+            仅支持单次命令审批。
           </small>
         </span>
         <input
@@ -128,6 +129,32 @@ function Permissions({ config, projects, save, o, jobs }) {
               允许执行角色修改项目文件
             </label>
             {locked && <small>任务占用项目时不能修改写入权限。</small>}
+            {config.approvals
+              ?.filter((r) => r.org === o.id && r.project === p.id)
+              .map((r) => (
+                <div className="pref-line remembered-permission" key={r.id}>
+                  <span>
+                    <b>
+                      {ask ? '始终允许' : '已停用'} · {r.label}
+                    </b>
+                    <small>
+                      Codex · {r.scope} · {r.digest.slice(0, 8)}
+                    </small>
+                    <small>
+                      {fmt(r.created)} 批准 · 已复用 {r.uses} 次
+                      {r.lastUsed ? ' · 上次 ' + fmt(r.lastUsed) : ''}
+                    </small>
+                  </span>
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={!!draft}
+                    onClick={() => save({ section: 'revokeApproval', id: r.id, project: p.id })}
+                  >
+                    撤销
+                  </button>
+                </div>
+              ))}
           </div>
         )
       })}

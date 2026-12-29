@@ -1,3 +1,4 @@
+import { trackRemote, remoteConfirmed } from './remote-evidence.mjs'
 // Each timer belongs to one turn. A new event cannot revive an expired turn.
 export function progressTimer({ idle = 30 * 60000, limit = 3 * 3600000 } = {}) {
   const controller = new AbortController()
@@ -60,11 +61,19 @@ function operationKind(item) {
       return 'tool'
   }
 }
-export function operationLog(publish) {
+export function operationLog(publish, prior, cwd) {
+  const effects = new Set(prior),
+    observed = prior ? new Map() : undefined
   const items = new Map()
   const rows = []
   function snapshot() {
-    return items.size ? { total: items.size, rows: rows.map((x) => ({ ...x })) } : undefined
+    return items.size
+      ? {
+          total: items.size,
+          ...(effects.size && { effects: [...effects] }),
+          rows: rows.map((x) => ({ ...x })),
+        }
+      : undefined
   }
   function record(item, method = 'item/completed', at = Date.now()) {
     const kind = operationKind(item)
@@ -72,6 +81,13 @@ export function operationLog(publish) {
     const start = method === 'item/started'
     let row = items.get(item.id)
     if (row && (start || row.status !== 'running')) return
+    if (kind === 'command') {
+      trackRemote(effects, item, !start, observed, cwd, !!row)
+      if (effects.size > 64) {
+        effects.clear()
+        effects.add('unknown')
+      }
+    }
     if (!row) {
       row = { seq: items.size + 1, kind, at, count: 1, status: 'running' }
       rows.push(row)
@@ -92,7 +108,7 @@ export function operationLog(publish) {
     }
     publish(snapshot())
   }
-  return { record, snapshot }
+  return { record, snapshot, confirmed: (observation) => remoteConfirmed(effects, observed, observation) }
 }
 
 export function addProgress(row, text, progressItem) {

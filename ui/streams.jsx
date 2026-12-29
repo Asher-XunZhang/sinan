@@ -1,11 +1,18 @@
 import { Reply } from './reply'
-import React, { createContext, useContext, useState, useEffect } from 'react'
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { replyBuffer } from './reply-frames'
 import { request, headers } from './request'
 import { phases } from './common'
 const Context = createContext([])
 export const useStreams = () => useContext(Context)
-export function Streams({ org, enabled, children }) {
+export function Streams({ org, jobs, seq, enabled, children }) {
   const [current, show] = useState([])
+  const snapshot = useRef()
+  const buffer = useRef()
+  useLayoutEffect(() => {
+    snapshot.current = { org, jobs, seq }
+    if (enabled && buffer.current) show(buffer.current.read(snapshot.current))
+  }, [org, seq, enabled])
   useEffect(() => {
     show([])
     if (!enabled) return
@@ -13,21 +20,9 @@ export function Streams({ org, enabled, children }) {
     const { signal } = control
     const bridge = !!window.sinanRequest
     let timer
-    const pending = new Map()
-    function update(frame) {
-      if (signal.aborted || frame.org !== org) return
-      if (frame.done) {
-        clearTimeout(pending.get(frame.id))
-        pending.set(
-          frame.id,
-          setTimeout(() => {
-            pending.delete(frame.id)
-            show((prev) => prev.filter((x) => x.id !== frame.id))
-          }, 1100),
-        )
-        return
-      }
-      show((prev) => [...prev.filter((x) => x.id !== frame.id), frame])
+    const replies = (buffer.current = replyBuffer(org.id))
+    const refresh = () => {
+      if (!signal.aborted) show(replies.read(snapshot.current))
     }
     async function connect() {
       let delay = bridge ? 180 : 100
@@ -35,13 +30,13 @@ export function Streams({ org, enabled, children }) {
         const res = await request('/api/replies', {
           method: 'POST',
           headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ org, stream: !bridge }),
+          body: JSON.stringify({ org: org.id, stream: !bridge }),
           signal,
         })
         if (!res.ok) throw Error()
         if (bridge) {
-          const { frames } = await res.json()
-          if (!signal.aborted) show(frames)
+          replies.replace(await res.json())
+          refresh()
         } else {
           const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
           let pending = ''
@@ -50,10 +45,12 @@ export function Streams({ org, enabled, children }) {
             if (done) break
             const lines = (pending + value).split('\n')
             pending = lines.pop()
-            for (const line of lines) if (line) update(JSON.parse(line))
+            for (const line of lines) if (line) replies.put(JSON.parse(line))
+            refresh()
           }
         }
       } catch {
+        if (!signal.aborted) show([])
         delay = 1000
       }
       if (!signal.aborted) timer = setTimeout(connect, delay)
@@ -62,11 +59,11 @@ export function Streams({ org, enabled, children }) {
     return () => {
       control.abort()
       clearTimeout(timer)
-      for (const id of pending.values()) clearTimeout(id)
+      buffer.current = null
     }
-  }, [org, enabled])
+  }, [org.id, enabled])
   return (
-    <Context.Provider value={enabled ? current.filter((x) => x.org === org) : []}>
+    <Context.Provider value={enabled ? current.filter((x) => x.org === org.id) : []}>
       {children}
     </Context.Provider>
   )

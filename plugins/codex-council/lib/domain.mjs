@@ -1,3 +1,4 @@
+import { planCheckpoints } from './checkpoints.mjs'
 import { trialContext } from './delivery-trials.mjs'
 import { economyPlan } from './recurring.mjs'
 import { pinCapabilities, pruneCapabilities, conflictFor } from './capabilities.mjs'
@@ -22,7 +23,7 @@ import {
   indexSessionScope,
 } from './collaboration.mjs'
 import { depend, sameProject, projectAllowed, waitingFor, releaseEvidence } from './dependencies.mjs'
-import { canRestart, restartPlan, stopPoints } from './resumption.mjs'
+import { canRestart, executionSteps, restartPlan, stopPoints, unresolvedEffects } from './resumption.mjs'
 import { validateRequest, grant } from './authority.mjs'
 import { updateRule } from './org-rules.mjs'
 import { removeConversation, removeJob, removeThread } from './history-removal.mjs'
@@ -326,9 +327,10 @@ function resumeWork(s, o, old, a) {
   check(!preparationFor(s.jobs, old)?.waiting, '组织调整尚未结束，请先核对进度。')
   check(!old.prerequisite?.next, '已经重新派工，请查看最新执行。')
   const stopped = old.status === 'canceled'
+  const archived = old.status === 'done'
   check(
-    old.kind === 'work' && (stopped || ['blocked', 'failed'].includes(old.status)),
-    '只能续接已停止、受阻或失败的项目工作。',
+    old.kind === 'work' && (archived || stopped || ['blocked', 'failed'].includes(old.status)),
+    '只能续接已停止、受阻、失败或下游仍待重新验收的项目工作。',
   )
   if (stopped) {
     check(canRestart(old, s.jobs), '已有续接记录或原方案已被替换，请查看最新执行。')
@@ -344,6 +346,33 @@ function resumeWork(s, o, old, a) {
     p.org === o.id && p.directory === old.directory && realpathSync(p.directory) === p.directory,
     '项目目录已变化。',
   )
+  const root = rootId(s.jobs, old)
+  const waiting = s.jobs.filter(
+    (t) =>
+      t.status === 'queued' &&
+      !t.started &&
+      !t.acceptedInput &&
+      t.dependency?.id === old.id &&
+      sameProject(t, old) &&
+      rootId(s.jobs, t) === root,
+  )
+  // A completed receipt remains historical evidence. Only an explicit request
+  // for a stale delivery with unclaimed consumers may replace its dependency.
+  if (archived) {
+    check(waiting.length && !old.replacedBy, '已完成的交付没有等待领取的下游。')
+    check(projectAllowed(s, old), '原项目或分工授权已变化，请重新派工。')
+    const actual = projectHarness(old.directory, old.goal)
+    check(!actual?.error, actual?.error)
+    check(actual?.digest !== old.harness?.digest, '原交付的验收约定未变化，无需续接。')
+    check(
+      (!a.owner || a.owner === old.owner) &&
+        (!a.goal || a.goal === old.goal) &&
+        (!a.reviewer || a.reviewer === old.acceptBy) &&
+        !a.downstream &&
+        !a.restart,
+      '重新验收已完成的交付须沿用原任务和分工。',
+    )
+  }
   const actor = a.owner || old.owner
   if (actor !== old.owner)
     check(
@@ -365,21 +394,60 @@ function resumeWork(s, o, old, a) {
   next.networkAccess = !!old.networkAccess && next.networkAccess
   next.ask = !!old.ask || next.ask
   next.resumeOf = next.followUp = old.id
-  next.conversationRoot = rootId(s.jobs, old)
-  if (stopped) {
+  next.conversationRoot = root
+  if (archived) {
+    next.revalidationOf = old.id
+    if (old.delegatedBy) next.delegatedBy = old.delegatedBy
+  }
+  const sameGoal =
+    next.goal === old.goal && actor === old.owner && (!a.reviewer || a.reviewer === old.acceptBy)
+  const pending = unresolvedEffects(old)
+  const scope = sessionScope(o, p, {
+    ...next,
+    manager: p.manager || null,
+    links: o.links.filter((l) => inScope(l, p)),
+  })
+  const sameScope =
+    (!old.started && !old.sessionScope) ||
+    (old.review === p.review && (old.sessionScope ? scope === old.sessionScope : old.revision === o.rev))
+  if (a.verifiedAbsent != null) {
+    check(
+      pending.length &&
+        typeof a.verifiedAbsent === 'string' &&
+        a.verifiedAbsent.trim().length >= 2 &&
+        a.verifiedAbsent.length <= 600,
+      '请提供中断操作未生效的核对依据。',
+    )
+    next.verifiedAbsent = { note: a.verifiedAbsent.trim(), at: Date.now(), from: old.id }
+  }
+  const plan = a.restart === 'plan'
+  if (!next.verifiedAbsent && pending.length)
+    check(
+      sameGoal && sameScope && !plan && (!a.restart || a.restart === 'continue'),
+      '中断操作结果待核对，请先按原分工只读核查。',
+    )
+  if (stopped && !plan) check(sameScope, '项目、权限或原分工已变化，请重新派工。')
+  if (!plan && sameGoal && sameScope && (stopped || old.started)) {
     next.restart = restartPlan(old, o, a.restart)
+    if (next.verifiedAbsent) next.restart.uncertain = []
+    next.source = archived
+      ? '重新验收上游'
+      : next.verifiedAbsent
+        ? '按核对结果重试'
+        : pending.length
+          ? '核对中断操作'
+          : next.restart.key === 'revise'
+            ? '退回修改'
+            : '从断点继续'
     next.shortTitle = old.shortTitle
     if (old.manualStructure) next.manualStructure = true
-    check(!old.started || old.review === p.review, '复核要求已变化，请重新派工。')
-    if (old.sessionScope) {
-      const scope = sessionScope(o, p, {
-        ...next,
-        manager: p.manager || null,
-        links: o.links.filter((l) => inScope(l, p)),
-      })
-      next.sessionScope = scope
-      check(scope === old.sessionScope, '项目、权限或原分工已变化，请重新派工。')
-    } else check(!next.restart.steps.length || old.revision === o.rev, '无法核对旧分工，请重新派工。')
+    next.sessionScope = scope
+  } else if (plan) {
+    check(sameGoal && (old.assignment?.team || old.owner === 'auto'), '原任务没有可重新分配的团队。')
+    next.replanned = true
+    next.source = '重新分工'
+  } else if (sameGoal && !sameScope) {
+    throw Error('项目、权限或原分工已变化，请重新派工。')
   }
   if (old.requiredParallelLeads && next.goal === old.goal) next.requiredParallelLeads = true
   if (old.requiredNewRole && next.goal === old.goal) {
@@ -421,8 +489,7 @@ function resumeWork(s, o, old, a) {
     }
   }
   check(projectAllowed(s, next), '原执行人或验收人不符合当前项目权限。')
-  for (const t of s.jobs) {
-    if (t.status !== 'queued' || t.dependency?.id !== old.id || !sameProject(t, next)) continue
+  for (const t of waiting) {
     t.dependency.id = next.id
     t.addedTo = next.id
     delete t.contextParent
@@ -582,6 +649,7 @@ export function change(s, a, models) {
           '请先等「' + org.name + '」的角色回复，或停止生成。',
         )
       }
+      if (s.settings?.approvals) s.settings.approvals = s.settings.approvals.filter((r) => !ids.has(r.org))
       s.orgs = s.orgs.filter((x) => !ids.has(x.id))
       for (const key of ['projects', 'jobs', 'events']) s[key] = s[key].filter((x) => !ids.has(x.org))
       return ids.has(o.id) ? s.orgs[0].id : o.id
@@ -976,6 +1044,8 @@ export function change(s, a, models) {
       if (o.deliveryTrials) o.deliveryTrials = o.deliveryTrials.filter((t) => t.project !== p.id)
       o.links = o.links.filter((l) => l.project !== p.id)
       refreshTree(o)
+      if (s.settings?.approvals)
+        s.settings.approvals = s.settings.approvals.filter((r) => r.project !== p.id)
       s.projects = s.projects.filter((x) => x.id !== p.id)
       o.rev++
       log(s, o, '移除项目「' + p.name + '」')
@@ -1031,10 +1101,20 @@ export function change(s, a, models) {
     case 'resolve': {
       const j = own(s.jobs)
       check(j.status === 'interrupted', '任务未中断。')
+      for (const x of j.stoppedAt || []) {
+        if (!Number.isSafeInteger(x.pid) || x.pid <= 1) continue
+        try {
+          process.kill(x.pid, 0)
+        } catch (error) {
+          if (error.code === 'ESRCH') continue
+        }
+        throw Error('旧执行进程仍在运行或无法确认已退出，请先核对进程 ' + x.pid + '。')
+      }
       j.status = j.recoverable ? 'failed' : 'canceled'
       j.ended = Date.now()
       if (j.recoverable) {
-        j.message = '服务中断，已解除占用。可在工作区从中断处继续。'
+        j.message =
+          '服务中断，已解除占用。可在工作区续接任务。将重新核对交付与必验项，结果不明的操作先只读核查。'
         finishHandoffs(s, o, j)
       }
       break
@@ -1092,9 +1172,9 @@ function workConflict(j, busy) {
     return '等待组织内任务结束'
   }
 }
-export function queueReason(s, j) {
+export function queueReason(s, j, view) {
   if (j.status !== 'queued') return
-  const dependency = waitingFor(s, j)
+  const dependency = waitingFor(s, j, undefined, view)
   if (dependency) return dependency
   const busy = s.jobs.filter((b) => ['running', 'stopping', 'interrupted'].includes(b.status))
   return workConflict(j, busy)
@@ -1121,13 +1201,29 @@ export function claim(s, id) {
   const j = item(s.jobs, id),
     o = item(s.orgs, j.org)
   check(j.status === 'queued', '重复领取。')
-  check(!waitingFor(s, j), '上游验收或交付条件不满足。')
+  // Validate the parent and pin the consumer to the same read. Null denotes
+  // a checked absence, distinct from a queue probe that still needs to read.
+  const harness = j.kind === 'work' ? projectHarness(j.directory, j.goal) : undefined
+  check(!waitingFor(s, j, harness ?? null), '上游验收或交付条件不满足。')
   if (j.dependency) j.acceptedInput = releaseEvidence(s, j)
   Object.assign(j, { status: 'running', started: Date.now(), snapshot: structuredClone(o.roles) })
   if (j.kind === 'work') {
-    const origin =
-      j.resumeOf &&
-      s.jobs.find((x) => x.org === o.id && x.project === j.project && x.id === j.resumeOf && x.started)
+    // An intervening canceled queue entry has no workspace or Harness snapshot.
+    // Walk only the same continuation chain to its last claimed run.
+    let origin
+    const seen = new Set([j.id])
+    for (let id = j.resumeOf; id && !seen.has(id);) {
+      seen.add(id)
+      const previous = s.jobs.find(
+        (x) => x.org === o.id && x.project === j.project && x.id === id && x.directory === j.directory,
+      )
+      if (previous?.started) {
+        origin = previous
+        break
+      }
+      if (!j.restart || !previous?.restart || previous.goal !== j.goal) break
+      id = previous.resumeOf
+    }
     if (origin) {
       j.promptVersion = origin.promptVersion ?? 0
       j.promptPlan = structuredClone(origin.promptPlan)
@@ -1139,10 +1235,15 @@ export function claim(s, id) {
         .filter((g) => g.instruction && (!g.project || g.project === j.project))
         .map(({ project, role, phase, instruction }) => ({ project, role, phase, instruction }))
     }
-    j.harness = projectHarness(j.directory, j.goal)
+    j.harness = harness
     pinCapabilities(o, j, origin)
-    if (j.restart?.steps.length && origin?.harness?.digest !== j.harness?.digest)
-      j.harness = { error: '项目验收约定已变化，不能复用原验收记录。请从头执行。' }
+    if (j.restart) {
+      if (origin) planCheckpoints(j, origin)
+      else if (j.restart.steps.length) {
+        j.restart.steps = []
+        j.restart.reasons = [{ branch: '1', reason: '原交付记录不可用，需重新核验' }]
+      }
+    }
     linkExecution(s.jobs, j)
     j.revision = o.rev
     assignTiming(o, j)
@@ -1247,6 +1348,17 @@ export function finish(s, id, status, message) {
   const routine = j.kind === 'work' ? routineWork(s, o, j) : []
   if (j.study && (j.status === 'done' || j.learned)) indexStudy(o, j)
   if (j.prepares && j.status === 'done' && j.appliedDecision) continuePreparedWork(s, o, j)
+  // The archived role tree needs only IDs and direct reporting lines.
+  // Adaptive checks also compare peers and project membership against these
+  // IDs. Reuse this run's project links instead of today's organization.
+  if (
+    j.kind === 'work' &&
+    ['parent', 'adaptive'].includes(j.review) &&
+    j.snapshot &&
+    executionSteps(j).some((t) => t.phase === 'work')
+  ) {
+    j.reviewParents = Object.fromEntries(j.snapshot.map((role) => [role.id, role.parent ?? null]))
+  }
   delete j.snapshot
   if (
     j.kind === 'audit' &&

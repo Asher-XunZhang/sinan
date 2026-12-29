@@ -170,7 +170,7 @@ export function Batch({ o, projects, jobs, events, act, close, data }) {
       ],
     ],
     projects: [
-      ['run', '运行一次', projects, '按各项目原有目标和权限派工。'],
+      ['run', '从头运行', projects, '按各项目原有目标另建任务，保留文件，不沿用旧任务的通过结论。'],
       ['pause', '暂停周期', projects.filter((p) => p.interval && !p.paused)],
       ['resume', '恢复周期', projects.filter((p) => p.interval && p.paused)],
       ['archive', '移除项目', projects, '项目文件和历史任务保留，维护计划会移除。'],

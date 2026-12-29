@@ -24,11 +24,14 @@ export function instancePool(store) {
       }
     })
   }
-  function finishWait(h, end = Date.now()) {
-    if (h.waiting == null) return {}
-    h.waits.push({ at: h.waiting, end })
+  // Commit the row before changing the live handle. A failed control must
+  // leave both the pause promise and any open capacity wait intact for retry.
+  function finishWait(h, patch, end = Date.now()) {
+    if (h.waiting == null) return change(h, patch)
+    const waits = [...h.waits, { at: h.waiting, end }]
+    change(h, { ...patch, capacityWaits: waits, capacityWaitSince: undefined })
+    h.waits = waits
     delete h.waiting
-    return { capacityWaits: h.waits.slice(), capacityWaitSince: undefined }
   }
   function pump() {
     const used = new Map()
@@ -41,16 +44,17 @@ export function instancePool(store) {
       const n = used.get(h.key) || 0
       if (n >= h.limit) {
         if (h.waiting == null) {
-          h.waiting = Date.now()
-          change(h, { capacityWaitSince: h.waiting })
+          const since = Date.now()
+          change(h, { capacityWaitSince: since })
+          h.waiting = since
         }
         continue
       }
+      const now = Date.now()
+      finishWait(h, { status: 'running', started: h.started ?? now }, now)
       h.owned = true
       used.set(h.key, n + 1)
-      const now = Date.now()
       h.started ??= now
-      change(h, { ...finishWait(h, now), status: 'running', started: h.started })
       h.ready.resolve()
     }
   }
@@ -139,7 +143,7 @@ export function instancePool(store) {
     } finally {
       h.signal.removeEventListener('abort', abort)
       handles.delete(id)
-      change(h, { ...finishWait(h), status, reason, ended: Date.now() })
+      finishWait(h, { status, reason, ended: Date.now() })
       pump()
     }
   }
@@ -149,9 +153,9 @@ export function instancePool(store) {
     while (h.pause) {
       // Between turns a paused worker no longer occupies a lease. Resume
       // through the same queue, preserving the original ID and first start.
+      change(h, { status: 'paused', interrupting: false })
       h.owned = false
       h.ready = Promise.withResolvers()
-      change(h, { status: 'paused', interrupting: false })
       pump()
       await h.pause.promise
       h.signal.throwIfAborted()
@@ -213,28 +217,27 @@ export function instancePool(store) {
         )
       check(!h.pause || !h.turn?.signal.aborted, '该实例正在暂停。')
       if (h.pause && !h.turn) throw Error('该实例已请求暂停。')
-      h.pause ??= Promise.withResolvers()
-      change(h, {
-        ...finishWait(h),
+      finishWait(h, {
         status: h.owned ? 'pausing' : 'paused',
         interrupting: !!h.turn,
         pauseSource: source,
         pausedByUser: !source,
       })
+      h.pause ??= Promise.withResolvers()
       h.turn?.abort(new Error('暂停本轮实施。'))
     } else if (operation === 'pause' && !h.pause) {
+      finishWait(h, { status: h.owned ? 'pausing' : 'paused', pausedByUser: true })
       h.pause = Promise.withResolvers()
-      change(h, { ...finishWait(h), status: h.owned ? 'pausing' : 'paused', pausedByUser: true })
     } else if (operation === 'resume' && h.pause) {
       check(!h.turn?.signal.aborted, '暂停尚未确认，请稍候。')
       const p = h.pause
-      h.pause = null
       change(h, {
         status: h.owned ? 'running' : 'queued',
         interrupting: false,
         pausedByUser: false,
         pauseSource: undefined,
       })
+      h.pause = null
       p.resolve()
       pump()
     } else throw Error('实例状态已变化，请刷新后重试。')

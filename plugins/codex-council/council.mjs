@@ -24,6 +24,7 @@ import { spawn } from 'node:child_process'
 import { agents } from './lib/agents.mjs'
 import { codexCommand, agentCommand } from './lib/cli.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
+import { identifyAction, fingerprint } from './lib/action-receipts.mjs'
 import { openStore } from './lib/store.mjs'
 import { optimizer } from './lib/prompt-office.mjs'
 import { invoke, scheduler } from './lib/runner.mjs'
@@ -38,7 +39,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.11.0'
+const version = '0.11.1'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -47,6 +48,31 @@ const assets = new Map([
   ['/app.css', ['public/app.css', 'text/css; charset=utf-8']],
   ['/compass.svg', ['assets/compass.svg', 'image/svg+xml']],
 ])
+function bindMessage(state, action, operation) {
+  const withdraw = action.type === 'withdraw'
+  const scope = action.job
+    ? state.jobs.find((j) => j.id === action.job && j.org === action.org)
+    : state.orgs.find((o) => o.id === action.org)
+  const message = scope?.dialogue?.find((m) => m.id === action.id)
+  if (withdraw) check(message, '待撤回消息已失效或不属于当前任务。')
+  else check(message?.status === 'confirming', '待确认请求已失效或不属于当前任务。')
+  const binding = {
+    actor: message.actor,
+    instanceId: message.instanceId,
+    conversation: message.conversation,
+    // The public response is separate from any delivery to a running worker.
+    threadId: message.responseTurn?.threadId ?? (withdraw ? undefined : message.threadId),
+    turnId:
+      message.responseTurn?.turnId ?? (withdraw ? undefined : (message.turnId ?? message.expectedTurn)),
+    ...(withdraw && { editVersion: message.editVersion }),
+  }
+  check(
+    Object.entries(binding).every(([key, value]) => action[key] === undefined || action[key] === value),
+    withdraw ? '待撤回消息的身份已变化，请核对当前消息。' : '待确认请求的身份已变化，请核对当前请求。',
+  )
+  if (operation) Object.assign(operation.identity, binding)
+}
+
 async function serve() {
   const models = modelCatalog()
   const tools = agents.map((agent) => ({ ...agent, installed: !!agentCommand(agent.id) }))
@@ -62,11 +88,18 @@ async function serve() {
     prompts.tick()?.catch((error) => console.error('提示词优化失败', error.message))
   }
   cleanUploads(db.read())
-  const snapshot = () => {
+  // A file or contract can change while every participant is idle. Include
+  // queue evidence in the HTTP validator even when no database row changed.
+  const queueView = (s, j) => {
+    const view = {}
+    view.waitingReason = queueReason(s, j, view)
+    return view
+  }
+  const snapshot = (queues) => {
     const s = db.read()
     const events = s.events.map((e) => (e.votes ? { ...e, ...decisionFacts(e) } : e))
     const jobs = s.jobs.map(({ checkScripts, ...j }) =>
-      j.status === 'queued' ? { ...j, waitingReason: queueReason(s, j) } : j,
+      j.status === 'queued' ? { ...j, ...(queues?.get(j.id) || queueView(s, j)) } : j,
     )
     return {
       ...s,
@@ -77,6 +110,7 @@ async function serve() {
       })),
       jobs,
       requests: requests.list(),
+      actionReceipts: db.actionReceipts(),
       events,
       models,
       version,
@@ -98,6 +132,7 @@ async function serve() {
     )
     if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== url))
       return send(403, { error: '来源无效。' })
+    let operation
     try {
       const asset = assets.get(req.url.split('?')[0])
       if (req.method === 'GET' && asset) {
@@ -111,13 +146,19 @@ async function serve() {
       if (req.method === 'GET' && /^\/api\/trace\/[\w-]{1,80}$/.test(req.url))
         return send(200, db.trace(req.url.slice('/api/trace/'.length)))
       if (req.method === 'GET' && req.url === '/api/state') {
-        const tag = '"' + db.read().seq + '"'
+        const state = db.read()
+        const queues = new Map(
+          state.jobs
+            .filter((j) => j.status === 'queued' && j.dependency)
+            .map((j) => [j.id, queueView(state, j)]),
+        )
+        const tag = '"' + state.seq + (queues.size ? '-' + fingerprint([...queues]) : '') + '"'
         if (req.headers['if-none-match'] === tag) {
           res.writeHead(304)
           return res.end()
         }
         res.setHeader('ETag', tag)
-        return send(200, snapshot())
+        return send(200, snapshot(queues))
       }
       if (
         req.method === 'POST' &&
@@ -205,19 +246,59 @@ async function serve() {
           return send(200, { path: await savePackage(db.read(), action, models) })
         if (req.url === '/api/yaml') return send(200, { source: await previewYaml(db.read(), action) })
         if (req.url === '/api/directories') return send(200, await directories(action))
+        if (req.url === '/api/action') operation = identifyAction(db, action)
+        if (operation?.replay) {
+          const receipt = operation.replay
+          if (receipt.status !== 'accepted')
+            return send(409, { code: 'ACTION_UNKNOWN', error: '操作结果待核实，请检查原记录。', receipt })
+          return send(200, { result: receipt.result, receipt, state: snapshot() })
+        }
         if (action.type === 'respond' || action.type === 'confirmMessage') {
           check(
             nextRequest({ ...db.read(), requests: requests.list() }, action.id),
             '该请求已失效，或需要先处理同一任务或对话中更早的问题。请刷新待决策列表。',
           )
         }
-        if (req.url === '/api/action' && action.type === 'instanceControl') {
-          queue.control(action)
-          return send(200, { state: snapshot() })
-        }
-        if (action.type === 'respond') {
-          requests.answer(action)
-          return send(200, { state: snapshot() })
+        if (action.type === 'confirmMessage' || action.type === 'withdraw')
+          bindMessage(db.read(), action, operation)
+        if (action.type === 'instanceControl' || action.type === 'respond') {
+          // A native RPC cannot participate in a SQLite transaction. Reserve its
+          // identity before delivery; an interrupted send is never replayed.
+          if (operation) operation.status = 'unknown'
+          if (action.type === 'instanceControl') {
+            const state = db.read()
+            const job = state.jobs.find((j) => j.org === action.org && j.id === action.job)
+            const worker = job?.instances?.find((w) => w.id === action.instanceId && !w.ended)
+            check(worker && job.status === 'running', '实例已结束或不属于此任务。')
+            const live = job.live?.find((x) => x.instanceId === worker.id)
+            check(
+              (action.actor === undefined || action.actor === worker.actor) &&
+                (action.turnId === undefined || action.turnId === live?.turnId) &&
+                (action.threadId === undefined || action.threadId === live?.threadId),
+              '实例轮次已变化，请刷新后核对。',
+            )
+            const rev = state.orgs.find((o) => o.id === job.org)?.rev
+            check(action.rev === undefined || action.rev === rev, '组织配置已更新，请刷新页面后重新操作。')
+            if (operation)
+              Object.assign(operation.identity, {
+                rev,
+                actor: worker.actor,
+                threadId: live?.threadId,
+                turnId: live?.turnId,
+              })
+            db.controlInstance(operation, () => queue.control(action))
+          } else
+            requests.answer(action, (target, save) => {
+              if (!operation && !save) return
+              if (operation) Object.assign(operation.identity, target)
+              db.update(save || (() => {}), operation)
+            })
+          if (operation) {
+            operation.settle = true
+            operation.status = 'accepted'
+            db.update(() => {}, operation)
+          }
+          return send(200, { receipt: operation?.receipt, state: snapshot() })
         }
         if (action.type === 'account' || action.type === 'agentAccount') {
           const id = action.agent ?? 'codex'
@@ -237,7 +318,8 @@ async function serve() {
         }
         const result = withUploads(
           action,
-          () => withIndependentProject(action, () => db.update((d) => change(d, action, models))),
+          () =>
+            withIndependentProject(action, () => db.update((d) => change(d, action, models), operation)),
           db.read(),
         )
         if (
@@ -269,10 +351,17 @@ async function serve() {
           if (action.op === 'directRole') for (const actor of action.ids) queue.deliver(action.job, actor)
         }
         tick()
-        return send(200, { result, state: snapshot() })
+        return send(200, { result, receipt: operation?.receipt, state: snapshot() })
       }
       send(404, { error: '路径无效。' })
     } catch (e) {
+      if (operation?.receipt)
+        return send(409, {
+          code: 'ACTION_UNKNOWN',
+          error: e.message + ' 请检查原操作结果。',
+          receipt: operation.receipt,
+        })
+      if (e.code === 'ACTION_CONFLICT') return send(409, { code: e.code, error: e.message })
       send(400, { error: e.message })
     }
   })

@@ -178,6 +178,17 @@ button.report-open:not(:disabled):hover {
   font-size: 13px;
   font-weight: 400;
 }
+.report-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.report-open:has(.report-facts) :is(.report-topic, .report-state) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .report-project,
 .report-note,
 .report-open time,
@@ -280,6 +291,9 @@ button.report-open:not(:disabled):hover {
   }
 }
 @container reports (max-width: 420px) {
+  .report-facts {
+    flex-direction: column;
+  }
   .report-tools {
     padding: 6px 10px;
   }

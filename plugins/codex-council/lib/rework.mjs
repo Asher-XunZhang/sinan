@@ -1,14 +1,91 @@
-import { executionSteps } from './resumption.mjs'
+import { executionSteps, triedRemedies } from './resumption.mjs'
 
 const trim = (s) => (typeof s === 'string' ? s.trim() : '')
 const external = (x) => ['environment', 'dependency'].includes(x.blockedBy)
+
+// Compare what still fails, not the attempt number, timing or the reviewer's prose.
+export const normalized = (s) => trim(s).replace(/\s+/g, ' ')
+
+// A supervisor can cite a prerequisite already delivered with the original plan.
+// Its label is optional. Only a new delivery or a new remedy justifies another attempt.
+export function recoveryDecision(j, meta, result) {
+  const steps = executionSteps(j)
+  const selected = normalized(result.upstream)
+  const base = meta.recoveryBase || []
+  const inputs = [...new Set(selected ? [...base, selected] : base)].sort().map((branch) => {
+    const entry = steps.findLast(
+      (x) =>
+        x.branch === branch && x.status === 'done' && !x.advisory && ['work', 'accept'].includes(x.phase),
+    )
+    return JSON.stringify([
+      branch,
+      entry?.sourceJob || j.id,
+      entry?.actor,
+      entry?.originalAttempt ?? entry?.attempt,
+      entry?.at,
+    ])
+  })
+  const repeated = triedRemedies(j).some((x) => {
+    if (x.branch !== meta.branch || x.subject !== meta.subject) return false
+    if (
+      meta.recovery !== 'dependency' &&
+      !(meta.recovery === 'environment' && x.scratch) &&
+      normalized(x.summary) !== normalized(result.summary)
+    )
+      return false
+    // Legacy receipts only saved the optional reference, not an input version.
+    if (!Array.isArray(x.recoveryInputs))
+      return !selected || base.includes(selected) || normalized(x.upstream) === selected
+    return inputs.every((key) => x.recoveryInputs.includes(key))
+  })
+  return { inputs, repeated }
+}
+
+export function correctionKey(reviewer, result) {
+  const findings = [...new Set((result.findings || []).map(normalized).filter(Boolean))].sort()
+  const open = Object.entries(result.rechecks || {})
+    .filter(([, r]) => !['fixed', 'mistaken'].includes(r.verdict))
+    .map(([id]) => id)
+    .sort()
+  const gaps = Object.entries(result.coverage || {})
+    .filter(([, c]) => c?.status !== 'pass')
+    .map(([k, c]) => [k, c?.status])
+    .sort()
+  return [
+    reviewer,
+    findings,
+    open,
+    gaps,
+    findings.length || open.length || gaps.length ? '' : normalized(result.summary),
+  ]
+}
+
+export function acceptanceIssues(job, actor, branch, attempt, issue) {
+  const items = new Map()
+  function add(value) {
+    if (normalized(value) && !items.has(normalized(value)))
+      items.set(normalized(value), { id: 'A' + (items.size + 1), issue: value })
+  }
+  for (const x of executionSteps(job))
+    if (
+      x.phase === 'work' &&
+      x.actor === actor &&
+      x.branch === branch &&
+      x.attempt < attempt &&
+      !x.advisory
+    )
+      add(x.acceptIssue)
+  add(issue)
+  return [...items.values()]
+}
 
 // Stable within a delivery, even when other branches complete out of order.
 // Every retry sees the earlier counterexamples, including those already fixed.
 export function issuesFor(job, actor, branch, attempt) {
   const steps = executionSteps(job)
-  const issues = []
-  let n = 0
+  const previous = job.restart?.issues?.find((x) => x.actor === actor && x.branch === branch)
+  const issues = [...(previous?.issues || [])]
+  let n = issues.length
   for (const x of steps) {
     if (
       x.phase !== 'review' ||
@@ -74,7 +151,7 @@ export function prepareRework(job, spec, meta, schema) {
     spec.prompt +=
       '\n退回时 findings 逐项列出可复现的输入、预期和实测，每项一条。通过或外部受阻时填空数组。'
   }
-  if (!(meta.attempt > 1)) return
+  if (!(meta.attempt > 1) && !job.restart?.issues?.length) return
   const actor = review ? meta.subject : role.id
   const work = executionSteps(job).findLast(
     (x) =>
@@ -86,7 +163,7 @@ export function prepareRework(job, spec, meta, schema) {
   const issues = issuesFor(job, actor, meta.branch, meta.attempt).filter(
     (x) => !review || x.reviewer === role.id,
   )
-  if (meta.acceptIssue) issues.push({ id: 'A1', issue: meta.acceptIssue })
+  issues.push(...acceptanceIssues(job, actor, meta.branch, meta.attempt, meta.acceptIssue))
   if (!issues.length) return
   const field = review ? 'rechecks' : 'prevention'
   const shape = review
@@ -163,7 +240,7 @@ export function recordRework(plan, result, phase, canRetry) {
 }
 
 export function returnedFindings(result) {
-  // The ordinary retry budget controls scheduling, not which counterexamples survive.
+  // A decision to escalate must not discard the associated counterexamples.
   if (
     (!result.returnForCorrection && result.blockedBy !== 'delivery') ||
     external(result) ||

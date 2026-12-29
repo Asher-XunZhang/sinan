@@ -1,0 +1,290 @@
+.task-facts {
+  color: var(--ink);
+  background: #f3f8f7;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  margin-bottom: 10px;
+  min-width: 0;
+  grid-column: 1 / -1;
+  container: facts / inline-size;
+}
+.chat-progress .task-facts {
+  background: transparent;
+  padding: 7px 0 0;
+  margin: 0;
+}
+.facts-line,
+.facts-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--fg);
+}
+.facts-line strong {
+  color: var(--ink);
+  font-weight: 550;
+}
+.facts-line > strong {
+  font-size: 14px;
+}
+.facts-line b,
+.facts-actions button,
+.facts-panel a {
+  color: var(--accent);
+}
+.facts-line b {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+}
+.facts-line b svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.task-facts[data-attention='true'] .facts-line b {
+  color: #a33e27;
+}
+.facts-line time {
+  color: var(--fg);
+  margin-inline-start: auto;
+  font-size: 12px;
+}
+.facts-actions {
+  margin-top: 4px;
+  gap: 4px 12px;
+}
+.facts-actions button {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 2px 4px;
+  gap: 5px;
+}
+.facts-actions button svg {
+  width: 15px;
+  height: 15px;
+}
+.facts-actions button[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.facts-actions button[aria-expanded='true'],
+.facts-actions button:not(:disabled):hover {
+  background: #d7ece7;
+  color: #15564b;
+}
+.facts-panel,
+.facts-branches {
+  white-space: pre-wrap;
+  color: var(--ink);
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  flex-basis: 100%;
+}
+.facts-branches {
+  margin-top: 7px;
+  padding-bottom: 0;
+}
+.facts-panel section {
+  margin-top: 9px;
+}
+.facts-panel summary {
+  cursor: pointer;
+}
+.task-facts :focus-visible,
+.report-detail .report-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.report-detail :focus-visible {
+  scroll-margin-top: 60px;
+}
+.report-detail .facts-nav {
+  position: static;
+  padding: 6px 0;
+  margin-bottom: 10px;
+  background: transparent;
+}
+.report-detail .entry .between,
+.report-detail .entry .inline {
+  flex-wrap: wrap;
+}
+.report-detail .job-actions {
+  flex-wrap: wrap;
+}
+@container facts (max-width:470px) {
+  .facts-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .facts-line time {
+    margin: 0;
+  }
+  .facts-actions {
+    gap: 4px;
+  }
+}
+@container reports (max-width:310px) {
+  .report-detail > .entry {
+    padding: 10px;
+  }
+  .report-detail .task-facts {
+    padding: 6px;
+  }
+  .report-detail .job-actions button {
+    white-space: normal;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .task-facts,
+  .conversation .chat-progress .task-facts {
+    --ink: #f2f7f6;
+    --fg: #c1d3da;
+    --accent: #81e2c9;
+    --line: #42615d;
+    background: #193431;
+    color: var(--ink);
+    color-scheme: dark;
+  }
+  .chat-progress .task-facts {
+    padding: 8px;
+  }
+  .task-facts[data-attention='true'] .facts-line b {
+    color: #ffbb9a;
+  }
+  .facts-actions button[aria-expanded='true'],
+  .facts-actions button:not(:disabled):hover {
+    background: #2c514d;
+    color: #adf4e5;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .report-detail *,
+  .conversation .chat-progress *,
+  .office-compose * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@container (min-width: 720px) {
+  .chat-progress .task-facts:not(:has(.facts-panel:not([hidden]), .facts-branches, > div:not([class]))) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    column-gap: 16px;
+    padding-top: 0;
+  }
+  .chat-progress .facts-line {
+    gap: 2px 12px;
+  }
+  .chat-progress .facts-actions {
+    margin-top: 0;
+  }
+}
+@container (max-width: 460px) {
+  .conversation {
+    overflow-y: auto;
+  }
+  .conversation .chat-feed {
+    min-height: 120px;
+  }
+  .conversation .chat-bottom .between,
+  .conversation .chat-bottom .inline,
+  .conversation .chat-tools {
+    flex-wrap: wrap;
+  }
+  .conversation .chat-head h2 button,
+  .conversation .chat-head .workspace-button {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+    min-height: 32px;
+  }
+  .conversation .chat-progress {
+    padding-inline: 10px;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  :is(
+    .office-reports,
+    .report-detail,
+    .report-detail > .entry,
+    .report-detail .report-tools,
+    .office-compose.intro,
+    .conversation .chat-progress,
+    .conversation .progress-detail
+  ) {
+    --fg: #c2cfd6;
+    --muted: #b5c9d5;
+    --ink: #eef5f8;
+    --accent: #88e4d0;
+    --line: #3c515b;
+    color: var(--ink);
+    background: #192931;
+  }
+  .office-reports
+    :is(
+      .report-state,
+      .report-open time,
+      .report-note,
+      .report-project,
+      .report-filters button,
+      .report-item > button.icon
+    ),
+  .office-compose .office-more {
+    color: var(--fg);
+  }
+  .office-reports :is(.report-item:hover, .report-item:focus-within, .report-search),
+  .office-compose :is(textarea, .office-controls .picker, .office-fields input, .picker),
+  .report-detail .picker {
+    background: #293e48;
+    color: var(--ink);
+  }
+  .report-detail .report-tools .report-back:hover,
+  .report-detail .job-actions .textlink:hover,
+  .office-reports .report-head .textlink:hover,
+  .office-compose .office-more:hover {
+    background: #2c514d;
+  }
+  .report-detail .report-tools .report-back,
+  .office-reports .report-head .textlink,
+  .report-detail .job-actions .textlink {
+    color: var(--accent);
+  }
+  .office-reports .report-head .report-search {
+    background: #293e48;
+  }
+  .office-reports .report-search input {
+    background: transparent;
+    color: var(--ink);
+  }
+  .office-reports .report-filters button[aria-pressed='true'],
+  .office-reports .report-filters button:hover {
+    color: #123931;
+    background: #ace5d6;
+  }
+  .office-reports .report-item {
+    border-color: var(--line);
+  }
+  .report-detail .issue,
+  .office-compose form [role='alert'] {
+    color: #ffb49b;
+  }
+  .report-detail .report,
+  .report-detail .status,
+  .conversation .progress-view,
+  .conversation .lane-list,
+  .conversation .key-events {
+    color: #19343d;
+    --ink: #19343d;
+    --fg: #475c67;
+    background: #e7f1f0;
+  }
+}

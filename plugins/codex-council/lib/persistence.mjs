@@ -1,3 +1,4 @@
+import { actionLedger } from './action-receipts.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -300,6 +301,7 @@ export function persistence(home, create, trim, initialize) {
     let write,
       current,
       writing = false
+    let pendingControl
     function start() {
       write = writer(db)
       current = load(db)
@@ -326,7 +328,28 @@ export function persistence(home, create, trim, initialize) {
         start()
       })
     } else start()
-    function update(fn) {
+    const ledger = actionLedger(db)
+    // Reserve before entering the pool. Its first synchronous update commits
+    // the control before changing live handles. Rejection or a failed write
+    // rolls back both records without consuming an ID or seq.
+    function controlInstance(operation, apply) {
+      if (!operation) return apply()
+      if (writing || pendingControl || db.isTransaction) throw Error('不支持嵌套写入。')
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const receipt = ledger.save(operation, current.seq + 1)
+        pendingControl = { operation, receipt }
+        apply()
+        if (!operation.receipt) throw Error('未记录实例状态变更。')
+        // Let the pool finish signaling the committed transition exactly once,
+        // then report the lost acknowledgement without settling the receipt.
+        if (pendingControl.error) throw pendingControl.error
+      } finally {
+        pendingControl = undefined
+        if (db.isTransaction) db.exec('ROLLBACK')
+      }
+    }
+    function update(fn, operation) {
       if (writing) throw Error('不支持嵌套写入。')
       writing = true
       try {
@@ -336,15 +359,62 @@ export function persistence(home, create, trim, initialize) {
         trim(draft)
         draft.seq++
         finish()
-        if (db.isTransaction) write(current, draft)
-        else transaction(db, () => write(current, draft))
+        let receipt
+        const commit = () => {
+          write(current, draft)
+          if (operation) receipt = ledger.save(operation, draft.seq, result)
+        }
+        try {
+          if (db.isTransaction) {
+            commit()
+            if (pendingControl) db.exec('COMMIT')
+          } else transaction(db, commit)
+        } catch (error) {
+          // Reconcile a lost COMMIT acknowledgement, including the separate
+          // wake-up write on resume. An old reservation alone proves neither
+          // that the wake-up nor the final settlement was committed.
+          const control = pendingControl?.operation ?? operation
+          const expected = pendingControl?.receipt ?? receipt
+          if (db.isTransaction || !expected || control?.identity.type !== 'instanceControl') throw error
+          let saved
+          try {
+            saved = ledger.lookup(control.identity.operationId)
+          } catch {
+            // Even the lookup failed. Do not tell the caller it is safe to resend.
+            control.receipt ??= pendingControl?.receipt
+            throw error
+          }
+          if (!saved || saved.digest !== control.digest) throw error
+          control.receipt = saved.receipt
+          // The exclusive writer advances state.seq in the same transaction.
+          const row = db.prepare("SELECT json_extract(data,'$.seq') AS seq FROM state WHERE id=1").get()
+          if (
+            row?.seq !== draft.seq ||
+            !isDeepStrictEqual(saved.receipt, JSON.parse(JSON.stringify(expected)))
+          )
+            throw error
+          // Only a durable accepted receipt can resolve settlement as success.
+          if (pendingControl) pendingControl.error = error
+        }
+        if (pendingControl) pendingControl.operation.receipt = pendingControl.receipt
         current = draft
+        if (operation) operation.receipt = receipt
         return result
       } finally {
         writing = false
       }
     }
-    return { read: () => current, trace: (id) => trace(db, id), update, close: () => db.close() }
+    return {
+      home,
+      controlInstance,
+      actionReceipt: ledger.lookup,
+      hasOpening: ledger.hasOpening,
+      actionReceipts: ledger.recent,
+      read: () => current,
+      trace: (id) => trace(db, id),
+      update,
+      close: () => db.close(),
+    }
   } catch (error) {
     db.close()
     throw error

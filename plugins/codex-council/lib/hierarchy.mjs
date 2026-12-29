@@ -100,7 +100,7 @@ export async function runParts({ j, store, parts, roles, branch }, dispatchPart)
       }
       if (deps.some((d) => d.status !== 'done'))
         return { ...stop('前置工作受阻，未执行 ' + child.title + ' 的分工。'), waiting: true }
-      const out = await dispatchPart(part, number, deps, child)
+      const out = { ...(await dispatchPart(part, number, deps, child)), branch: number }
       if (!out.recover) return out
       // The dispatch promise has released the instance and project lease.
       // A validated new edge can join its own peers without a batch barrier.
@@ -131,15 +131,14 @@ export async function runParts({ j, store, parts, roles, branch }, dispatchPart)
   // A dynamically discovered dependency must not hold an instance slot or
   // wait on a descendant. Join peers first, wake only skipped dependants.
   let results = await Promise.all(parts.map(run))
-  const tried = new Set()
   for (;;) {
     const job = item(store.read().jobs, j.id)
     // Let actionable corrections produce a receipt first. Otherwise the order
-    // of the original array could spend a waiting consumer's sole opportunity
+    // of the original array could dispatch a waiting consumer
     // before its missing producer was repaired.
     let index = -1
     for (const [i, r] of results.entries()) {
-      if (!r.recover || tried.has(parts[i])) continue
+      if (!r.recover) continue
       const required = amendedNeeds(job, branch + '.' + (i + 1))
       if (required.some((key) => results[Number(key.split('.').at(-1)) - 1]?.status !== 'done')) continue
       if (r.recoveryCause !== 'dependency' || required.length) {
@@ -151,7 +150,6 @@ export async function runParts({ j, store, parts, roles, branch }, dispatchPart)
     if (index < 0) return results.map(({ recover, recoveryCause, waiting, ...out }) => out)
     const part = parts[index],
       out = results[index]
-    tried.add(part)
     const ready = results.flatMap((r, i) =>
       r.status === 'done' ? [{ ...brief(r), branch: branch + '.' + (i + 1) }] : [],
     )
@@ -162,10 +160,10 @@ export async function runParts({ j, store, parts, roles, branch }, dispatchPart)
       next = stop('协调整改未完成。' + e.message.slice(0, 300))
     }
     if (!next || next.status !== 'done') {
-      if (next) {
-        results[index] = { ...out, ...next }
-        promises.set(part, Promise.resolve(results[index]))
-      }
+      // Consume this receipt once. Only a new execution can supply a new callback.
+      const { recover, recoveryCause, ...original } = out
+      results[index] = { ...original, ...next }
+      promises.set(part, Promise.resolve(results[index]))
       continue
     }
     promises.set(part, Promise.resolve({ ...next, role: out.role, branch: out.branch }))
@@ -247,6 +245,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
       via,
       task,
       assignedBy: ancestors.at(-1),
+      delegatedBy: ancestors.at(-1),
       single,
       ...(dependsOnPrior && { dependsOnPrior }),
       accountable: ancestors.length > 1 ? ancestors.at(-1) : leader.id,
@@ -374,7 +373,10 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
         if (target && correctable.includes(target.branch)) {
           const fixed = await target.amend(result.counterexample.trim().slice(0, 3000))
           if (fixed.status !== 'done') return { ...fixed, role: leader.title }
-          return summarize(results.map((x) => (x === target ? { ...fixed, role: target.role } : x)))
+          return summarize(
+            results.map((x) => (x === target ? { ...fixed, role: target.role } : x)),
+            plan,
+          )
         }
       }
       return { role: leader.title, summary: result.summary, status: blocked ? 'blocked' : result.status }

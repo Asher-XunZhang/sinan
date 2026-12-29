@@ -1,8 +1,9 @@
+import { requestKey, usePending } from './operations'
 import { mergeable } from '../plugins/codex-council/lib/request-groups.mjs'
 import { fmt } from './common'
 import { Picker } from './picker'
 import { createPortal } from 'react-dom'
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { executors, teamCandidates } from '../plugins/codex-council/lib/relations.mjs'
 import { Modal } from './common'
 import { MessageSquareWarning, ChevronDown, Check } from 'lucide-react'
@@ -15,26 +16,39 @@ const titles = {
   input: '需要你补充信息',
   clarify: '请选择',
 }
-function Card({ roles, entry: x, next, act, projects, close, inline, count, drafts, office }) {
-  const [values, set] = useState(drafts.get(x.id)?.values || (x.suggestion ? [x.suggestion] : [])),
-    [project, pick] = useState(drafts.get(x.id)?.project || x.projectId || ''),
-    [name, rename] = useState(drafts.get(x.id)?.name ?? x.topic?.slice(0, 60) ?? ''),
-    [note, changeNote] = useState(drafts.get(x.id)?.note || ''),
-    [busy, wait] = useState(false)
+function savedAnswer(key) {
+  try {
+    const draft = JSON.parse(localStorage.getItem(key))
+    if (Array.isArray(draft?.values) && draft.values.every((v) => v == null || typeof v === 'string'))
+      return draft
+  } catch {}
+}
+function Card({ roles, entry: x, next, act, projects, close, inline, count, drafts, office, toggleRef }) {
+  const key = requestKey(x)
+  const [draft] = useState(() => drafts.get(key) || savedAnswer(key))
+  const [values, set] = useState(draft?.values || (x.suggestion ? [x.suggestion] : [])),
+    [project, pick] = useState(draft?.project || x.projectId || ''),
+    [name, rename] = useState(draft?.name ?? x.topic?.slice(0, 60) ?? ''),
+    [note, changeNote] = useState(draft?.note || ''),
+    [sending, wait] = useState(false)
+  const { pending } = usePending()
+  const busy =
+    sending || pending.some((a) => ['confirmMessage', 'respond'].includes(a.type) && requestKey(a) === key)
   const selected = projects.find((p) => p.id === project)
   const [prior, remember] = useState('')
   const fresh = x.canCreate && project === 'new'
   const combine = mergeable(x, next)
   useEffect(() => {
-    drafts.set(x.id, { values, project, name, note })
-  }, [x.id, values, project, name, note, drafts])
+    drafts.set(key, { values, project, name, note })
+  }, [key, values, project, name, note, drafts])
   const business = x.kind === 'business'
   const clarification = x.kind === 'clarify'
   const input = business || x.kind === 'input' || clarification
   const ok =
     (!business || x.active || (fresh ? !!name.trim() : projects.some((p) => p.id === project))) &&
     !x.questions?.some((q, i) => !values[i]?.trim())
-  async function submit(allow) {
+  async function submit(allow, persist = false) {
+    if (busy || (allow && !ok)) return
     wait(true)
     await act(
       {
@@ -43,7 +57,15 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
         rev: x.rev,
         job: x.job,
         id: x.id,
+        ...(!business &&
+          !clarification && {
+            actor: x.actor,
+            instanceId: x.instanceId,
+            threadId: x.threadId,
+            turnId: x.turnId,
+          }),
         allow,
+        ...(persist && { remember: true }),
         values,
         project: fresh ? undefined : project,
         newProject: fresh && allow ? name.trim() : undefined,
@@ -70,7 +92,13 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
             {x.role} · {titles[x.kind]}
             {queue}
           </small>
-          <button className="icon" aria-label="收起问题" onClick={close}>
+          <button
+            ref={toggleRef}
+            className="icon"
+            aria-label="收起问题"
+            aria-expanded="true"
+            onClick={close}
+          >
             <ChevronDown />
           </button>
         </div>
@@ -118,6 +146,7 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
             {q.options?.map((option, k) => (
               <button
                 className="ask-option"
+                disabled={busy}
                 key={option.label}
                 aria-pressed={values[i] === option.label}
                 onClick={() => update(option.label)}
@@ -135,6 +164,7 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
             ))}
             {x.suggestion ? (
               <textarea
+                readOnly={busy}
                 aria-label={q.question}
                 rows={3}
                 maxLength={1000}
@@ -143,6 +173,7 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
               />
             ) : (
               <input
+                readOnly={busy}
                 aria-label={q.question}
                 maxLength={business || clarification ? 1000 : 4000}
                 onKeyDown={(e) => {
@@ -198,6 +229,7 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
             <div className="destination" role="group" aria-label="项目来源">
               <button
                 type="button"
+                disabled={busy}
                 aria-pressed={!fresh}
                 onClick={() => {
                   if (fresh) pick(prior)
@@ -207,6 +239,7 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
               </button>
               <button
                 type="button"
+                disabled={busy}
                 aria-pressed={fresh}
                 onClick={() => {
                   if (!fresh) {
@@ -224,7 +257,7 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
               label="执行项目"
               value={project}
               onChange={pick}
-              disabled={!!x.projectId}
+              disabled={busy || !!x.projectId}
               options={[
                 ['', '选择项目'],
                 ...projects.map((p) => [p.id, p.name, p.write ? '可写' : '只读']),
@@ -250,6 +283,7 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
           新项目名称
           <input
             aria-label="新项目名称"
+            readOnly={busy}
             value={name}
             maxLength={80}
             onChange={(e) => rename(e.target.value)}
@@ -267,6 +301,7 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
             rows={2}
             maxLength={Math.max(0, 2000 - (x.supplement?.length || 0) - (x.supplement ? 1 : 0))}
             aria-label="补充要求"
+            readOnly={busy}
             value={note}
             onChange={(e) => changeNote(e.target.value)}
             placeholder="例如，由团队自选题目，交付可运行的示例"
@@ -278,13 +313,28 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
       )}
       {!input && (
         <p>
-          这可能超出原有沙箱权限。{x.kind === 'permissions' ? '授权持续至本轮结束。' : '仅批准本次请求。'}
+          这可能超出原有沙箱权限。
+          {x.rememberScope ? (
+            <>
+              选择「此项目始终允许」后，项目「{x.project}」内已获授权的岗位使用 Codex 时可复用此许可。仅匹配
+              {x.rememberScope}。可在「设置 → 权限」按编号 {x.ruleCode} 撤销。
+            </>
+          ) : x.kind === 'permissions' ? (
+            '授权持续至本轮结束。'
+          ) : (
+            '仅批准本次请求。'
+          )}
         </p>
       )}
       <div className="actions">
         <button type="button" className="btn" disabled={busy} onClick={() => submit(false)}>
           {business ? '取消执行' : clarification ? '取消' : '拒绝'}
         </button>
+        {!input && x.rememberScope && (
+          <button type="button" className="btn" disabled={busy || !ok} onClick={() => submit(true, true)}>
+            此项目始终允许
+          </button>
+        )}
         <button type="button" className="btn primary" disabled={busy || !ok} onClick={() => submit(true)}>
           {business
             ? x.active
@@ -310,24 +360,39 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
   )
 }
 export function Requests({ state, act, dock, inChat, groups, drafts, office }) {
+  const { reconcile } = usePending()
   const [later, defer] = useState([])
   const [selected, pick] = useState(null)
   const [menu, show] = useState(false)
 
   const pending = groups.flatMap((g) => g.items)
   const ids = pending.map((x) => x.id).join(',')
+  const activeDrafts = JSON.stringify(pending.map(requestKey))
+  useEffect(() => {
+    const active = new Set(JSON.parse(activeDrafts))
+    reconcile(active)
+    for (const key of drafts.keys()) if (!active.has(key)) drafts.delete(key)
+  }, [activeDrafts, drafts])
   useEffect(() => {
     const active = new Set(ids.split(','))
-    for (const id of drafts.keys()) if (!active.has(id)) drafts.delete(id)
     defer((old) => old.filter((id) => active.has(id)))
     if (!ids) {
       pick(null)
       show(false)
     }
-  }, [ids, drafts])
-  if (!pending.length || office) return null
+  }, [ids])
   const fits = (r) => dock && dock.org === r.org && (r.job ? r.job === dock.job : dock.ids.includes(r.id))
   const local = inChat && groups.find((g) => fits(g.first))
+  // The portal replaces the button on each toggle. Only restore focus for
+  // an explicit toggle of this question, never on arrival or navigation.
+  const toggleRef = useRef(null)
+  const focusKey = useRef(null)
+  useLayoutEffect(() => {
+    const key = focusKey.current
+    focusKey.current = null
+    if (key && local && key === requestKey(local.first)) toggleRef.current?.focus()
+  })
+  if (!pending.length || office) return null
   const chosen = groups.find((g) => g.key === selected)
   // Unanswered questions stay in the conversation and inbox when navigating elsewhere.
   const approval =
@@ -379,7 +444,15 @@ export function Requests({ state, act, dock, inChat, groups, drafts, office }) {
         !x &&
         !menu &&
         createPortal(
-          <button className="question-resume" onClick={() => open(local)}>
+          <button
+            ref={toggleRef}
+            className="question-resume"
+            aria-expanded="false"
+            onClick={() => {
+              focusKey.current = requestKey(local.first)
+              open(local)
+            }}
+          >
             <MessageSquareWarning /> 待确认 · {local.items.length} 项
           </button>,
           dock.node,
@@ -390,7 +463,9 @@ export function Requests({ state, act, dock, inChat, groups, drafts, office }) {
             key={x.id}
             {...{ group, o, act, inline, drafts }}
             projects={state.projects}
+            toggleRef={toggleRef}
             close={() => {
+              if (inline) focusKey.current = requestKey(x)
               defer([...later, x.id])
               pick(null)
             }}
@@ -403,6 +478,9 @@ export function Requests({ state, act, dock, inChat, groups, drafts, office }) {
 
 function QueueCard({ group, o, projects, ...rest }) {
   const x = group.first
+  const key = requestKey(x)
+  const { answered } = usePending()
+  if (answered?.has(key)) return <span role="status">已提交，等待更新。</span>
   const eligible =
     x.kind === 'business' && !x.active
       ? projects.filter(
@@ -414,6 +492,7 @@ function QueueCard({ group, o, projects, ...rest }) {
       : []
   return (
     <Card
+      key={key}
       roles={o.roles}
       projects={eligible}
       next={group.items[1]}

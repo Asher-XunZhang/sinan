@@ -21,6 +21,10 @@ export function configure(s, o, a, models) {
   } else if (a.section === 'composer') {
     check(['enter', 'modifier'].includes(a.sendKey), '请选择发送快捷键。')
     config.sendKey = a.sendKey
+  } else if (a.section === 'revokeApproval') {
+    const rule = item(config.approvals || [], a.id)
+    check(rule.org === o.id && rule.project === a.project, '授权不属于当前项目。')
+    config.approvals = config.approvals.filter((r) => r.id !== rule.id)
   } else if (a.section === 'permissions') {
     check(
       typeof a.network === 'boolean' && typeof a.ask === 'boolean' && Array.isArray(a.projects),

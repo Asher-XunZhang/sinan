@@ -39,6 +39,7 @@ import { Restart } from './restart'
 import { request, headers } from './request'
 import { InstanceBar } from './instances'
 import { TaskProgress } from './progress'
+import { stageLabel } from './task-facts'
 import { Picker } from './picker'
 import { continuationProject } from '../plugins/codex-council/lib/relations.mjs'
 import { LiveSteps, useStreams } from './streams'
@@ -54,13 +55,12 @@ const labels = {
   deferred: '等待上游验收',
   missed: '未送达',
   unknown: '送达未确认',
-  thinking: '正在回复…',
+  thinking: '已接收，正在回复…',
   failed: '回复失败',
   answered: '已回复',
   canceled: '已取消',
 }
-const stage = (x) =>
-  x?.phase === 'waiting' ? '等待' + (phases[x.waitingFor] || '执行') : phases[x?.phase] || '执行中'
+const stage = (x) => (x?.phase === 'waiting' ? stageLabel(x) : phases[x?.phase] || '执行中')
 
 // Keep offsets relative to the instruction. The live status prefix disappears on completion.
 function delivery(m, j) {
@@ -633,32 +633,36 @@ function Conversation({
       wait(false)
       return
     }
-    const ok = await act({
-      uploads: attachments,
-      ...(group
-        ? {
-            type: 'batch',
-            op: immediate ? 'directRole' : 'roleMessage',
-            ids: group,
-            annotations: notes,
-            job,
-            text,
-            turns: Object.fromEntries((current.live || []).map((x) => [x.actor, x.turnId])),
-          }
-        : all
-          ? { type: 'teamRequest', job, text, annotations: notes }
-          : {
-              type: immediate ? 'directRole' : instanceId ? 'askRole' : 'roleMessage',
-              instanceId,
-              actor,
+    const ok = await act(
+      {
+        uploads: attachments,
+        ...(group
+          ? {
+              type: 'batch',
+              op: immediate ? 'directRole' : 'roleMessage',
+              ids: group,
+              annotations: notes,
               job,
               text,
-              annotations: notes,
-              conversation: job ? undefined : conversation,
-              followUp: follow?.id || false,
-              turnId: current?.outcome ? undefined : live?.turnId,
-            }),
-    })
+              turns: Object.fromEntries((current.live || []).map((x) => [x.actor, x.turnId])),
+            }
+          : all
+            ? { type: 'teamRequest', job, text, annotations: notes }
+            : {
+                type: immediate ? 'directRole' : instanceId ? 'askRole' : 'roleMessage',
+                instanceId,
+                actor,
+                job,
+                text,
+                annotations: notes,
+                conversation: job ? undefined : conversation,
+                followUp: follow?.id || false,
+                turnId: current?.outcome ? undefined : live?.turnId,
+              }),
+      },
+      '',
+      () => composer.current?.isConnected,
+    )
     if (ok) {
       order(null)
       write('')
@@ -676,10 +680,16 @@ function Conversation({
   const pending =
     requests.some((x) => x.job && (x.job === job || (prep?.waiting && x.job === prep.audit.id))) ||
     current?.dialogue?.some((x) => x.status === 'confirming')
+  const restoreTrigger = useRef(false)
   function closePanel() {
+    restoreTrigger.current = true
     setPanel(null)
-    requestAnimationFrame(() => trigger.current?.focus())
   }
+  useLayoutEffect(() => {
+    // Restore after removing inert, before a later key can target another control.
+    if (restoreTrigger.current && !panel) trigger.current?.focus({ preventScroll: true })
+    restoreTrigger.current = false
+  }, [panel])
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
       narrow(entry.contentRect.width < 760)
@@ -695,7 +705,7 @@ function Conversation({
   const roleState = prep?.waiting
     ? current.projectName || prep.label
     : live
-      ? stage(live)
+      ? stageLabel(live)
       : awaitingReport(current, actor)
         ? '等待团队汇报' + (canDirect ? ' · 可接收指令' : '')
         : canDirect
@@ -807,10 +817,13 @@ function Conversation({
         (active ||
           prep ||
           config?.showTaskUsage ||
+          current.kind === 'work' ||
           current.kind === 'audit' ||
           path.some((x) => x.steps?.length)) && (
           <TaskProgress
+            key={current.id}
             job={current}
+            org={o}
             path={path}
             jobs={jobs}
             pending={pending}

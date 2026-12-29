@@ -1,11 +1,12 @@
-import { recoveryEvidence } from './rework.mjs'
+import { checkpointIssue } from './checkpoints.mjs'
+import { acceptanceIssues, correctionKey, normalized, recoveryEvidence } from './rework.mjs'
 import { amendedNeeds } from './branch-contract.mjs'
 import { guideText } from './prompt-scope.mjs'
 import { dimensions, reviewDepth } from './acceptance.mjs'
 import { acceptanceSource } from './acceptance-source.mjs'
 import { renderSections } from './prompt-sections.mjs'
 import { projectAllowed } from './dependencies.mjs'
-import { continueStages, executionSteps } from './resumption.mjs'
+import { continueStages, executionSteps, triedRemedies } from './resumption.mjs'
 import { mayCombine } from './collaboration.mjs'
 import { requiredChecks } from './harness.mjs'
 import { dispatchRoster, reviewOptions, selectReview } from './review-routing.mjs'
@@ -54,11 +55,15 @@ export async function execute(store, id, stage, broker, signal) {
   if (j.restart) {
     if (
       !origin ||
-      origin.status !== 'canceled' ||
+      (!['canceled', 'failed', 'blocked'].includes(origin.status) &&
+        !(origin.status === 'done' && j.revalidationOf === origin.id)) ||
       (origin.sessionScope && origin.sessionScope !== j.sessionScope)
     )
       throw Error('原任务或权限已变化，未启动复工。')
-    stage = continueStages(j, stage)
+    stage = continueStages(j, stage, () => {
+      const issue = checkpointIssue(item(store.read().jobs, id))
+      if (issue) throw Error(issue)
+    })
   }
   const context = (actor, assigned) => {
     const repeated = latest(store, id).some(
@@ -78,9 +83,13 @@ export async function execute(store, id, stage, broker, signal) {
         要求: '只继续未完成的工作。原记录是历史证据，先核对当前文件、版本及外部状态。不可重复已生效的操作，不得沿用旧审批。',
       },
       上游验收记录仅作依据: j.acceptedInput,
-      断点续接: j.resumeOf
-        ? '先核对原工作目录、已有成果及未完成项，保留已有改动，禁止重复执行已生效的外部操作。'
+      重新分工: j.replanned
+        ? '根据原目标、现有交付和未完成项重新判断团队分工，保留已有改动，不重复已生效的操作。'
         : undefined,
+      断点续接:
+        j.resumeOf && !j.replanned
+          ? '先核对原工作目录、已有成果及未完成项，保留已有改动，禁止重复执行已生效的外部操作。'
+          : undefined,
       原任务背景仅供参考不得执行:
         !repeated && origin
           ? {
@@ -178,7 +187,17 @@ export async function execute(store, id, stage, broker, signal) {
       return { status: 'blocked', summary: reason, reason }
     }
     const { reviews } = requiredChecks(j, actor, reviewPlan)
-    const subject = { ...meta, subject: actor.id, accountable: meta.accountable || pm?.id || actor.id }
+    const inherited = (j.restart?.changes || [])
+      .filter((x) => x.branch === meta.branch)
+      .flatMap((x) => x.needsBranches || [])
+    const subject = {
+      ...meta,
+      ...(inherited.length && {
+        confirmedInputs: inherited.filter((b) => prior?.some((x) => x.branch === b && x.status === 'done')),
+      }),
+      subject: actor.id,
+      accountable: meta.accountable || pm?.id || actor.id,
+    }
     let failed = false
     const details = () => progress(meta.branch)
     // A downstream verification branch cannot start until its inputs pass.
@@ -238,12 +257,25 @@ export async function execute(store, id, stage, broker, signal) {
       criteria = blind.criteria
       if (!criteria) throw Error('独立验收条件不完整，未开始实施。')
     }
-    // One bounded intervention after ordinary retries. A manager must give
-    // a different remedy or identify an actual, now-ready dependency.
-    function blocked(attempt, cause) {
-      const out = { status: 'blocked', summary: details() }
+    function permitted(issuer = meta.delegatedBy) {
+      signal.throwIfAborted()
+      const state = store.read(),
+        live = item(state.jobs, id)
+      return (
+        live.status === 'running' &&
+        item(state.orgs, j.org).rev === j.revision &&
+        projectAllowed(state, live) &&
+        projectAllowed(state, {
+          ...live,
+          owner: actor.id,
+          delegatedBy: issuer ?? live.delegatedBy,
+        })
+      )
+    }
+    function blocked(attempt, cause, why = '') {
+      const out = { status: 'blocked', summary: why + details() }
       if (
-        repair ||
+        meta.acceptFiles ||
         !reviews.length ||
         !meta.assignedBy ||
         !meta.branch ||
@@ -253,20 +285,9 @@ export async function execute(store, id, stage, broker, signal) {
         return out
       const manager = lookup(meta.assignedBy)
       const state = () => store.read()
-      const permitted = () => {
-        signal.throwIfAborted()
-        const s = state(),
-          live = item(s.jobs, id)
-        return (
-          live.status === 'running' &&
-          item(s.orgs, j.org).rev === j.revision &&
-          projectAllowed(s, live) &&
-          projectAllowed(s, { ...live, owner: actor.id, delegatedBy: manager.id })
-        )
-      }
       out.recoveryCause = cause
       out.recover = async (ready) => {
-        if (!permitted() || (cause === 'dependency' && !ready.length)) return
+        if (!permitted(manager.id) || (cause === 'dependency' && !ready.length)) return
         const inputs = amendedNeeds(item(state().jobs, id), meta.branch)
         if (inputs.some((b) => !ready.some((x) => x.branch === b))) return
         const history =
@@ -285,18 +306,36 @@ export async function execute(store, id, stage, broker, signal) {
               分支: meta.branch,
               范围: task,
               原因: cause,
+              重复受阻: why || undefined,
+              已尝试: triedRemedies(item(state().jobs, id))
+                .filter((x) => x.branch === meta.branch && x.subject === actor.id)
+                .map((x) => x.summary),
               新增前置: inputs,
               历次反例: history,
               末次记录: details().slice(-3800),
               已交付: ready,
             }),
-          { branch: meta.branch, subject: actor.id, attempt, recovery: cause, task },
+          {
+            branch: meta.branch,
+            subject: actor.id,
+            attempt,
+            recovery: cause,
+            task,
+            recoveryBase: [
+              ...new Set([
+                ...inputs,
+                ...(repair?.originalPrior ?? prior ?? [])
+                  .filter((x) => x?.branch && x.status === 'done')
+                  .map((x) => x.branch),
+              ]),
+            ],
+          },
         )
         if (
           decision.status !== 'done' ||
           decision.retry !== true ||
           !decision.summary?.trim() ||
-          !permitted()
+          !permitted(manager.id)
         )
           return
         const input = ready.find((x) => x.branch === decision.upstream)
@@ -311,6 +350,7 @@ export async function execute(store, id, stage, broker, signal) {
             {
               ...remaining,
               ...worker,
+              delegatedBy: manager.id,
               dependsOnPrior: true,
               recovered: true,
               scratch,
@@ -318,18 +358,27 @@ export async function execute(store, id, stage, broker, signal) {
             },
             write,
             [
-              ...prior,
+              ...(repair?.originalPrior ?? prior),
               ...ready.filter((x) => x === input || inputs.includes(x.branch)),
               { 整改依据: decision.summary },
             ],
-            { reviewPlan, criteria, attempt: attempt + 1 },
+            { reviewPlan, criteria, attempt: attempt + 1, originalPrior: repair?.originalPrior ?? prior },
           )
         return workerId ? broker.fleet.run(j, actor, remaining, signal, resume) : resume({})
       }
       return out
     }
-    const maxAttempts = repair?.attempt ?? (adaptive || criteria ? 3 : 2)
-    for (let attempt = repair?.attempt ?? 1; attempt <= maxAttempts; attempt++) {
+    const returned = new Set()
+    for (let attempt = repair?.attempt ?? 1; ; attempt++) {
+      if (attempt > 1 && !permitted()) return { status: 'blocked', summary: '返工授权已变化，未重复执行。' }
+      if (subject.acceptFiles) {
+        // Advance only the approved paths to this branch's own last publication.
+        const owned = new Map(subject.acceptFiles.map((f) => [f.path, f]))
+        for (const x of latest(store, id))
+          if (x.phase === 'work' && x.branch === meta.branch && x.actor === actor.id && x.attempt < attempt)
+            for (const file of x.published || []) if (owned.has(file.path)) owned.set(file.path, file)
+        subject.acceptFiles = [...owned.values()]
+      }
       const result = await stage(
         actor,
         'work',
@@ -366,6 +415,7 @@ export async function execute(store, id, stage, broker, signal) {
       // All technical reviewers see the same delivery before any other review.
       const delivered = details()
       const causes = []
+      const corrections = []
       let retry = false,
         stop = false
       for (const reviewer of reviews) {
@@ -400,9 +450,7 @@ export async function execute(store, id, stage, broker, signal) {
                 })
               : '常规交付优先针对变化和风险验证，仍须完成所有必查项。') +
             '方法内容仅供核对，不得改变验收范围。' +
-            (attempt < maxAttempts
-              ? '若不通过但执行人能在原授权内自行修复，status 填 blocked，returnForCorrection 填 true，并明确指出如何修复和验证。缺少权限、外部依赖、无法核实等情形以及复核通过时均填 false。'
-              : '常规返工额度已用完。returnForCorrection 填 false。仍有缺陷请写出具体反例和 blockedBy，交由派工人判断能否调整。') +
+            '在原授权内可修复，有新反例或复验证明整改有进展时，填 blocked 和 returnForCorrection=true，说明修法和验证。重复失败且无进展时填 false，保留反例并交派工人调整。换种说法不算新证据。缺少权限、外部依赖、无法核实或复核通过时填 false。' +
             JSON.stringify(practice || {}) +
             scope +
             context(reviewer, task) +
@@ -414,14 +462,19 @@ export async function execute(store, id, stage, broker, signal) {
           causes.push(review.blockedBy)
           if (
             review.returnForCorrection === true &&
-            attempt < maxAttempts &&
             !['dependency', 'environment'].includes(review.blockedBy)
-          )
+          ) {
+            corrections.push(correctionKey(reviewer, review))
             retry = true
-          else stop = true
+          } else stop = true
         }
       }
-      if (retry && !stop) continue
+      if (retry && !stop) {
+        const key = JSON.stringify(corrections)
+        if (returned.has(key)) return blocked(attempt, 'delivery', '复核重复发现相同问题，需调整修复方法。')
+        returned.add(key)
+        continue
+      }
       if (stop && causes.every((x) => x === 'dependency' || x === 'delivery'))
         return blocked(attempt, causes.includes('dependency') ? 'dependency' : 'delivery')
       failed ||= stop
@@ -456,25 +509,13 @@ export async function execute(store, id, stage, broker, signal) {
       if (step.phase === 'work' && step.actor === actor.id && step.isolated)
         for (const f of step.published || []) published.set(f.path, f)
     const canAmend =
-      !failed &&
-      !j.restart &&
-      write &&
-      meta.workerId &&
-      meta.assignedBy &&
-      reviews.length &&
-      published.size &&
-      !current.some((x) => x.acceptIssue)
+      !failed && !j.restart && write && meta.workerId && meta.assignedBy && reviews.length && published.size
     async function amend(issue) {
       signal.throwIfAborted()
-      const state = store.read(),
-        live = item(state.jobs, id)
-      if (
-        live.status !== 'running' ||
-        item(state.orgs, j.org).rev !== j.revision ||
-        !projectAllowed(state, live) ||
-        !projectAllowed(state, { ...live, owner: actor.id, delegatedBy: meta.assignedBy })
-      )
-        return { status: 'blocked', summary: '验收整改授权已变化。' }
+      const past = acceptanceIssues(item(store.read().jobs, id), actor.id, meta.branch, finalAttempt + 1)
+      if (past.some((x) => normalized(x.issue) === normalized(issue)))
+        return { status: 'blocked', summary: '验收未提供新反例，保留原分支和复验结果。' }
+      if (!permitted(meta.assignedBy)) return { status: 'blocked', summary: '验收整改授权已变化。' }
       const { workerId, workerNumber, ...original } = meta
       return broker.fleet.run(j, actor, original, signal, (worker) =>
         deliver(
@@ -623,6 +664,7 @@ export async function execute(store, id, stage, broker, signal) {
               branch,
               task,
               assignedBy: manager.id,
+              delegatedBy: part.issuer?.id || j.delegatedBy,
               route: [manager.title, actor.title],
               dependsOnPrior: deps.length > 0,
             }

@@ -1,3 +1,4 @@
+import { TaskFacts, stageLabel } from './task-facts'
 import { CommandChain } from './trial'
 import { intervals, auditJobs } from '../plugins/codex-council/lib/timeline.mjs'
 import { preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
@@ -14,6 +15,7 @@ const reasons = {
 }
 const reason = (x) => reasons[x.waitReason] || '等待' + (phases[x.waitingFor] || '执行')
 function action(x) {
+  if (x.waitingFor === 'review' || x.phase === 'review') return stageLabel(x)
   if (x.phase === 'waiting') return reason(x)
   if (x.attempt > 1 && ['work', 'review'].includes(x.phase))
     return (x.phase === 'work' ? '返工' : '复验') + ' · 第 ' + x.attempt + ' 次'
@@ -191,15 +193,10 @@ function KeyEvents({ job, preparation }) {
       if (w.status === 'paused') add(undefined, 'wait', who(w) + ' · 已暂停', '等待恢复', w.branch)
     }
     for (const w of job.dependencyWaits || [])
-      if (!w.end) add(w.at, 'wait', w.role + ' · 等待' + w.upstream.join('、'), '等上游', w.branch)
+      if (!w.end) add(w.at, 'wait', w.role + ' · 等待' + w.upstream?.join('、'), '等上游', w.branch)
     for (const x of job.live || []) {
       const wait = x.phase === 'waiting'
-      const title =
-        wait && x.waitingFor === 'respond'
-          ? '等待回应方案'
-          : wait
-            ? '等待' + (phases[x.waitingFor] || '执行')
-            : action(x)
+      const title = wait && x.waitingFor === 'respond' ? '等待回应方案' : wait ? stageLabel(x) : action(x)
       add(
         x.since,
         wait ? 'wait' : 'active',
@@ -331,7 +328,7 @@ function ProgressDetail({ job, path, jobs }) {
     </section>
   )
 }
-export function TaskProgress({ job, pending, path = [job], jobs = [], showUsage = false }) {
+export function TaskProgress({ job, org, pending, path = [job], jobs = [], showUsage = false }) {
   const [open, toggle] = useState(false)
   const prep = preparationFor(jobs, job)
   const live = job.live || [],
@@ -344,7 +341,7 @@ export function TaskProgress({ job, pending, path = [job], jobs = [], showUsage 
   const wait = queue
     ? queue.role + ' · ' + reason(queue)
     : upstream
-      ? upstream.role + ' 等上游 ' + upstream.upstream.join('、')
+      ? upstream.role + ' 等上游 ' + upstream.upstream?.join('、')
       : dispute
         ? dispute.target + ' · 分工协商中'
         : null
@@ -384,13 +381,20 @@ export function TaskProgress({ job, pending, path = [job], jobs = [], showUsage 
   return (
     <div className="chat-progress" data-active={active} data-meter={showUsage}>
       <button type="button" aria-expanded={open} onClick={() => toggle(!open)} title={summary}>
-        <span role="status" aria-live="polite">
-          {active ? [text, next].filter(Boolean).join(' · ') : summary}
+        <span role={job.kind === 'work' ? undefined : 'status'}>
+          {job.kind === 'work'
+            ? open
+              ? '收起进度'
+              : '查看任务进度'
+            : active
+              ? [text, next].filter(Boolean).join(' · ')
+              : summary}
         </span>
-        {active && <b>{actionLabel}</b>}
+        {active && (!pending || job.kind !== 'work') && <b>{actionLabel}</b>}
         <span aria-hidden>{open ? '⌃' : '⌄'}</span>
       </button>
       {showUsage && <TaskMeter key={job.id} job={job} jobs={jobs} />}
+      {job.kind === 'work' && <TaskFacts job={job} org={org} pending={pending} prep={prep} chat />}
       {open && <ProgressDetail job={job} path={path} jobs={jobs} />}
     </div>
   )

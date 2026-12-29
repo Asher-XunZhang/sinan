@@ -4,7 +4,7 @@ import { displayTitle, titleSource } from '../plugins/codex-council/lib/titles.m
 import { decisionFacts, voteLabel } from '../plugins/codex-council/lib/decision.mjs'
 import { IconBtn, fmt, statuses } from './common'
 import { studyConclusion, decisionState } from './coordination'
-import { workLabel } from './activity'
+import { stageLabel, taskSummary } from './task-facts'
 import { findRecord } from './history.mjs'
 import { Picker } from './picker'
 import './office-reports.css'
@@ -24,8 +24,9 @@ function preview(j, e, o) {
   if (j.status === 'queued') return j.waitingReason || '等待调度'
   if (j.status === 'running')
     return (
-      j.live?.map((x) => [x.role, workLabel(x)].filter(Boolean).join(' · ')).join('，') ||
-      (j.reflectionCount ? '正在归档会话' : j.study ? '读取选中对话' : '正在协调')
+      j.live
+        ?.map((x) => [x.branch && '分支 ' + x.branch, x.role, stageLabel(x)].filter(Boolean).join(' · '))
+        .join('，') || (j.reflectionCount ? '正在归档会话' : j.study ? '读取选中对话' : '正在协调')
     )
   if (j.message) return j.message
   const facts = decisionFacts(e)
@@ -102,7 +103,9 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
   const [page, setPage] = useState(0)
   const [selected, select] = useState(initial)
   const panel = useRef(null)
+  const lastControl = useRef(null)
   const anchor = useRef(null)
+  const scroll = useRef(0)
   const term = query.trim().toLowerCase()
   const all = reports(groups, o, events, term)
   const hidden = all.filter((r) => r.hidden).length
@@ -123,6 +126,7 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
   const job = executions?.find((j) => j.id === selected)
   const move = (item) => {
     if (!item.j) return talk(item.row.id, item.row.chat.at(-1)?.actor)
+    if (!job) scroll.current = panel.current.closest('.page')?.scrollTop || 0
     anchor.current = item.row.id
     select((item.hit || item.j).id)
   }
@@ -141,7 +145,7 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
     }
     if (job) {
       const back = panel.current.querySelector('.report-back')
-      if (!panel.current.contains(document.activeElement)) back.focus({ preventScroll: true })
+      back.focus({ preventScroll: true })
       panel.current.scrollIntoView({ block: 'start' })
     } else if (anchor.current) {
       const button = [...panel.current.querySelectorAll('.report-open')].find(
@@ -149,10 +153,23 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
       )
       anchor.current = null
       const el = button || panel.current.querySelector('input')
+      const page = panel.current.closest('.page')
+      if (page && button) page.scrollTop = scroll.current
       el.focus({ preventScroll: true })
       el.scrollIntoView({ block: 'nearest' })
     }
-  }, [selected, current])
+  }, [selected, job ? null : current])
+  useLayoutEffect(() => {
+    // A status change can remove the focused control (for example, Stop).
+    // Keep Escape available without stealing focus from another section.
+    if (
+      job &&
+      lastControl.current &&
+      !lastControl.current.isConnected &&
+      document.activeElement === document.body
+    )
+      panel.current.querySelector('.report-back').focus({ preventScroll: true })
+  }, [job])
   const neighbor = (delta) => {
     if (index < 0) return
     for (let i = index + delta; results[i]; i += delta) if (results[i].j) return results[i]
@@ -165,13 +182,19 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
         className="report-detail"
         ref={panel}
         aria-label="任务详情"
+        onFocusCapture={(e) => {
+          lastControl.current = e.target
+        }}
         onKeyDown={(e) => {
           if (
             e.key === 'Escape' &&
             !e.defaultPrevented &&
             !e.target.closest('input,textarea,[role=combobox],.picker-popup,[role=dialog]')
-          )
+          ) {
+            e.preventDefault()
+            e.stopPropagation()
             close()
+          }
         }}
       >
         <div className="report-tools">
@@ -179,33 +202,39 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
             <ArrowLeft />
             返回列表
           </button>
-          {executions.length > 1 && (
-            <Picker
-              label="执行记录"
-              value={job.id}
-              onChange={select}
-              options={executions
-                .map((j, i) => [
-                  j.id,
-                  '第 ' +
-                    (i + 1) +
-                    ' 次 · ' +
-                    (opened.items.find((x) => x.job === j)?.preparation?.label || statuses[j.status]),
-                  fmt(j.created) + ' · ' + displayTitle(j),
-                ])
-                .reverse()}
-            />
-          )}
-          <div className="report-turn">
-            <IconBtn title="上一项" disabled={!prev} onClick={() => move(prev)}>
-              <ChevronLeft />
-            </IconBtn>
-            <IconBtn title="下一项" disabled={!next} onClick={() => move(next)}>
-              <ChevronRight />
-            </IconBtn>
-          </div>
         </div>
-        {children(job)}
+        {children(
+          job,
+          (executions.length > 1 || prev || next) && (
+            <div className="report-tools facts-nav">
+              {executions.length > 1 && (
+                <Picker
+                  label="执行记录"
+                  value={job.id}
+                  onChange={select}
+                  options={executions
+                    .map((j, i) => [
+                      j.id,
+                      '第 ' +
+                        (i + 1) +
+                        ' 次 · ' +
+                        (opened.items.find((x) => x.job === j)?.preparation?.label || statuses[j.status]),
+                      fmt(j.created) + ' · ' + displayTitle(j),
+                    ])
+                    .reverse()}
+                />
+              )}
+              <div className="report-turn">
+                <IconBtn title="上一项" disabled={!prev} onClick={() => move(prev)}>
+                  <ChevronLeft />
+                </IconBtn>
+                <IconBtn title="下一项" disabled={!next} onClick={() => move(next)}>
+                  <ChevronRight />
+                </IconBtn>
+              </div>
+            </div>
+          ),
+        )}
       </section>
     )
   return (
@@ -284,8 +313,10 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
         const title = row.needsTitle
           ? titleSource(original.job || original.messages[0]).slice(0, 120)
           : row.title
-        const status =
-          kind === 'decision'
+        const facts = j?.kind === 'work' && taskSummary(j, kind === 'decision', item.preparation, o)
+        const status = facts
+          ? facts.phase
+          : kind === 'decision'
             ? labels.decision
             : item.preparation
               ? item.preparation.label
@@ -293,6 +324,7 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
                 ? statuses[j.status]
                 : labels[kind]
         const details = [
+          facts?.primary?.branch && '分支 ' + facts.primary.branch,
           j?.study && '对话复盘',
           row.automatic && '自动',
           row.executions.length > 1 && row.executions.length + ' 次执行',
@@ -327,7 +359,16 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
                 </span>
                 <time>{fmt(row.at)}</time>
                 <span id={'report-note-' + row.id} className="report-note">
-                  {[details, note].filter(Boolean).join(' · ')}
+                  {facts && (
+                    <span className="report-facts">
+                      <span>当前岗位 {facts.owner}</span>
+                      <span>依赖事项 {facts.dependency}</span>
+                      <span>交付依据 {facts.basis}</span>
+                    </span>
+                  )}
+                  {[details, facts?.primary && j.live?.length && !term && !item.preparation ? '' : note]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
               </button>
               <IconBtn title={'打开角色对话 · ' + title} onClick={chat}>

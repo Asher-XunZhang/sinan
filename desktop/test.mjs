@@ -109,7 +109,7 @@ try {
   await page.keyboard.press('Escape')
   await resize(620)
   await picker.scrollIntoViewIfNeeded()
-  await page.getByText(/负责人按交付内容/).waitFor()
+  await page.getByText(/负责人选择独立复核人.*返工不设固定次数/).waitFor()
   await shot('review-narrow')
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
   await resize(1260)

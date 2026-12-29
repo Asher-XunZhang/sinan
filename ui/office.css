@@ -252,3 +252,19 @@
     gap: 3px;
   }
 }
+.pending-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  font-size: 13px;
+  background: #fff3db;
+  color: #73410f;
+  overflow-wrap: anywhere;
+  align-items: center;
+}
+.pending-notice .textlink {
+  color: inherit;
+  text-decoration: underline;
+  min-height: 28px;
+}

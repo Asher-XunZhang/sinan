@@ -114,6 +114,14 @@ function realDirectory(directory) {
   }
 }
 
+// Absence is also a pinned version. An unreadable contract must never match it.
+export function currentContractIssue(job, actual = projectHarness(job.directory, job.goal)) {
+  if (job.harness?.error) return job.harness.error
+  if (actual?.error) return actual.error
+  if (actual?.digest !== job.harness?.digest || (job.harness && !job.harness.digest))
+    return '项目验收约定已变化，需按新版本重新验收。'
+}
+
 export function bindChecks(criteria, contract) {
   for (const [key, text] of Object.entries(contract?.checks || {})) {
     criteria[key] = {

@@ -38,7 +38,7 @@ export function amendment(j, worker, issuer, request) {
     const dependencies = new Set([
       ...(a.needs || []).map((i) => names[i - 1]),
       ...names.filter((_, i) => a.after?.includes(rows[i].role)),
-      ...(j.dialogue || [])
+      ...[...(j.restart?.changes || []).map((x) => ({ ...x, mode: 'adjust' })), ...(j.dialogue || [])]
         .filter((m) => m.mode === 'adjust' && m.branch === x && !['failed', 'canceled'].includes(m.status))
         .flatMap((m) => m.needsBranches || []),
       ...(x === b ? needs : []),
@@ -50,14 +50,17 @@ export function amendment(j, worker, issuer, request) {
   return { contract, needsBranches: [...new Set(needs)] }
 }
 function changes(j) {
-  return (j.dialogue || []).filter(
-    (x) =>
-      x.branch &&
-      x.issuer &&
-      x.mode === 'adjust' &&
-      x.status === 'sent' &&
-      (x.contract || x.needsBranches?.length),
-  )
+  return [
+    ...(j.restart?.changes || []),
+    ...(j.dialogue || []).filter(
+      (x) =>
+        x.branch &&
+        x.issuer &&
+        x.mode === 'adjust' &&
+        x.status === 'sent' &&
+        (x.contract || x.needsBranches?.length),
+    ),
+  ]
 }
 export function amendedNeeds(j, branch) {
   return [

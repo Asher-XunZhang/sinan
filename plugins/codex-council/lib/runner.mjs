@@ -1,3 +1,5 @@
+import { checkpointIssue } from './checkpoints.mjs'
+import { stopPoints } from './resumption.mjs'
 import {
   evidenceGuide,
   requiresReplicas,
@@ -18,10 +20,16 @@ import { calibrate, staffingEvidence, staffingGuide } from './staffing.mjs'
 import { decisionAccess } from './decision-trail.mjs'
 import { auditJobs, auditWindow, timelineSummary, timingGuide, waitEvidence } from './timeline.mjs'
 import { operationLog, preserveTurn } from './progress.mjs'
-import { bindChecks } from './project-harness.mjs'
+import { bindChecks, currentContractIssue } from './project-harness.mjs'
 import { readCriteria, verifyCoverage, dimensions } from './acceptance.mjs'
 import { testNames } from './acceptance-source.mjs'
-import { captureReviewBase, freshProject, forkWorkspace, reviewIssue } from './branch-workspace.mjs'
+import {
+  captureChanges,
+  captureReviewBase,
+  freshProject,
+  forkWorkspace,
+  reviewIssue,
+} from './branch-workspace.mjs'
 import { agentOf, binding, supports } from './agents.mjs'
 import { approvedStep, projectAllowed } from './dependencies.mjs'
 import { intakeJob, sessionScope } from './collaboration.mjs'
@@ -55,7 +63,7 @@ import { join } from 'node:path'
 import { item, check, claim, finish, due, schedule, nextJob } from './domain.mjs'
 import { meterFor } from './task-usage.mjs'
 import { prepareScript } from './review-script.mjs'
-import { prepareRework, recordRework, returnedFindings } from './rework.mjs'
+import { recoveryDecision, prepareRework, recordRework, returnedFindings } from './rework.mjs'
 import {
   digestGuide,
   economyAdvice,
@@ -676,13 +684,10 @@ export function scheduler(
         const o = item(s.orgs, task.org)
         const current = compatible(s, o) && o.roles.find((r) => r.id === actor)
         const previous = current ? previousSession(s, task, actor) : undefined
-        const source = s.jobs.find((t) => t.id === task.resumeOf)
-        const prior = source?.sessions?.find((t) => t.actor === actor && !t.instanceId && t.turnIds?.length)
         return {
-          strict:
-            task.requireThread === actor ||
-            !!(task.restart && (prior || previous?.recover)) ||
-            !!(source?.recoverable && prior?.status === 'interrupted'),
+          // A thread is an optional source of context. Only a caller explicitly
+          // pinning a provider session can make it a hard prerequisite.
+          strict: task.requireThread === actor,
           model: current &&
             agentOf(current) === agentOf(task.snapshot.find((r) => r.id === actor) || {}) && {
               model: current.model,
@@ -827,12 +832,16 @@ export function scheduler(
         prompt: label(role) + prompt,
       }
       if (meta.recovery) {
-        Object.assign(spec.outputSchema.properties, {
+        // This is a decision about another attempt, not a delivery verdict.
+        const { status, ...fields } = spec.outputSchema.properties
+        spec.outputSchema = schema({
+          ...fields,
           retry: bool,
           scratch: bool,
           upstream: { type: 'string' },
         })
-        spec.outputSchema.required.push('retry', 'scratch', 'upstream')
+        spec.prompt +=
+          '\n只用 retry 决定是否再派一次。允许新方案就填 true，否则填 false。这里不判定原交付是否通过。'
       }
       if (meta.correctable?.length) {
         Object.assign(spec.outputSchema.properties, {
@@ -841,7 +850,7 @@ export function scheduler(
         })
         spec.outputSchema.required.push('correctBranch', 'counterexample')
         spec.prompt +=
-          '\n如果本层发现违反既定要求且可由原执行者在已合入文件中修正的新问题，填 blocked，并在 correctBranch 选一个可退回分支，counterexample 明确原要求、复现、预期、实测与复验方法。只能退回一次，仍由原复核人复验。涉及外部动作、授权、跨分支变更、缺少前置或无法安全重做时不要退回。其他情况两字段填空字符串。可退回分支 ' +
+          '\n如果本层发现违反既定要求且可由原执行者在已合入文件中修正的新问题，填 blocked，并在 correctBranch 选一个可退回分支，counterexample 明确原要求、复现、预期、实测与复验方法。仅退回有新证据的缺陷，仍由原复核人逐项复验。涉及外部动作、授权、跨分支变更、缺少前置或无法安全重做时不要退回。其他情况两字段填空字符串。可退回分支 ' +
           JSON.stringify(meta.correctable)
       }
       if (meta.takeover) {
@@ -1144,6 +1153,7 @@ export function scheduler(
           if (update)
             x.live.push({
               key,
+              mayWrite: spec.write || spec.networkAccess,
               instanceId: meta.instanceId,
               workerId: meta.workerId,
               instanceNumber: meta.instanceNumber,
@@ -1323,15 +1333,26 @@ export function scheduler(
             if (comparison.hashes) meta = { ...meta, comparedFiles: comparison.count }
           }
         }
+        const capture =
+          spec.write &&
+          phase === 'work' &&
+          !branch &&
+          !buildCopy &&
+          realpathSync(home) !== j.directory &&
+          captureChanges(j.directory)
         const startOperations = () =>
-          operationLog((snapshot) => {
-            if (signal.aborted) return
-            store.update((s) => {
-              const task = item(s.jobs, id)
-              const stage = task.live?.find((x) => x.key === key && x.actor === role.id)
-              if (task.status === 'running' && stage) stage.operations = snapshot
-            })
-          })
+          operationLog(
+            (snapshot) => {
+              if (signal.aborted) return
+              store.update((s) => {
+                const task = item(s.jobs, id)
+                const stage = task.live?.find((x) => x.key === key && x.actor === role.id)
+                if (task.status === 'running' && stage) stage.operations = snapshot
+              })
+            },
+            meta.remoteChecks,
+            spec.cwd,
+          )
         let operations = startOperations()
         spec.onOperation = operations.record
         spec.onUpdate = (text, image, progressItem) =>
@@ -1714,7 +1735,7 @@ export function scheduler(
             since: now,
             ...((branch || inspection) && { isolated: true }),
             allowWrite: !!spec.write,
-            interactive: !!spec.ask,
+            interactive: !!spec.ask && !meta.reconcile,
             ...update,
           })
           if (!update?.turnId || reflecting) return
@@ -1732,6 +1753,13 @@ export function scheduler(
         notify()
         spec.onUsage = meterFor(store, j, role, phase, meta)
         const native = () => sessions.run(spec, signal, notify)
+        if (meta.reconcile) {
+          check(phase === 'work' && !spec.write, '只能只读核对中断操作。')
+          spec.ask = false
+          delete spec.onRequest
+          spec.outputSchema.properties.observation = { type: 'string' }
+          spec.outputSchema.required.push('observation')
+        }
         const executeTurn = (delta) => {
           // Reflection and rules return internal structured data. Only public commentary is streamable.
           spec.onDelta = reflecting
@@ -1760,6 +1788,7 @@ export function scheduler(
             job = item(s.jobs, id)
           if (
             error.code !== 'TURN_IDLE' ||
+            stopPoints(job).some((x) => x.uncertain && x.actor === role.id && x.branch === meta.branch) ||
             !error.confirmed ||
             error.waiting ||
             signal.aborted ||
@@ -1800,6 +1829,17 @@ export function scheduler(
           result = await once()
         }
         signal.throwIfAborted()
+        if (meta.recovery) {
+          // Only normalize this fresh decision. A legacy delivery verdict describes
+          // the unfinished work, not permission to attempt a specific remedy.
+          const retry =
+            result.retry === true &&
+            [undefined, 'done', 'blocked'].includes(result.status) &&
+            typeof result.scratch === 'boolean' &&
+            typeof result.upstream === 'string'
+          // A decision to stop is complete too. Keep the failed delivery as the blocker.
+          result = { ...result, retry, status: retry ? 'done' : (result.status ?? 'done') }
+        }
         if (!contracts[phase] || phase === 'review')
           check(
             ['done', 'blocked'].includes(result.status) &&
@@ -1807,6 +1847,26 @@ export function scheduler(
               result.summary.trim(),
             'Agent 未返回有效任务结论。',
           )
+        if (meta.reconcile) {
+          const queried = operations
+            .snapshot()
+            ?.rows.some((x) => ['tool', 'command', 'search'].includes(x.kind) && x.status === 'done')
+          if (
+            result.status !== 'done' ||
+            !queried ||
+            !operations.confirmed(result.observation) ||
+            !result.observation?.trim() ||
+            !result.evidence?.verified?.trim()
+          )
+            result = {
+              ...result,
+              status: 'blocked',
+              blockedBy: 'environment',
+              summary:
+                '中断操作结果尚未核实，已暂停该分支，未重复执行。' +
+                (result.status === 'blocked' ? result.summary : ''),
+            }
+        }
         if (buildCopy) {
           assertAccess()
           buildCopy.verifyInputs()
@@ -1853,6 +1913,9 @@ export function scheduler(
           usage: result.usage,
           contextReuse: result.contextReuse,
         }
+        if (capture) receipt.checkpoint = capture()
+        if (meta.reconcile && result.status === 'done')
+          receipt.observation = result.observation.trim().slice(0, 1000)
         if (judge) Object.assign(timingChoice, timingResult(result.reviewTiming))
         if (maintain) {
           const sources =
@@ -1881,12 +1944,16 @@ export function scheduler(
           })
         }
         if (reflecting) return { result, receipt, pending }
-        result = recordRework(
-          repair,
-          result,
-          phase,
-          !meta.recovered && meta.attempt < (meta.independent || j.review === 'adaptive' ? 3 : 2),
-        )
+        const recovery = meta.recovery && result.retry && recoveryDecision(j, meta, result)
+        if (recovery) receipt.recoveryInputs = recovery.inputs
+        if (recovery?.repeated)
+          result = {
+            ...result,
+            status: 'blocked',
+            retry: false,
+            summary: '没有新的整改方案或前置交付，已停止重复执行。',
+          }
+        result = recordRework(repair, result, phase, result.returnForCorrection !== false)
         const checks = phase === 'review' && fieldsOf(result.checks, ['mode', 'method', 'verified', 'gaps'])
         let coverage
         if (phase === 'review' && meta.independent) {
@@ -1909,7 +1976,8 @@ export function scheduler(
               ...result,
               status: 'blocked',
               blockedBy: external ? result.blockedBy : fixable ? 'delivery' : result.blockedBy,
-              returnForCorrection: !meta.recovered && !external && fixable && meta.attempt < 3,
+              returnForCorrection: !external && fixable && result.returnForCorrection !== false,
+              coverage,
               summary:
                 (verdict.failures.length ? '整体验收未通过。' + verdict.failures.join('；') + '\n' : '') +
                 result.summary,
@@ -2128,6 +2196,16 @@ export function scheduler(
             job,
             job.live?.find((x) => x.key === key),
           )
+          if (phase === 'work') {
+            const pending = stopPoints({ live: job.live?.filter((x) => x.key === key) }).filter(
+              (x) => x.uncertain,
+            )
+            if (
+              pending.length &&
+              !job.stoppedAt?.some((x) => x.actor === role.id && x.branch === meta.branch && x.uncertain)
+            )
+              (job.stoppedAt ??= []).push(...pending)
+          }
           if (signal.aborted || reflecting) return
           ;(job.failures ??= []).push({
             actor: role.id,
@@ -2497,6 +2575,7 @@ export function scheduler(
           collaborationIssue(final) ||
           custodyIssue(store.read(), final) ||
           deliveryIssue(final) ||
+          checkpointIssue(final, true) ||
           reviewIssue(instanceRoot, final.steps)
         if (!message && final.acceptBy && !approvedStep(final, final.acceptBy))
           message = '缺少指定验收人对最终交付的独立验收依据。'
@@ -2554,7 +2633,7 @@ export function scheduler(
           const j = item(s.jobs, id)
           if (signal.aborted && j.status === 'running') j.status = 'stopping'
           if (!signal.aborted && j.status === 'running' && j.kind === 'work' && state === 'done') {
-            const issue = custodyIssue(s, j)
+            const issue = custodyIssue(s, j) || currentContractIssue(j)
             if (issue) {
               state = 'blocked'
               j.outcome = state

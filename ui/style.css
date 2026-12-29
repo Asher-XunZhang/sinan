@@ -2404,3 +2404,38 @@ details.handbook {
   margin: 8px 0;
   line-height: 1.6;
 }
+
+.restart-effects {
+  padding: 12px 14px;
+  margin-block: 12px;
+  border-left: 3px solid var(--accent);
+  font-size: 13px;
+}
+.restart-effects label {
+  display: flex;
+  align-items: start;
+  gap: 6px;
+}
+.restart-effects textarea {
+  width: 100%;
+  margin-top: 8px;
+  min-height: 72px;
+}
+.restart-buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  align-items: center;
+}
+.restart-buttons .btn {
+  white-space: nowrap;
+}
+dialog.restart {
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+}
+.restart-choice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

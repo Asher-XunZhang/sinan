@@ -14,6 +14,7 @@ import {
   chain,
   pending,
 } from '../plugins/codex-council/lib/domain.mjs'
+import { recoveryDecision } from '../plugins/codex-council/lib/rework.mjs'
 import { attachment } from '../plugins/codex-council/lib/attachment.mjs'
 import { pathToFileURL } from 'node:url'
 import { symlinkSync, readdirSync } from 'node:fs'
@@ -2078,6 +2079,122 @@ function split(...targets) {
     })),
   }
 }
+// The same worker owns two different branches. Capture real steps while the
+// role tree exists, then let the runner call finish(..., 'failed') and reload.
+for (const review of ['parent', 'adaptive'])
+  test('failed archive keeps sibling review: ' + review, async (t) => {
+    const h = harness(t)
+    const [chief, lead, , , tester, worker] = h.org().roles
+    const verifier = review === 'parent' ? lead : tester
+    const directory = join(h.dir, 'archive')
+    mkdirSync(directory)
+    const id = h.enqueue(h.project({ owner: 'auto', directory, write: true, review }))
+    const job = () => h.state().jobs.find((j) => j.id === id)
+    const failure = Error('第二条分支读取账单失败')
+    let before,
+      reviewing,
+      runs = 0
+    const q = h.start(async ({ phase, role, cwd }) => {
+      if (phase === 'dispatch') {
+        if (role.id === chief.id) return split({ ...lead, write: true })
+        return {
+          assignments: ['导出编号', '读取账单'].map((task, index) => ({
+            role: worker.id,
+            task,
+            write: true,
+            parallel: true,
+            after: [],
+            needs: index ? [1] : [],
+            ...(review === 'adaptive' && { reviewer: tester.id, reviewReason: '核对编号', reviewGap: '' }),
+          })),
+        }
+      }
+      if (phase === 'work') {
+        if (++runs === 2) throw failure
+        writeFileSync(join(cwd, 'order.txt'), 'order-17')
+        return { ...done, evidence: { source: 'order.txt', verified: 'order-17', gaps: '' } }
+      }
+      if (phase === 'review') {
+        reviewing = structuredClone(job())
+        return {
+          ...done,
+          checks: {
+            mode: 'targeted',
+            method: '读取导出编号',
+            verified: readFileSync(join(cwd, 'order.txt'), 'utf8'),
+            gaps: '',
+          },
+        }
+      }
+      if (phase === 'report') {
+        // runParts collects individual errors. Propagate this one to the
+        // execution boundary to exercise failed rather than blocked archival.
+        before = structuredClone(job())
+        throw failure
+      }
+      return done
+    })
+    q.tick()
+    for (let i = 0; i < 500 && !job().ended; i++) await sleep(5)
+    assert.equal(job().status, 'failed', job().message)
+    assert.equal(job().message, failure.message)
+    assert.equal(runs, 2)
+    assert.equal(before.status, 'running')
+    assert.equal(before.snapshot.find((r) => r.id === worker.id).parent, lead.id)
+    assert.ok(before.failures.some((s) => s.phase === 'work' && s.reason === failure.message))
+    const work = before.steps.find((x) => x.phase === 'work')
+    const check = before.steps.find((x) => x.phase === 'review')
+    const waiting = reviewing.dependencyWaits.find((w) => !w.end)
+    assert.deepEqual(waiting.upstreamBranches, [work.branch])
+    assert.notEqual(waiting.branch, work.branch)
+    assert.ok(before.dependencyWaits.find((w) => w.branch === waiting.branch).end)
+    assert.ok(
+      reviewing.live.some(
+        (s) => s.phase === 'review' && s.actor === verifier.id && s.branch === work.branch,
+      ),
+    )
+    assert.deepEqual(
+      [work.status, work.actor, work.via, work.assignedBy, work.attempt],
+      ['done', worker.id, '直属', lead.id, 1],
+    )
+    if (review === 'adaptive') {
+      assert.equal(work.reviewPlan.reviewer, tester.id)
+      assert.equal(work.reviewPlan.reason, '核对编号')
+    }
+    assert.ok(work.instanceId && check.instanceId && check.instanceId !== work.instanceId)
+    assert.deepEqual(
+      [check.status, check.actor, check.subject, check.branch, check.attempt, check.reviewOf],
+      ['done', verifier.id, worker.id, work.branch, work.attempt, work.instanceId],
+    )
+    assert.equal(check.checks.verified, 'order-17')
+    assert.equal(check.checks.method, '读取导出编号')
+    assert.equal(check.checks.gaps, '')
+    assert.equal(work.evidence.source, 'order.txt')
+    assert.equal(work.published[0].path, 'order.txt')
+    assert.ok(work.published[0].digest)
+    assert.deepEqual(check.reviewedFiles, work.published)
+    assert.equal(check.coverage.entry.status, 'pass')
+    const branchFacts = (j) =>
+      JSON.parse(
+        JSON.stringify({
+          steps: j.steps.filter((s) => s.branch === work.branch),
+          instances: j.instances.filter((i) => i.branch === work.branch),
+          waits: j.dependencyWaits,
+        }),
+      )
+    function verifyArchive() {
+      assert.equal(job().status, 'failed')
+      assert.ok(!job().snapshot)
+      assert.equal(job().reviewParents[worker.id], lead.id)
+      assert.deepEqual(branchFacts(job()), branchFacts(before))
+      assert.ok(!job().steps.some((s) => s.branch === waiting.branch && s.phase === 'review'))
+    }
+    verifyArchive()
+    await q.stop()
+    h.reset()
+    verifyArchive()
+  })
+
 test('adaptive reviews let the lead choose the verifier, fix twice with feedback and sign off separately', async (t) => {
   const h = harness(t)
   const [chief, lead, , , tester, worker] = h.org().roles
@@ -2536,6 +2653,90 @@ test('two reviewers return three issues together, only confirmed repairs reach t
   for (const note of notes.slice(0, 2)) assert.ok(working[2].prompt.includes(note.verify))
   assert.equal(working[2].outputSchema.properties.prevention, undefined)
 })
+for (const write of [false, true])
+  test(
+    'fresh findings continue past old limits, retaining all reviewed issues: write=' + write,
+    async (t) => {
+      const h = harness(t)
+      const p = h.project({ write })
+      let reviews = 0
+      h.start(async ({ phase, outputSchema }) => {
+        if (phase !== 'review') return done
+        const ids = outputSchema.properties.rechecks?.required || []
+        assert.equal(ids.length, reviews)
+        const rechecks = Object.fromEntries(
+          ids.map((id) => [id, { verdict: 'fixed', proof: 'replayed ' + id }]),
+        )
+        if (++reviews === 7) return { ...done, rechecks }
+        return {
+          status: 'blocked',
+          blockedBy: 'delivery',
+          summary: 'new defect',
+          returnForCorrection: true,
+          findings: ['distinct failing case ' + reviews],
+          rechecks,
+        }
+      })
+      const id = h.enqueue(p)
+      await h.drain()
+      h.reset()
+      const job = h.state().jobs.find((x) => x.id === id)
+      assert.equal(reviews, 7)
+      assert.equal(job.status, 'done', job.message)
+      assert.deepEqual(
+        job.steps.filter((x) => x.phase === 'work').map((x) => x.attempt),
+        [1, 2, 3, 4, 5, 6, 7],
+      )
+      assert.equal(job.steps.filter((x) => x.phase === 'criteria').length, write ? 1 : 0)
+      assert.equal(job.steps.filter((x) => x.phase === 'mentor').length, 0)
+    },
+  )
+for (const outcome of ['revoked', 'repeated', 'resume'])
+  test('long rework respects ' + outcome, async (t) => {
+    const h = harness(t)
+    const project = h.project({ write: true })
+    const id = h.enqueue(project)
+    let work = 0,
+      inspections = 0
+    const q = h.start(async ({ phase, outputSchema }, signal) => {
+      if (phase === 'work') work++
+      if (phase !== 'review') return done
+      inspections++
+      const rechecks = Object.fromEntries(
+        (outputSchema.properties.rechecks?.required || []).map((id) => [
+          id,
+          { verdict: 'fixed', proof: 'replayed' },
+        ]),
+      )
+      if (inspections === 4) {
+        if (outcome === 'revoked') h.update((s) => (s.projects.find((p) => p.id === project).write = false))
+        if (outcome === 'resume') await sleep(30000, null, { signal })
+      }
+      if (inspections > 4) return { ...done, rechecks }
+      return {
+        status: 'blocked',
+        summary: 'review ' + inspections,
+        blockedBy: 'delivery',
+        returnForCorrection: true,
+        findings: [outcome === 'repeated' && inspections === 4 ? '  case   2  ' : 'case ' + inspections],
+        rechecks,
+      }
+    })
+    if (outcome === 'resume') {
+      q.tick()
+      for (let i = 0; i < 200 && inspections < 4; i++) await sleep(5)
+      assert.equal(inspections, 4)
+      h.act({ type: 'cancel', id })
+      q.cancel(id)
+      await h.drain()
+      assert.equal(h.state().jobs[0].status, 'canceled')
+      h.act({ type: 'resumeWork', id, restart: 'continue' })
+    }
+    await h.drain()
+    assert.equal(work, 4)
+    assert.equal(inspections, outcome === 'resume' ? 5 : 4)
+    assert.equal(h.state().jobs[0].status, outcome === 'resume' ? 'done' : 'blocked')
+  })
 test('a fresh finding overrides a passing summary even after the earlier issue was fixed', async (t) => {
   const h = harness(t)
   const project = h.project({ write: true })
@@ -3375,6 +3576,250 @@ test('a blocked reviewer keeps the downstream job dormant until an explicit reco
   assert.ok(job.started >= h.state().jobs.find((x) => x.id === next).ended)
 })
 
+// Extract complete upstream objects from the actual executor input. The
+// surrounding prose, field label, JSON key order and whitespace may vary.
+function upstreamPackets(prompt) {
+  const packets = []
+  const starts = []
+  // Skip quoted strings, including escaped JSON in notes and examples.
+  for (const { 0: token, index } of prompt.matchAll(/"(?:\\.|[^"\\])*"|[{}]/gu)) {
+    if (token === '{') starts.push(index)
+    if (token !== '}' || !starts.length) continue
+    const object = prompt.slice(starts.pop(), index + 1)
+    try {
+      const value = JSON.parse(object)
+      if (Array.isArray(value.records)) packets.push(value)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+    }
+  }
+  return packets
+}
+
+// Run with node --test --test-name-pattern='delivery contract' tests/council.test.mjs.
+// A and B share one dependency edge. C is a completed, independent assignment.
+for (const route of ['auto', 'assigned', 'hierarchy'])
+  for (const phase of ['accept', 'report', 'claim'])
+    for (const scenario of ['new', 'valid'])
+      test('delivery contract: ' + route + ' ' + phase + ' ' + scenario, async (t) => {
+        const h = harness(t)
+        const [chief, reviewer, , , producer, consumer, manager] = h.org().roles
+        const owner = route === 'assigned' ? producer.id : 'auto'
+        const project = h.project(
+          route === 'hierarchy'
+            ? { owner }
+            : {
+                manager: manager.id,
+                owner,
+                shared: false,
+                members: [producer.id, consumer.id],
+              },
+        )
+        const path = join(h.dir, 'sinan.harness.json')
+        const entry = '核对导出文件的订单编号'
+        const requireEntry = () => writeFileSync(path, JSON.stringify({ version: 1, checks: { entry } }))
+        const late = phase === 'claim'
+        const valid = scenario === 'valid'
+        const artifact = late ? 'receipt.txt' : undefined
+        const run = (goal, options) => h.act({ type: 'run', id: project, goal, ...options })
+        const c = run('独立对账', { owner: consumer.id })
+        const a = run('导出订单')
+        const b = run('读取订单', { owner: consumer.id, after: a, reviewer: reviewer.id, artifact })
+        const job = (id) => h.state().jobs.find((j) => j.id === id)
+        const count = new Map()
+        const started = (id) => count.get(id) ?? 0
+        const consumed = []
+        const sent = []
+        let injected = 0
+        const invoke = async ({ phase: stage, jobId, role, prompt }) => {
+          if (jobId === b && (stage === 'work' || stage === 'review'))
+            sent.push({ stage, actor: role.id, prompt })
+          const version = jobId === a ? 'v1' : jobId === b ? 'B' : jobId === c ? 'C' : 'v2'
+          if (stage === 'dispatch') return split(role.id === chief.id ? reviewer : producer)
+          if (stage === 'work') {
+            count.set(jobId, started(jobId) + 1)
+            if (jobId === b) consumed.push(input(job(b).acceptedInput))
+            return { ...done, summary: version, evidence: { source: version, verified: '导出 ' + version } }
+          }
+          if (stage === 'review')
+            return {
+              ...done,
+              summary: '复核 ' + version,
+              checks: { mode: 'full', method: '复算', verified: '核准 ' + version, gaps: '' },
+            }
+          if (!late && stage === phase && jobId === a) {
+            injected++
+            if (valid) return { status: 'blocked', blockedBy: 'dependency', summary: '等待补齐订单' }
+            requireEntry()
+          }
+          // Writing identical bytes during a valid sign-off must not invalidate it.
+          if (job(jobId).resumeOf === a && phase === stage) requireEntry()
+          return done
+        }
+        async function settle(id) {
+          for (let i = 0; i < 500 && !job(id).ended; i++) await sleep(5)
+          assert.ok(job(id).ended, JSON.stringify([job(id).status, job(id).failures]))
+        }
+        let q = h.start(invoke)
+        async function restart() {
+          await q.stop()
+          h.reset()
+          q = h.start(invoke)
+          q.tick()
+          if (job(b).started) await settle(b)
+        }
+        function input(accepted) {
+          return {
+            id: accepted?.id,
+            work: accepted?.records
+              .filter((s) => s.phase === 'work')
+              .map((s) => [s.evidence.source, s.evidence.verified]),
+            review: accepted?.records
+              .filter((s) => s.phase === 'review')
+              .map((s) => [s.checks.method, s.checks.verified]),
+          }
+        }
+        function verifySent(id, version) {
+          assert.deepEqual(
+            sent.map(({ stage, actor }) => [stage, actor]),
+            [
+              ['work', consumer.id],
+              ['review', reviewer.id],
+            ],
+          )
+          for (const { stage, prompt } of sent) {
+            const packets = upstreamPackets(prompt)
+            assert.equal(packets.length, 1, stage)
+            const [packet] = packets
+            assert.equal(packet.id, id, stage)
+            assert.equal(packet.artifact, artifact, stage)
+            const records = (phase) => packet.records.filter((r) => r.phase === phase)
+            assert.deepEqual(
+              records('work'),
+              [
+                {
+                  role: producer.title,
+                  phase: 'work',
+                  summary: version,
+                  evidence: { source: version, verified: '导出 ' + version, gaps: '' },
+                },
+              ],
+              stage,
+            )
+            assert.deepEqual(
+              records('review'),
+              [
+                {
+                  role: reviewer.title,
+                  phase: 'review',
+                  summary: '复核 ' + version,
+                  checks: { mode: 'full', method: '复算', verified: '核准 ' + version, gaps: '' },
+                },
+              ],
+              stage,
+            )
+          }
+        }
+        const snapshot = () => ({
+          a: job(a).status,
+          b: job(b).status,
+          bStarts: started(b),
+          cStarts: started(c),
+          staleSignOff: !late && job(a).steps.some((s) => s.phase === phase && s.status === 'done'),
+          ...input(job(b).acceptedInput),
+        })
+        q.tick()
+        await settle(c)
+        await settle(a)
+        assert.equal(job(c).status, 'done', job(c).message)
+        assert.equal(job(a).owner, owner)
+        assert.deepEqual(
+          job(a)
+            .steps.filter((s) => s.phase === 'dispatch')
+            .map((s) => s.actor),
+          { auto: [manager.id], assigned: [], hierarchy: [chief.id, reviewer.id] }[route],
+        )
+        assert.equal(started(a), 1)
+        assert.equal(job(a).steps.find((s) => s.phase === 'work').evidence.source, 'v1')
+        assert.equal(job(a).steps.find((s) => s.phase === 'review').checks.verified, '核准 v1')
+        assert.equal(injected, late ? 0 : 1)
+        if (late) {
+          assert.equal(job(a).status, 'done', job(a).message)
+          assert.equal(job(b).status, 'queued')
+          if (!valid) requireEntry()
+          writeFileSync(join(h.dir, artifact), 'v1')
+        }
+        const eligible = late && valid
+        const pendingState = structuredClone(h.state())
+        q.tick()
+        if (job(b).started) await settle(b)
+        const first = snapshot()
+        await restart()
+        const expected = {
+          a: late ? 'done' : 'blocked',
+          b: eligible ? 'done' : 'queued',
+          bStarts: Number(eligible),
+          cStarts: 1,
+          staleSignOff: false,
+          id: eligible ? a : undefined,
+          work: eligible ? [['v1', '导出 v1']] : undefined,
+          review: eligible ? [['复算', '核准 v1']] : undefined,
+        }
+        assert.deepEqual([first, snapshot()], [expected, expected])
+        assert.equal(nextJob(pendingState), eligible ? b : undefined)
+        if (eligible) {
+          assert.equal(claim(pendingState, b).acceptedInput.id, a)
+          assert.deepEqual(consumed, [input(job(b).acceptedInput)])
+          verifySent(a, 'v1')
+        } else {
+          assert.deepEqual(sent, [])
+          assert.ok(!job(b).started && !job(b).acceptedInput)
+          for (const state of [pendingState, structuredClone(h.state())]) {
+            const child = state.jobs.find((j) => j.id === b)
+            assert.ok(queueReason(state, child))
+            assert.throws(() => claim(state, b))
+            assert.equal(child.status, 'queued')
+            assert.ok(!child.acceptedInput)
+          }
+        }
+        if (late && valid) return
+        if (late) {
+          const view = {}
+          assert.ok(queueReason(h.state(), job(b), view))
+          assert.equal(view.recheckUpstream, a)
+          assert.throws(() => h.act({ type: 'resumeWork', id: a, restart: 'plan' }), /沿用原任务/)
+        }
+        if (valid) requireEntry()
+        const next = h.act({ type: 'resumeWork', id: a })
+        assert.equal(job(b).dependency.id, next)
+        q.tick()
+        await settle(next)
+        assert.equal(job(next).status, 'done', job(next).message)
+        await settle(b)
+        const verify = () => {
+          const resumed = job(next)
+          assert.equal(resumed.harness.checks.entry, entry)
+          const check = resumed.steps.find((s) => s.phase === 'criteria').criteria.entry
+          assert.ok(check.required && check.test.includes(entry))
+          assert.equal(resumed.steps.find((s) => s.phase === 'review').coverage.entry.status, 'pass')
+          assert.equal(job(b).status, 'done', job(b).message)
+          assert.ok(job(b).started >= resumed.ended)
+          assert.deepEqual(input(job(b).acceptedInput), {
+            id: next,
+            work: [['v2', '导出 v2']],
+            review: [['复算', '核准 v2']],
+          })
+          assert.deepEqual(consumed, [input(job(b).acceptedInput)])
+          verifySent(next, 'v2')
+          assert.deepEqual([a, next, b, c].map(started), [1, 1, 1, 1])
+          assert.equal(job(a).steps.find((s) => s.phase === 'work').evidence.source, 'v1')
+          assert.equal(job(a).steps.find((s) => s.phase === 'review').checks.verified, '核准 v1')
+        }
+        verify()
+        await restart()
+        verify()
+      })
+
 test('a file gate is checked again at claim and rejects empty files, deleted files and symlinks', (t) => {
   const h = harness(t),
     p = h.project(),
@@ -3584,7 +4029,7 @@ test('only the assigned work turn gets proactive research guidance within its ac
   }
 })
 
-for (const scenario of ['recover', 'exhaust', 'environment', 'routine', 'new lesson']) {
+for (const scenario of ['recover', 'same missing coverage', 'environment', 'routine', 'new lesson']) {
   test('independent acceptance before edits and after every correction: ' + scenario, async (t) => {
     const h = harness(t)
     const p = h.project({ write: true })
@@ -3600,7 +4045,7 @@ for (const scenario of ['recover', 'exhaust', 'environment', 'routine', 'new les
         assert.match(spec.prompt, /验证 integration/)
         if (scenario === 'environment')
           return { ...done, blockedBy: 'environment', coverage: {}, returnForCorrection: true }
-        if (scenario === 'exhaust' || (scenario === 'recover' && n === 1))
+        if (scenario === 'same missing coverage' || (scenario === 'recover' && n === 1))
           return {
             ...done,
             coverage: {
@@ -3616,8 +4061,8 @@ for (const scenario of ['recover', 'exhaust', 'environment', 'routine', 'new les
     await h.drain()
     const j = h.state().jobs[0]
     assert.equal(j.steps.filter((x) => x.phase === 'criteria').length, 1)
-    assert.equal(n, scenario === 'exhaust' ? 3 : scenario === 'recover' ? 2 : 1)
-    assert.equal(j.status, ['exhaust', 'environment'].includes(scenario) ? 'blocked' : 'done')
+    assert.equal(n, ['same missing coverage', 'recover'].includes(scenario) ? 2 : 1)
+    assert.equal(j.status, ['same missing coverage', 'environment'].includes(scenario) ? 'blocked' : 'done')
     assert.equal(j.steps.filter((x) => x.phase === 'work').length, n)
     if (scenario === 'routine') assert.ok(j.reflections.length && j.reflections.every((x) => x.local))
     else assert.ok(j.reflections.some((x) => !x.local))
@@ -5504,6 +5949,69 @@ test('new parallel assignments in a resumed team work from the same existing pro
   for (const role of [fe, be]) assert.equal(readFileSync(join(directory, role.id), 'utf8'), 'after')
 })
 
+test('parallel late defects keep integration waiting until both corrected versions pass', async (t) => {
+  const h = harness(t),
+    [ceo, lead, , , left, right] = h.org().roles
+  const directory = join(h.dir, 'parallel-rework')
+  mkdirSync(directory)
+  const p = h.project({ owner: 'auto', review: 'parent', directory, write: true })
+  const batches = { left: [6, 3, 2, 0], right: [9, 5, 3, 0] }
+  const rounds = { left: 0, right: 0 }
+  let joins = 0
+  h.start(async ({ phase, role, prompt, outputSchema, cwd }) => {
+    if (phase === 'dispatch')
+      return role.id === ceo.id
+        ? split({ ...lead, write: true })
+        : {
+            assignments: [
+              { role: left.id, task: 'left', parallel: true, write: true, after: [] },
+              { role: right.id, task: 'right', parallel: true, write: true, after: [] },
+              { role: left.id, task: 'join', parallel: true, write: false, needs: [1, 2], after: [] },
+            ],
+          }
+    if (!['review', 'work'].includes(phase)) return done
+    const task = prompt.match(/"具体工作":"(left|right|join)"/)?.[1]
+    if (task === 'join') {
+      if (phase === 'work') {
+        joins++
+        assert.deepEqual(rounds, { left: 4, right: 4 })
+        for (const key of Object.keys(rounds)) assert.equal(readFileSync(join(cwd, key), 'utf8'), '4')
+      }
+      return done
+    }
+    if (phase === 'work') {
+      writeFileSync(join(cwd, task), String(rounds[task] + 1))
+      return done
+    }
+    assert.equal(role.id, lead.id)
+    const round = rounds[task]++
+    const count = batches[task][round]
+    const ids = outputSchema.properties.rechecks?.required || []
+    assert.equal(
+      ids.length,
+      batches[task].slice(0, round).reduce((a, b) => a + b, 0),
+    )
+    const rechecks = Object.fromEntries(
+      ids.map((id) => [id, { verdict: 'fixed', proof: task + ' reverified ' + id }]),
+    )
+    return count
+      ? {
+          status: 'blocked',
+          blockedBy: 'delivery',
+          returnForCorrection: true,
+          summary: 'new findings',
+          findings: Array.from({ length: count }, (_, i) => task + ' case ' + round + '-' + i),
+          rechecks,
+        }
+      : { ...done, rechecks }
+  })
+  const id = h.enqueue(p)
+  await h.drain()
+  const j = h.state().jobs.find((x) => x.id === id)
+  assert.equal(j.status, 'done', j.message)
+  assert.equal(joins, 1)
+  assert.equal(j.steps.filter((t) => t.recovery).length, 0)
+})
 test('an internal dependency can recover after its peer passes and wake only skipped descendants', async (t) => {
   const h = harness(t),
     [ceo, lead, , , consumer, producer] = h.org().roles
@@ -5547,7 +6055,7 @@ test('an internal dependency can recover after its peer passes and wake only ski
     }
     if (phase === 'mentor' && spec.outputSchema.properties.retry) {
       counts.mentor++
-      return { ...done, retry: true, upstream: '1.1.1', scratch: false, summary: '改读已验接口' }
+      return { status: 'blocked', retry: true, upstream: '1.1.1', scratch: false, summary: '改读已验接口' }
     }
     if (phase === 'review') counts.review++
     if (phase === 'accept' && spec.outputSchema.properties.confirmed) {
@@ -5584,9 +6092,16 @@ test('an internal dependency can recover after its peer passes and wake only ski
   }
 })
 
-for (const fix of [true, false])
+for (const fix of [
+  'first remedy',
+  'repeated remedy',
+  'new remedy',
+  'decline',
+  'no decision',
+  'legacy verdict',
+])
   test(
-    'exhausted corrections require a concrete supervisor remedy and another independent review ' + fix,
+    'reviewer escalation requires a distinct supervisor remedy and another independent review: ' + fix,
     async (t) => {
       const h = harness(t),
         [ceo, lead, , , tester, worker] = h.org().roles
@@ -5620,7 +6135,7 @@ for (const fix of [true, false])
               { verdict: 'fixed', proof: '数字与同值边界均已重验' },
             ]),
           )
-          if (reviews <= 3 || !fix)
+          if (reviews <= 3 || (reviews === 4 && ['new remedy', 'repeated remedy'].includes(fix)))
             return {
               status: 'blocked',
               blockedBy: 'delivery',
@@ -5636,12 +6151,17 @@ for (const fix of [true, false])
           }
         }
         if (phase === 'mentor' && outputSchema.properties.retry) {
+          assert.equal(outputSchema.properties.status, undefined)
           packet = prompt
           remedies++
           return {
-            ...done,
-            retry: true,
-            summary: '按原文作精确比较并验证等值样本',
+            // A supervisor may correctly see the delivery as blocked while approving a fix.
+            ...(fix === 'legacy verdict' ? { status: 'blocked' } : {}),
+            ...(fix === 'no decision' ? {} : { retry: fix !== 'decline' }),
+            summary:
+              remedies > 1 && fix === 'new remedy'
+                ? '按输入精度分类，重放跨精度样本'
+                : '按原文作精确比较并验证等值样本',
             upstream: '',
             scratch: false,
           }
@@ -5651,20 +6171,28 @@ for (const fix of [true, false])
       const id = h.enqueue(p)
       await h.drain()
       const j = h.state().jobs.find((x) => x.id === id)
+      if (fix === 'decline' || fix === 'no decision') {
+        assert.equal(reviews, 3)
+        assert.equal(j.status, 'blocked')
+        assert.equal(j.steps.findLast((x) => x.recovery).retry, false)
+        return
+      }
       assert.equal(
         reviews,
-        4,
+        fix === 'new remedy' ? 5 : 4,
         JSON.stringify(j.steps.map((x) => [x.phase, x.status, x.attempt, x.blockedBy])),
       )
-      assert.equal(remedies, 1)
+      assert.equal(remedies, ['first remedy', 'legacy verdict'].includes(fix) ? 1 : 2)
       for (const i of [1, 2, 3])
         assert.ok(packet.includes('比较失败样例-' + i), 'missing earlier finding ' + i)
-      assert.equal(j.status, fix ? 'done' : 'blocked', j.message)
+      assert.equal(j.status, fix === 'repeated remedy' ? 'blocked' : 'done', j.message)
       assert.deepEqual(
         j.steps.filter((x) => x.phase === 'review').map((x) => x.actor),
-        Array(4).fill(tester.id),
+        Array(reviews).fill(tester.id),
       )
-      assert.equal(j.steps.filter((x) => x.recovery && x.retry).length, 1)
+      assert.equal(j.steps.filter((x) => x.recovery && x.retry).length, fix === 'new remedy' ? 2 : 1)
+      if (fix === 'repeated remedy')
+        assert.match(j.steps.findLast((x) => x.recovery).summary, /没有新的整改方案/)
     },
   )
 
@@ -6110,7 +6638,16 @@ test('review sees a zero-file publication separately from a missing comparison a
   )
 })
 
-for (const mode of ['correct', 'missing-proof', 'outside', 'dependent', 'stale', 'unknown']) {
+for (const mode of [
+  'correct',
+  'missing-proof',
+  'outside',
+  'dependent',
+  'stale',
+  'unknown',
+  'another',
+  'duplicate',
+]) {
   test('lead acceptance can return one reviewed leaf in its original scope: ' + mode, async (t) => {
     const h = harness(t),
       [ceo, lead, , , a, b] = h.org().roles
@@ -6138,7 +6675,8 @@ for (const mode of ['correct', 'missing-proof', 'outside', 'dependent', 'stale',
             }
       if (phase === 'work' && role.id === a.id) {
         ++writes
-        writeFileSync(join(spec.cwd, 'data'), writes === 1 ? 'old' : 'new')
+        writeFileSync(join(spec.cwd, 'data'), writes === 1 ? 'old' : writes === 2 ? 'new' : 'newest')
+        if (writes === 3) assert.deepEqual(outputSchema.properties.prevention.required, ['A1', 'A2'])
         if (writes === 2) {
           if (mode === 'outside') writeFileSync(join(spec.cwd, 'other'), 'bad')
           return { ...done, prevention: { A1: { kind: 'defect', proof: 'verified new' } } }
@@ -6151,15 +6689,30 @@ for (const mode of ['correct', 'missing-proof', 'outside', 'dependent', 'stale',
       if (phase === 'review' && prompt.includes(a.id) && prompt.includes('late regression')) {
         reviews++
         if (mode !== 'missing-proof')
-          return { ...done, rechecks: { A1: { verdict: 'fixed', proof: 'verified new' } } }
+          return {
+            ...done,
+            rechecks: Object.fromEntries(
+              outputSchema.properties.rechecks.required.map((id) => [
+                id,
+                { verdict: 'fixed', proof: 'verified new' },
+              ]),
+            ),
+          }
       }
-      if (phase === 'accept' && role.id === lead.id && ++accept === 1) {
+      if (
+        phase === 'accept' &&
+        role.id === lead.id &&
+        (++accept === 1 || (accept === 2 && ['another', 'duplicate'].includes(mode)))
+      ) {
         if (mode === 'stale') writeFileSync(join(directory, 'data'), 'external')
         return {
           status: 'blocked',
           summary: 'new defect',
           correctBranch: mode === 'unknown' ? '1.9' : '1.1.1',
-          counterexample: 'late regression expected new got old',
+          counterexample:
+            accept === 2 && mode === 'another'
+              ? 'late regression expected newest got new'
+              : 'late regression expected new got old',
         }
       }
       return done
@@ -6167,15 +6720,426 @@ for (const mode of ['correct', 'missing-proof', 'outside', 'dependent', 'stale',
     const id = h.enqueue(p)
     await h.drain()
     const j = h.state().jobs.find((x) => x.id === id)
-    assert.equal(j.status, mode === 'correct' ? 'done' : 'blocked', j.message)
+    assert.equal(j.status, ['correct', 'another'].includes(mode) ? 'done' : 'blocked', j.message)
     assert.equal(peer, 1)
-    assert.equal(writes, ['dependent', 'unknown', 'stale'].includes(mode) ? 1 : 2)
-    assert.equal(reviews, ['correct', 'missing-proof'].includes(mode) ? 1 : 0)
+    assert.equal(writes, ['dependent', 'unknown', 'stale'].includes(mode) ? 1 : mode === 'another' ? 3 : 2)
+    assert.equal(
+      reviews,
+      ['correct', 'missing-proof', 'duplicate'].includes(mode) ? 1 : mode === 'another' ? 2 : 0,
+    )
     assert.equal(readFileSync(join(directory, 'other'), 'utf8'), 'keep')
     assert.equal(
       readFileSync(join(directory, 'data'), 'utf8'),
-      mode === 'stale' ? 'external' : ['correct', 'missing-proof'].includes(mode) ? 'new' : 'old',
+      mode === 'stale'
+        ? 'external'
+        : ['correct', 'missing-proof', 'duplicate'].includes(mode)
+          ? 'new'
+          : mode === 'another'
+            ? 'newest'
+            : 'old',
     )
     if (mode === 'correct') assert.equal(accept, 2)
+    if (mode === 'another') assert.equal(accept, 3)
   })
 }
+
+for (const mode of ['blocked', 'changed', 'harness', 'redispatch', 'amended', 'queued twice']) {
+  test('checkpoint dependency recovery: ' + mode, async (t) => {
+    const h = harness(t)
+    const [ceo, lead, , , first, second] = h.org().roles
+    const directory = join(h.dir, 'isolated')
+    mkdirSync(directory)
+    const project = h.project({ owner: lead.id, directory, write: true, review: 'parent' })
+    const id = h.enqueue(project)
+    h.update((s) => {
+      s.jobs[0].assignment = { team: true, from: ceo.id, to: lead.id }
+    })
+    const work = [],
+      reviews = []
+    let original = true
+    const parts = [
+      { role: first.id, task: 'independent screen', write: true, after: [] },
+      { role: second.id, task: 'API service', write: true, after: [] },
+      {
+        role: first.id,
+        task: 'combined exercise',
+        write: true,
+        after: [],
+        needs: mode === 'amended' ? [] : [2],
+      },
+    ]
+    const current = () => h.state().jobs[0]
+    h.start(async (spec) => {
+      const { phase, prompt } = spec
+      if (phase === 'dispatch') return { assignments: parts, reason: 'team' }
+      const task =
+        current().live.find(
+          (x) => x.phase === phase && x.actor === spec.role.id && x.instanceId === spec.instanceId,
+        )?.task || ''
+      const i = parts.findIndex((p) => task.endsWith(p.task))
+      if (phase === 'work') {
+        work.push(i)
+        if (i < 0) throw Error(task)
+        writeFileSync(join(spec.cwd, 'out' + i), original ? 'initial' : 'fixed')
+        return { ...done, evidence: { verified: 'read', source: 'files', gaps: '' } }
+      }
+      if (phase === 'review') {
+        reviews.push(i)
+        if (original && mode === 'blocked' && i === 1)
+          return {
+            status: 'blocked',
+            summary: 'contract mismatch',
+            returnForCorrection: false,
+            blockedBy: 'environment',
+          }
+        return {
+          ...done,
+          checks: { mode: 'full', method: 'test', verified: 'replay', gaps: '' },
+          returnForCorrection: false,
+        }
+      }
+      if (phase === 'report' && original) return { status: 'blocked', summary: 'need final confirmation' }
+      return done
+    })
+    await h.drain()
+    assert.equal(current().status, 'blocked', current().message)
+    assert.deepEqual([...work].sort(), mode === 'blocked' ? [0, 1] : [0, 1, 2])
+    if (mode === 'amended')
+      h.update((s) => {
+        s.jobs[0].dialogue = [
+          {
+            actor: first.id,
+            issuer: lead.id,
+            status: 'sent',
+            mode: 'adjust',
+            branch: '1.1.3',
+            needsBranches: ['1.1.2'],
+            contract: 'use new signature',
+            at: Date.now(),
+          },
+        ]
+      })
+    if (mode === 'changed' || mode === 'amended') writeFileSync(join(directory, 'out1'), 'new version')
+    if (mode === 'harness')
+      writeFileSync(
+        join(directory, 'sinan.harness.json'),
+        JSON.stringify({ version: 1, checks: { entry: '验证 entry' } }),
+      )
+    original = false
+    work.length = reviews.length = 0
+    const resumed = h.act({ type: 'resumeWork', id, ...(mode === 'redispatch' ? { restart: 'plan' } : {}) })
+    if (mode === 'queued twice') {
+      h.act({ type: 'cancel', id: resumed })
+      writeFileSync(join(directory, 'out1'), 'changed while queued')
+      h.act({ type: 'resumeWork', id: resumed })
+    }
+    await h.drain()
+    const j = current()
+    const details = () =>
+      JSON.stringify([
+        work,
+        reviews,
+        j.message,
+        j.restart?.reasons,
+        j.steps.map((t) => [t.phase, t.branch, t.status, t.summary?.slice(0, 80)]),
+      ])
+    assert.equal(j.status, 'done', details())
+    assert.equal(j.steps.filter((t) => t.phase === 'dispatch').length, mode === 'redispatch' ? 1 : 0)
+    const expected = ['redispatch', 'harness'].includes(mode) ? [0, 1, 2] : [1, 2]
+    assert.deepEqual([...work].sort(), expected, details())
+    assert.deepEqual([...reviews].sort(), expected, details())
+    assert.ok(work.indexOf(1) < work.indexOf(2))
+    assert.equal(j.steps.filter((t) => t.phase === 'report').length, 1)
+    assert.equal(h.state().jobs.find((x) => x.id === id).status, 'blocked')
+    assert.equal(j.conversationRoot, id)
+  })
+}
+
+for (const mode of ['review', 'pending', 'confirmed', 'absent']) {
+  test('checkpoint after process restart: ' + mode, async (t) => {
+    const h = harness(t)
+    const directory = join(h.dir, 'project')
+    mkdirSync(directory)
+    const [ceo, lead, , , worker] = h.org().roles
+    const id = h.enqueue(h.project({ owner: worker.id, write: true, directory, review: 'parent' }))
+    h.update((s) => {
+      const j = claim(s, id)
+      if (mode === 'review')
+        j.steps.push({
+          actor: worker.id,
+          branch: '1.1',
+          phase: 'work',
+          status: 'done',
+          subject: worker.id,
+          attempt: 1,
+          task: j.goal,
+          at: Date.now(),
+          summary: 'prior success',
+        })
+      j.live = [
+        {
+          actor: mode === 'review' ? lead.id : worker.id,
+          phase: mode === 'review' ? 'review' : 'work',
+          turnId: 'old',
+          attempt: 1,
+          task: j.goal,
+          operations: { total: 1, rows: [{ kind: 'command', status: 'running' }] },
+        },
+      ]
+    })
+    h.reset()
+    const current = () => h.state().jobs[0]
+    assert.equal(current().status, 'interrupted')
+    assert.equal(current().stoppedAt.length, 1)
+    h.act({ type: 'resolve', id })
+    const calls = []
+    const q = h.start(async (spec) => {
+      if (spec.phase === 'work') {
+        calls.push(spec.write)
+        if (mode === 'confirmed') spec.onOperation({ type: 'commandExecution', id: 'read', exitCode: 0 })
+        return {
+          ...done,
+          observation: 'verified remote revision',
+          evidence: { verified: 'read ref', source: 'remote', gaps: '' },
+        }
+      }
+      if (spec.phase === 'review')
+        return { ...done, checks: { mode: 'full', method: 'test', verified: 'passed', gaps: '' } }
+      return done
+    })
+    if (mode !== 'review') assert.throws(() => h.act({ type: 'resumeWork', id, restart: 'plan' }), /待核对/)
+    h.act({
+      type: 'resumeWork',
+      id,
+      ...(mode === 'absent' ? { verifiedAbsent: 'remote ref never updated' } : {}),
+    })
+    q.tick()
+    for (let i = 0; i < 200 && pending(current()); i++) await sleep(5)
+    let j = current()
+    assert.equal(j.status, mode === 'pending' ? 'blocked' : 'done', j.message)
+    assert.deepEqual(calls, mode === 'review' ? [] : [mode === 'absent'])
+    if (mode === 'pending') {
+      h.act({ type: 'resumeWork', id: j.id })
+      q.tick()
+      for (let i = 0; i < 200 && pending(current()); i++) await sleep(5)
+      assert.equal(current().status, 'blocked')
+      assert.deepEqual(calls, [false, false])
+    } else assert.ok(j.steps.some((x) => x.phase === 'review' && x.status === 'done'))
+  })
+}
+
+test('a checkpoint never exchanges professional sign-off, handover and supervisor acceptance', async () => {
+  const { restartPlan, continueStages } = await import('../plugins/codex-council/lib/resumption.mjs')
+  const role = { id: 'lead' }
+  const record = { phase: 'accept', actor: role.id, branch: '1', status: 'done', task: 'delivery' }
+  const restart = restartPlan(
+    {
+      id: 'original',
+      owner: role.id,
+      status: 'canceled',
+      steps: [
+        { ...record, professional: true, summary: 'scope checked' },
+        { ...record, summary: 'ready to deliver' },
+      ],
+    },
+    { roles: [role] },
+  )
+  let calls = 0
+  const stage = continueStages({ restart: JSON.parse(JSON.stringify(restart)) }, () => {
+    calls++
+    return { summary: 'new confirmation' }
+  })
+  const read = async (meta) => (await stage(role, 'accept', '', { ...record, ...meta })).summary
+  assert.equal(await read({ takeover: { version: 'v2' } }), 'new confirmation')
+  assert.equal(await read({}), 'ready to deliver')
+  assert.equal(await read({ professional: true }), 'scope checked')
+  assert.equal(calls, 1)
+})
+
+test('a delayed review for a superseded instance cannot certify the same branch on resume', async (t) => {
+  const { planCheckpoints } = await import('../plugins/codex-council/lib/checkpoints.mjs')
+  const { restartPlan } = await import('../plugins/codex-council/lib/resumption.mjs')
+  const h = harness(t)
+  const [lead, worker, reviewer] = h.org().roles
+  const common = { status: 'done', branch: '1.1', attempt: 1 }
+  const work = { ...common, phase: 'work', actor: worker.id, instanceId: 'new', workerId: 'new', at: 10 }
+  for (const id of ['old', 'new']) {
+    const review = {
+      ...common,
+      phase: 'review',
+      actor: reviewer.id,
+      subject: worker.id,
+      workerId: id,
+      reviewOf: id,
+      instanceId: 'reviewer',
+      at: 11,
+    }
+    const old = { id: 'prev', owner: lead.id, status: 'canceled', steps: [work, review] }
+    const restart = restartPlan(old, h.org())
+    planCheckpoints({ restart, directory: h.dir }, old)
+    assert.deepEqual(
+      restart.steps.map((x) => x.phase),
+      id === 'old' ? ['work'] : ['work', 'review'],
+    )
+    assert.deepEqual(restart.recheck, id === 'old' ? ['1.1'] : [])
+  }
+})
+
+for (const scenario of [
+  'omit',
+  'repeat',
+  'add reference',
+  'new input',
+  'new approach',
+  'resume same',
+  'resume omit',
+  'resume new approach',
+  'resume twice',
+]) {
+  test(
+    'recovery compares the delivered inputs, not the optional upstream label: ' + scenario,
+    async (t) => {
+      const h = harness(t)
+      const [chief, lead, , , tester, worker] = h.org().roles
+      const p = h.project({ owner: 'auto', review: 'adaptive' })
+      let attempts = 0,
+        reviews = 0,
+        downstream = 0,
+        upstream = 0,
+        mentors = 0
+      const checks = { mode: 'full', method: '复算', verified: '已复核结果', gaps: '' }
+      const fresh = scenario === 'new input' || scenario.endsWith('new approach')
+      const resume = scenario.startsWith('resume')
+      let interrupt = false,
+        resumed = false
+      const q = h.start(async ({ phase, role, prompt, outputSchema }, signal) => {
+        if (phase === 'dispatch')
+          return role.id === chief.id
+            ? split(lead)
+            : {
+                assignments: ['prepare-source', 'compare-value', 'combine-results'].map((task, i) => ({
+                  role: worker.id,
+                  task,
+                  parallel: true,
+                  write: false,
+                  after: [],
+                  needs: i === 2 ? [1, 2] : i === 1 && scenario !== 'new input' ? [1] : [],
+                  reviewer: tester.id,
+                  reviewReason: '独立核验',
+                  reviewGap: '',
+                })),
+              }
+        if (phase === 'work') {
+          if (prompt.includes('"具体工作":"prepare-source"')) upstream++
+          else if (prompt.includes('"具体工作":"combine-results"')) downstream++
+          else attempts++
+        }
+        if (
+          phase === 'review' &&
+          prompt.includes('compare-value') &&
+          !prompt.includes('"具体工作":"combine-results"')
+        ) {
+          if (resume && reviews === 1 && !resumed) {
+            interrupt = true
+            await sleep(30000, null, { signal })
+          }
+          const rechecks = Object.fromEntries(
+            Object.keys(outputSchema.properties.rechecks?.properties || {}).map((k) => [
+              k,
+              { verdict: 'fixed', proof: '逐项复测' },
+            ]),
+          )
+          if (++reviews <= 2)
+            return {
+              status: 'blocked',
+              blockedBy: 'delivery',
+              returnForCorrection: false,
+              findings: ['小数低位仍丢失'],
+              rechecks,
+              summary: '精度不符',
+            }
+          return { ...done, rechecks, checks }
+        }
+        if (phase === 'mentor' && outputSchema.properties.retry) {
+          mentors++
+          const select = scenario === 'repeat' || (scenario.endsWith('omit') ? mentors === 1 : mentors > 1)
+          return {
+            retry: true,
+            scratch: false,
+            upstream: select ? '1.1.1' : '',
+            summary:
+              scenario.endsWith('new approach') && mentors > 1 ? '改作整数缩放' : '按已验编号逐位复算小数',
+          }
+        }
+        if (phase === 'review') return { ...done, checks }
+        return done
+      })
+      let id = h.enqueue(p)
+      if (resume) {
+        q.tick()
+        for (let i = 0; i < 200 && !interrupt; i++) await sleep(5)
+        assert.equal(interrupt, true)
+        h.act({ type: 'cancel', id })
+        q.cancel(id)
+        await h.drain()
+        resumed = true
+        id = h.act({ type: 'resumeWork', id, restart: 'continue' })
+        if (scenario === 'resume twice') {
+          h.act({ type: 'cancel', id })
+          id = h.act({ type: 'resumeWork', id, restart: 'continue' })
+        }
+      }
+      await h.drain()
+      const j = h.state().jobs.find((x) => x.id === id)
+      assert.deepEqual(
+        [upstream, attempts, reviews, mentors, downstream, j.status],
+        fresh ? [1, 3, 3, 2, 1, 'done'] : [1, 2, 2, 2, 0, 'blocked'],
+        JSON.stringify(j.steps.map((x) => [x.phase, x.branch, x.status, x.summary.slice(0, 12)])),
+      )
+    },
+  )
+}
+
+test('recovery compares delivery versions across a restart, ignoring unrelated deliveries', async (t) => {
+  const { restartPlan } = await import('../plugins/codex-council/lib/resumption.mjs')
+  const { planCheckpoints } = await import('../plugins/codex-council/lib/checkpoints.mjs')
+  const h = harness(t)
+  const meta = { branch: '1.2', subject: 'reader', attempt: 2, recovery: 'delivery', recoveryBase: ['1.1'] }
+  const result = { upstream: '', summary: '复算金额' }
+  const delivery = { branch: '1.1', actor: 'author', phase: 'work', status: 'done', attempt: 3, at: 10 }
+  const { inputs } = recoveryDecision({ id: 'old', steps: [delivery] }, meta, result)
+  const previous = {
+    ...meta,
+    ...result,
+    phase: 'mentor',
+    attempt: 1,
+    retry: true,
+    status: 'done',
+    recoveryInputs: inputs,
+  }
+  const old = { id: 'old', owner: h.org().roles[0].id, steps: [delivery, previous] }
+  assert.equal(restartPlan(old, h.org()).tried.length, 0)
+  old.steps.push({
+    branch: '1.2',
+    actor: 'reader',
+    phase: 'work',
+    status: 'done',
+    attempt: 2,
+    at: 11,
+    recovered: true,
+  })
+  const restart = restartPlan(old, h.org())
+  planCheckpoints({ restart, directory: h.dir }, old)
+  assert.equal(
+    restart.steps.some((x) => x.phase === 'mentor'),
+    false,
+  )
+  const j = {
+    id: 'new',
+    restart,
+    steps: [{ ...delivery, branch: '1.3', at: 11 }],
+  }
+  assert.equal(recoveryDecision(j, meta, result).repeated, true)
+  j.steps.push({ ...delivery, at: 12 })
+  assert.equal(recoveryDecision(j, meta, result).repeated, false)
+})

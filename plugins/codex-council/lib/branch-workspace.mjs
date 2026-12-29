@@ -376,3 +376,47 @@ export function deliveryVersion(root) {
     return undefined
   }
 }
+
+// Collect only the paths changed under the project's exclusive write lock.
+// Never persist file contents, Git metadata or a partial file inventory.
+export function captureChanges(root) {
+  try {
+    const id = directory(root)
+    const before = new Map([...snapshot(root)].map(([path, { digest, mode }]) => [path, { digest, mode }]))
+    return () => {
+      try {
+        if (directory(root) !== id) return null
+        const after = snapshot(root)
+        const files = []
+        for (const path of new Set([...before.keys(), ...after.keys()])) {
+          const f = after.get(path)
+          if (!same(before.get(path), f))
+            files.push(f ? { path, digest: f.digest, mode: f.mode } : { path, removed: true })
+        }
+        return { id, files }
+      } catch {
+        return null
+      }
+    }
+  } catch {
+    return () => null
+  }
+}
+
+export function checkChanges(root) {
+  let current, id
+  return (record) => {
+    if (!record) return false
+    try {
+      id ??= directory(root)
+      if (record.id && record.id !== id) return false
+      current ??= snapshot(root)
+      return record.files.every((f) => {
+        const file = current.get(f.path)
+        return f.removed ? !file : file?.digest === f.digest && (f.mode == null || f.mode === file?.mode)
+      })
+    } catch {
+      return false
+    }
+  }
+}

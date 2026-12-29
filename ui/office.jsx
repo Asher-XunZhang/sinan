@@ -1,3 +1,4 @@
+import { PendingNotice, usePending } from './operations'
 import React, { useRef, useState } from 'react'
 import { Send, SlidersHorizontal, ChevronDown } from 'lucide-react'
 import { Face } from './common'
@@ -9,9 +10,18 @@ export function OfficeComposer({ o, projects, open, online, act, talk, sendKey, 
   const chief = o.roles.find((r) => !r.parent)
   const field = useRef()
   const draftKey = o.id + ':' + chief.id
+  const { pending } = usePending()
+  const op = pending.find((x) => x.opening && x.org === o.id && x.actor === chief.id)
+  const storage = 'sinan:office:' + draftKey
+  function restored() {
+    try {
+      return JSON.parse(localStorage.getItem(storage))
+    } catch {}
+  }
   const [draft, set] = useState(
     () =>
-      drafts.current.get(draftKey) || {
+      drafts.current.get(draftKey) ||
+      restored() || {
         text: '',
         project: projects.length === 1 ? projects[0].id : '',
         priority: '',
@@ -19,7 +29,8 @@ export function OfficeComposer({ o, projects, open, online, act, talk, sendKey, 
         blocking: false,
       },
   )
-  const [busy, wait] = useState(false)
+  const [sending, wait] = useState(false)
+  const busy = sending || !!op
   const { text, project, priority, deadline, blocking } = draft
   const [details, expand] = useState(!!(deadline || blocking || priority))
   const uploads = useUploads(drafts, draftKey + ':files', busy, field)
@@ -27,9 +38,26 @@ export function OfficeComposer({ o, projects, open, online, act, talk, sendKey, 
   const update = (patch) => {
     const next = { ...draft, ...patch }
     drafts.current.set(draftKey, next)
+    try {
+      localStorage.removeItem(storage)
+    } catch {}
     set(next)
   }
-  const enabled = online && !busy && (text.trim() || uploads.files.length) && (!project || selected)
+  const enabled =
+    online &&
+    !busy &&
+    (!draft.attachments || uploads.files.length) &&
+    (text.trim() || uploads.files.length) &&
+    (!project || selected)
+  function complete(conversation) {
+    if (!field.current?.isConnected) return
+    drafts.current.delete(draftKey)
+    try {
+      localStorage.removeItem(storage)
+    } catch {}
+    uploads.clear()
+    talk(conversation, chief.id)
+  }
   async function send(e) {
     e.preventDefault()
     if (!enabled) return
@@ -42,25 +70,29 @@ export function OfficeComposer({ o, projects, open, online, act, talk, sendKey, 
     try {
       const files = await uploads.encode()
       if (files === false) return
+      if (!field.current?.isConnected) return
       const conversation = crypto.randomUUID()
-      const id = await act({
-        type: 'roleMessage',
-        actor: chief.id,
-        conversation,
-        text,
-        uploads: files,
-        project: project || undefined,
-        schedule: {
-          priority: priority === '' ? undefined : Number(priority),
-          deadline: deadline ? Date.parse(deadline) : undefined,
-          blocking,
+      try {
+        localStorage.setItem(storage, JSON.stringify({ ...draft, attachments: files?.length || 0 }))
+      } catch {}
+      const id = await act(
+        {
+          type: 'roleMessage',
+          actor: chief.id,
+          conversation,
+          text,
+          uploads: files,
+          project: project || undefined,
+          schedule: {
+            priority: priority === '' ? undefined : Number(priority),
+            deadline: deadline ? Date.parse(deadline) : undefined,
+            blocking,
+          },
         },
-      })
-      if (id) {
-        drafts.current.delete(draftKey)
-        uploads.clear()
-        talk(conversation, chief.id)
-      }
+        '',
+        () => field.current?.isConnected,
+      )
+      if (id) complete(conversation)
     } finally {
       wait(false)
     }
@@ -82,6 +114,15 @@ export function OfficeComposer({ o, projects, open, online, act, talk, sendKey, 
         </div>
       </div>
       <form onSubmit={send} {...uploads.handlers}>
+        {op && <PendingNotice op={op} onSuccess={() => complete(op.conversation)} />}
+        {!!draft.attachments && !uploads.files.length && !op && (
+          <p role="alert">
+            附件未保存，请重新选择。
+            <button type="button" className="textlink" onClick={() => update({ attachments: 0 })}>
+              移除附件
+            </button>
+          </p>
+        )}
         {uploads.chips}
         <textarea
           ref={field}
