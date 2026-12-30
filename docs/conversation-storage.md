@@ -84,3 +84,23 @@ node plugins/codex-council/council.mjs export-legacy /path/to/new-file.sqlite
 [GitLab 资源组](https://docs.gitlab.com/ci/resource_groups/#pipeline-level-concurrency-control-with-cross-projectparent-child-pipelines)只让争用同一资源的部署互斥。司南把周期复盘的读取与岗位调整的写入分开。复盘在独立只读会话中分析已经结束的项目，仍受岗位和全局并发额度限制。需要改变组织的方案与表决结果一起落盘。参考 [Kubernetes 的版本校验](https://kubernetes.io/docs/reference/using-api/api-concepts/#updates-to-existing-resources)，生效前再次核对组织版本和当前授权，失败时回滚这次写入，保留项目交付。手动审议、项目开工依赖的架构调整和中断占用仍受原约束。调度测试覆盖两种启动顺序、运行中表决、重启、撤权、版本变化和写入失败。
 
 根据 [Apple 反馈](https://developer.apple.com/design/human-interface-guidelines/feedback)和[弹出视图](https://developer.apple.com/design/human-interface-guidelines/popovers)指南，用户可以在任务进度旁查看累计，需要时展开明细。按会话和轮次识别重复回传，只计本轮相对前一轮的增量，正式回执替代临时读数。测试覆盖连续回传、重复事件、并行实例、续接和范围隔离。界面验收检查键盘开关、任务执行中更新、窄窗口和缺少明细的旧记录。
+
+### 交付和复核回执
+
+主管签收时能核对本轮交付和对应的独立复核原文，避免长摘要遮住末尾的验收凭据。
+
+实施和复核的公开结论随步骤存入现有 SQLite 数据库。常规进度仍使用简报，超长结论的后半段保存在同一步骤中。签收时，司南按任务、来源分支、实施实例和返工轮次匹配最终交付和复核记录。多位复核人各保留自己的结论。上一级收到主管的签收意见，原始材料不随每级汇报重复传递。
+
+在原任务追问签收岗位时，模型可用 `sinan_read_decisions` 查询。用 `@receipts` 查该岗位收到的回执，`@receipt` 后接空格和完整的回执编号读取内容。起始偏移量为 0，返回的 `next` 非空时可以续读。编号校验记录是否改变，交付物版本仍要核对交付证据。每次读取都要检查当前项目授权。旧记录只在原派工、分支、岗位和签收时间能对应时回查。早已没有保存的内容无法补回。
+
+这里借鉴了 [Airflow XCom](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/xcoms.html) 的小型任务间引用和 [MCP 资源](https://modelcontextprotocol.io/specification/2025-06-18/server/resources) 的按标识读取方式。司南复用本地存储和只读工具，不需要单独迁移数据库。签收没有新增固定模型轮次，长回执会增加本轮输入，追问时分页读取也会消耗上下文。验收覆盖返工、同岗多实例、恢复、记录变化和撤权，见 `tests/delivery-records.test.mjs` 与 `tests/council.test.mjs`。
+
+### 对话里的长指令
+
+任务卡和每轮的要求各保留一份原文。长指令默认折叠，当前分支的进展仍然可见。展开后可以选文批注，打开已保存的批注会定位原文。采用浏览器的 [details 折叠控件](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/details)，直接保留原文字段与引用位置。测试见 `tests/chat-selection.mjs`。
+
+### 项目维护周期与联网
+
+在「项目设置」选择「定期维护 → 自定义周期」，输入整数和单位。可选分钟、小时或天，间隔从 15 分钟到 365 天，保存时统一换算成分钟。比如每 8 小时一次，在服务持续可用且前次已结束的情况下，每天运行 3 次。暂停期间不派工，恢复后按间隔重新计时。
+
+项目联网默认跟随司南，选项同时显示当前实际的开启或关闭状态。已有项目单独设定的开关继续有效。参考 [Apple 的设置指南](https://developer.apple.com/design/human-interface-guidelines/settings)，项目独有选项集中在项目里，常用周期一键选择，需要时才显示数字和单位。用 `tests/ui.mjs` 在窄窗检查范围、单位转换、保存后重开和联网继承，再切回预设周期，核对单独关闭联网仍生效。

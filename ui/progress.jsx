@@ -9,7 +9,7 @@ import {
 import { CommandChain } from './trial'
 import { intervals, auditJobs } from '../plugins/codex-council/lib/timeline.mjs'
 import { preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Circle, CircleAlert, CircleCheck, Clock3 } from 'lucide-react'
 import { phases, statuses } from './common'
 import { TaskMeter } from './task-meter'
@@ -27,16 +27,29 @@ const date = (n) => new Date(n).toLocaleDateString('zh-CN')
 const when = (n, long) => (long ? date(n) + ' ' + stamp(n) : stamp(n))
 const pageSize = 24
 function usePage(items, extra) {
-  const [index, set] = useState(null)
+  const [index, go] = useState(null)
+  const listRef = useRef(null)
+  const previous = useRef(index)
+  useLayoutEffect(() => {
+    // Only explicit navigation changes index. A poll can change the last page.
+    if (previous.current === index) return
+    previous.current = index
+    const el = listRef.current
+    // Measure after rendering: a short old page can limit the inner scroll.
+    // Keep the command chain open and reveal the timeline in the progress area.
+    const body = el.parentElement
+    body.scrollTop = el.offsetTop
+    body.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' })
+  }, [index])
   const last = Math.max(0, Math.ceil(items.length / pageSize) - 1)
   const page = Math.min(index ?? last, last)
   const rows = items.slice(page * pageSize, (page + 1) * pageSize)
   const nav = last > 0 && (
     <nav className="time-pages" aria-label="时间线翻页">
-      <button type="button" onClick={() => set(0)} disabled={!page}>
+      <button type="button" onClick={() => go(0)} disabled={!page}>
         最早
       </button>
-      <button type="button" onClick={() => set(page - 1)} disabled={!page}>
+      <button type="button" onClick={() => go(page - 1)} disabled={!page}>
         上一页
       </button>
       <span>
@@ -44,18 +57,18 @@ function usePage(items, extra) {
       </span>
       <button
         type="button"
-        onClick={() => set(page + 1 === last ? null : page + 1)}
+        onClick={() => go(page + 1 === last ? null : page + 1)}
         disabled={page === last}
       >
         下一页
       </button>
-      <button type="button" onClick={() => set(null)} disabled={index === null}>
+      <button type="button" onClick={() => go(null)} disabled={index === null}>
         最新
       </button>
       {extra}
     </nav>
   )
-  return { rows, nav }
+  return { rows, nav, listRef }
 }
 function Timeline({ job }) {
   const [now, tick] = useState(Date.now)
@@ -66,7 +79,7 @@ function Timeline({ job }) {
   }, [job.status])
   const [whole, setWhole] = useState(false)
   const list = intervals(job, now)
-  const { rows, nav } = usePage(
+  const { rows, nav, listRef } = usePage(
     list,
     <button
       type="button"
@@ -85,7 +98,7 @@ function Timeline({ job }) {
   const show = (n) => when(n, long)
   const visible = new Set(rows.map((r) => r.x))
   return (
-    <div className="lane-list" aria-label="分支时间线">
+    <div ref={listRef} className="lane-list" aria-label="分支时间线">
       {nav}
       {list.some((r) => r.derived) && <small>部分起点按结束时间和耗时倒推，未记录的等待原因未知。</small>}
       {job.conflicts
@@ -208,7 +221,7 @@ function KeyEvents({ job, preparation }) {
   else if (job.ended)
     add(job.ended, job.status === 'done' ? 'done' : 'problem', statuses[job.status] || '执行结束')
   events.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity))
-  const { rows, nav } = usePage(events)
+  const { rows, nav, listRef } = usePage(events)
   const dates = events.filter((x) => x.at)
   const long =
     dates.length > 1 &&
@@ -217,7 +230,7 @@ function KeyEvents({ job, preparation }) {
   if (!events.length) return <small>{live ? '等待第一项进展' : '暂无阶段记录'}</small>
   const recent = events.filter((x, i) => i >= events.length - 5 || ['active', 'wait'].includes(x.state))
   return (
-    <>
+    <div ref={listRef}>
       {nav ||
         (recent.length < events.length && (
           <button type="button" className="textlink" aria-expanded={all} onClick={() => showAll(!all)}>
@@ -259,7 +272,7 @@ function KeyEvents({ job, preparation }) {
           )
         })}
       </ol>
-    </>
+    </div>
   )
 }
 function ProgressDetail({ job, path, jobs }) {

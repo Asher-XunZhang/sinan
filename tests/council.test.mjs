@@ -2261,6 +2261,109 @@ test('adaptive reviews let the lead choose the verifier, fix twice with feedback
   assert.equal(job.steps.find((x) => x.phase === 'accept').actor, lead.id)
   assert.equal(job.steps.find((x) => x.phase === 'report').actor, chief.id)
 })
+test('direct sign-off receives the current review and work tails after rework, not a sliced history', async (t) => {
+  const h = harness(t)
+  const [chief, lead, , , tester, worker] = h.org().roles
+  const p = h.project({ owner: 'auto', review: 'adaptive', write: true })
+  const id = h.enqueue(p)
+  const digest = '0123456789abcdef'.repeat(4)
+  let attempts = 0,
+    received,
+    reported
+  h.start(async ({ role, phase, prompt }) => {
+    if (phase === 'dispatch') {
+      if (role.id === chief.id) return split({ ...lead, write: true })
+      return {
+        assignments: [
+          {
+            role: worker.id,
+            task: '实施',
+            write: true,
+            after: [],
+            reviewer: tester.id,
+            reviewReason: '独立回归',
+            reviewGap: '',
+          },
+        ],
+      }
+    }
+    if (phase === 'work') {
+      attempts++
+      return {
+        ...done,
+        summary: attempts === 1 ? '旧交付'.repeat(700) : '实现'.repeat(1340) + '交付末尾' + digest,
+        evidence: { source: 'artifact', verified: '本机确认', gaps: '' },
+      }
+    }
+    if (phase === 'review') {
+      const repair = attempts === 1
+      return {
+        status: repair ? 'blocked' : 'done',
+        summary: repair ? '旧版缺陷，补充核验' : '验收'.repeat(3150) + '复核末尾' + digest,
+        blockedBy: repair ? 'delivery' : 'none',
+        returnForCorrection: repair,
+        checks: { mode: 'targeted', method: '复验', verified: '复验检查', gaps: '' },
+      }
+    }
+    if (phase === 'accept') {
+      received = prompt
+      return { ...done, summary: '主管'.repeat(1200) + '签收末尾' + digest }
+    }
+    if (phase === 'report') reported = prompt
+    return done
+  })
+  await h.drain()
+  const job = h.state().jobs.find((x) => x.id === id)
+  assert.equal(job.status, 'done', job.message)
+  assert.equal(attempts, 2)
+  assert.ok(received?.includes('复核末尾' + digest), 'review tail missing')
+  assert.ok(received.includes('交付末尾' + digest), 'work tail missing')
+  assert.ok(!received.includes('旧交付'.repeat(50)), 'superseded delivery in sign-off')
+  assert.ok(reported?.includes('签收末尾' + digest), 'supervisor tail missing')
+  assert.ok(!reported.includes('复核末尾' + digest), 'raw leaf review leaked up a second level')
+  const accept = job.steps.find((x) => x.phase === 'accept')
+  const refs = accept.deliveries[0].receiptRefs
+  assert.deepEqual(
+    refs.map((r) => [r.phase, r.attempt, r.actor]),
+    [
+      ['work', 2, worker.id],
+      ['review', 2, tester.id],
+    ],
+  )
+  h.reset()
+  const restored = h.state().jobs.find((x) => x.id === id)
+  const { receiptAccess } = await import('../plugins/codex-council/lib/delivery-records.mjs')
+  const access = receiptAccess({ tool: { name: 'test', description: '' } }, { read: h.state }, job, lead.id)
+  const get = (query, offset = 0, job = id) =>
+    access.call({ tool: 'test', arguments: { query, offset, job } }, new AbortController().signal)
+  const read = (result) => JSON.parse(result.contentItems[0].text)
+  assert.equal(read(get('@receipts')).items.length, 2)
+  const query = '@receipt ' + refs[1].digest
+  assert.equal(get(query, 0, 'other').success, false)
+  const first = read(get(query))
+  assert(first.next > 0)
+  let raw = first.text
+  let next = first.next
+  while (next) {
+    const more = read(get(query, next))
+    raw += more.text
+    next = more.next
+  }
+  assert.ok(JSON.parse(raw).summary.endsWith('复核末尾' + digest))
+  for (const r of refs) {
+    assert.equal(r.job, id)
+    assert.equal(r.branch, '1.1.1')
+    assert.equal(restored.steps[r.slot].actor, r.actor)
+    const step = restored.steps[r.slot]
+    assert.ok((step.summary + (step.receiptTail || '')).endsWith(digest))
+  }
+  h.update((s) => {
+    delete s.jobs.find((x) => x.id === id).steps.find((x) => x.phase === 'accept').deliveries[0].receiptRefs
+  })
+  assert.equal(get(query).success, true)
+  h.update((s) => (s.projects.find((x) => x.id === p).write = false))
+  assert.equal(get(query).success, false)
+})
 test('repeated verification gaps can staff a new reviewer by ballot for the next execution', async (t) => {
   const h = harness(t)
   const [, lead, , , , worker] = h.org().roles

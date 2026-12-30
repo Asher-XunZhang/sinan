@@ -5,6 +5,7 @@ import {
   sourceAgent,
   conversationRole,
 } from '../plugins/codex-council/lib/agents.mjs'
+import { displayTitle } from '../plugins/codex-council/lib/titles.mjs'
 import { Recent, desktop, FloatBar } from './desktop'
 import { branch, preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
 import { FileChips, useUploads } from './uploads'
@@ -128,17 +129,55 @@ function StageBody({ step, reveal, children }) {
   )
 }
 
+function GoalNote({ job }) {
+  const body = (
+    <p data-response={job.id + ':goal'} data-turn={job.id}>
+      {job.goal}
+    </p>
+  )
+  if (job.goal?.length <= 180 && !/(?:.*\n){4}/.test(job.goal)) return body
+  return (
+    <details className="task-note">
+      <summary>任务要求</summary>
+      {body}
+    </details>
+  )
+}
+
+// Keep the same text node and response anchor when a long instruction is
+// disclosed. A saved selection can reopen its ancestor details after completion.
+function TaskInstruction({ jobId, step, text, prefix, reveal }) {
+  const body = (
+    <span data-response={taskAnchor(jobId, step)} data-turn={step.turnId || jobId}>
+      {text}
+    </span>
+  )
+  const className = prefix ? 'chat-running' : 'task-note'
+  if (text?.length > 80 || /[\r\n]/.test(text))
+    return (
+      <details className={className} open={reveal || undefined}>
+        <summary>{prefix}本轮要求</summary>
+        {body}
+      </details>
+    )
+  return (
+    <p className={className}>
+      {prefix && prefix + '本轮要求 · '}
+      {body}
+    </p>
+  )
+}
+
 function RunningTask({ job, step, team, progress, hit }) {
   return (
     <>
       <TurnProcess job={job.id} step={{ ...step, progress }} active hit={hit} />
-      <p className="chat-running">
-        {team && step.role + ' · '}
-        {stage(step)} · 本轮要求 ·{' '}
-        <span data-response={taskAnchor(job.id, step)} data-turn={step.turnId || job.id}>
-          {step.task || job.goal}
-        </span>
-      </p>
+      <TaskInstruction
+        jobId={job.id}
+        step={step}
+        text={step.task || job.goal}
+        prefix={(team ? step.role + ' · ' : '') + stage(step) + ' · '}
+      />
     </>
   )
 }
@@ -876,9 +915,7 @@ function Conversation({
               <small>
                 {j.projectName || '组织复盘'} · {fmt(j.created)} · {j.id}
               </small>
-              <p data-response={j.id + ':goal'} data-turn={j.id}>
-                {j.goal}
-              </p>
+              <GoalNote key={j.id} job={j} />
               {!j.prerequisite && j.assignment && !assignmentReply(j, replies) && (
                 <Assignment choice={j.assignment} job={j.id} />
               )}
@@ -978,7 +1015,7 @@ function Conversation({
                 <summary>
                   {fmt(m.boundary.created)} ·{' '}
                   {preparationFor(jobs, m.boundary)?.label || statuses[m.boundary.status]} ·{' '}
-                  {titles.get(m.boundary.id) || m.boundary.goal}
+                  {titles.get(m.boundary.id) || displayTitle(m.boundary)}
                 </summary>
                 <p data-response={m.boundary.id + ':goal'} data-turn={m.boundary.id}>
                   {m.boundary.goal}
@@ -1256,13 +1293,7 @@ function Conversation({
                     {m.status ? ' · ' + statuses[m.status] : ''}
                   </small>
                   {m.task && (
-                    <p
-                      className="task-note"
-                      data-response={taskAnchor(m.jobId, m)}
-                      data-turn={m.turnId || m.jobId}
-                    >
-                      {m.task}
-                    </p>
+                    <TaskInstruction jobId={m.jobId} step={m} text={m.task} reveal={matchesStep(hit, m)} />
                   )}
                   {m.image ? (
                     <Picture

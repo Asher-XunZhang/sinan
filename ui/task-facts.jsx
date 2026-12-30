@@ -3,6 +3,7 @@ import { ChevronDown, CircleAlert, CircleCheck, Clock3, ListChecks } from 'lucid
 import { dimensions, readCriteria, verifyCoverage } from '../plugins/codex-council/lib/acceptance.mjs'
 import { related } from '../plugins/codex-council/lib/relations.mjs'
 import { reviewCandidates } from '../plugins/codex-council/lib/review-routing.mjs'
+import { displayTitle } from '../plugins/codex-council/lib/titles.mjs'
 import { fmt, phases, statuses } from './common'
 import './task-facts.css'
 
@@ -813,6 +814,56 @@ export function taskSummary(job, pending, prep, org) {
   }
 }
 
+function TaskTopic({ job }) {
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  if (!has(job.goal)) {
+    const title = displayTitle(job, '')
+    return title ? <strong>{title}</strong> : null
+  }
+  return (
+    <div className="facts-topic">
+      <strong>{displayTitle(job)}</strong>
+      <button
+        type="button"
+        className="textlink"
+        popoverTarget={id}
+        aria-haspopup="dialog"
+        aria-controls={id}
+        aria-expanded={open}
+      >
+        查看原文
+      </button>
+      <section
+        id={id}
+        className="facts-original"
+        popover="auto"
+        role={open ? 'dialog' : undefined}
+        aria-label="任务原文"
+        onToggle={(event) => setOpen(event.newState === 'open')}
+      >
+        {open && (
+          <>
+            <div className="between">
+              <strong>任务原文</strong>
+              <button
+                type="button"
+                className="textlink"
+                popoverTarget={id}
+                popoverTargetAction="hide"
+                autoFocus
+              >
+                收起原文
+              </button>
+            </div>
+            <p tabIndex={0}>{job.goal}</p>
+          </>
+        )}
+      </section>
+    </div>
+  )
+}
+
 export function TaskFacts({ job, pending, prep, chat, org }) {
   const { rows, running, current, primary, status, phase, single, owner, dependency, basis } = taskSummary(
     job,
@@ -843,11 +894,11 @@ export function TaskFacts({ job, pending, prep, chat, org }) {
   return (
     <div className="task-facts" data-attention={attention}>
       <div className="facts-line">
-        {chat && <strong>{job.shortTitle || job.goal}</strong>}
         <b role="status" aria-live="polite">
           <StatusIcon aria-hidden />
           {phase}
         </b>
+        {chat && <TaskTopic job={job} />}
         {primary && rows.length > 1 && (
           <span>
             分支 {primary.branch || unknown} · 任务{status}

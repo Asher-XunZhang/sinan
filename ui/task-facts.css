@@ -41,8 +41,38 @@
   color: var(--ink);
   font-weight: 550;
 }
-.facts-line > strong {
-  font-size: 14px;
+.facts-topic {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.facts-topic > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.facts-topic button {
+  flex: none;
+  padding-inline: 4px;
+}
+.facts-original {
+  width: min(560px, 92%);
+  padding: 12px 16px 16px;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 8px 30px #142c4124;
+}
+.facts-original p {
+  margin-top: 8px;
+  max-height: 50dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .facts-line b,
 .facts-actions button,
@@ -155,6 +185,9 @@
   }
 }
 @media (prefers-color-scheme: dark) {
+  .facts-original {
+    background: #193431;
+  }
   .task-facts,
   .conversation .chat-progress .task-facts {
     --ink: #f2f7f6;

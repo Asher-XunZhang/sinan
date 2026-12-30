@@ -393,7 +393,7 @@ node plugins/codex-council/council.mjs stop
 
 ## 安装与开发
 
-**升级到 0.11.2**　从 [GitHub Release](https://github.com/Asher-XunZhang/sinan/releases/tag/v0.11.2) 下载新版，按下方步骤更新。0.10.0 的数据库可继续使用。从更早的单行状态库升级时，司南会先备份旧库，再迁移组织、项目和历史会话。需要降级时请先按[回退步骤](conversation-storage.md#升级和回退)导出，旧版不能直接读新版数据库。旧组织可在「组织架构 → 系统提示词」单独授权。
+**升级到 0.11.3**　从 [GitHub Release](https://github.com/Asher-XunZhang/sinan/releases/tag/v0.11.3) 下载新版，按下方步骤更新。0.10.0 的数据库可继续使用。从更早的单行状态库升级时，司南会先备份旧库，再迁移组织、项目和历史会话。需要降级时请先按[回退步骤](conversation-storage.md#升级和回退)导出，旧版不能直接读新版数据库。旧组织可在「组织架构 → 系统提示词」单独授权。
 
 预构建版本直接运行 `node tools/install.mjs` 或 `npm run install:codex` 即可注册本地市场并安装插件和两个技能。保留源码目录，便于后续从同一位置更新。升级时先等任务做完，在空闲时用 `stop` 停止旧服务，更新源码并重新安装，用 `start` 启动新版。开发和录制流程见[贡献指南](../CONTRIBUTING.md)。
 

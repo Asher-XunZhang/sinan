@@ -18,6 +18,94 @@ import { RoleOptions } from './permissions'
 import { Batch, DeleteOrganizations } from './batch'
 import { YamlEditor } from './yaml'
 import { ActionForm, level, modeName, Modal, phases, fmt } from './common'
+const intervals = [
+  [0, '仅手动'],
+  [60, '每小时'],
+  [360, '每 6 小时'],
+  [1440, '每天'],
+  [10080, '每周'],
+]
+const units = [
+  [1, '分钟'],
+  [60, '小时'],
+  [1440, '天'],
+]
+
+// Only minutes cross the project boundary. Keep the user's unit and draft
+// while editing, even when a custom amount happens to match a preset.
+function MaintenanceInterval({ value, change }) {
+  const [custom, setCustom] = useState(() => !intervals.some(([minutes]) => minutes === value))
+  const [unit, setUnit] = useState(() =>
+    !value || value % 60 === 0 ? (value && value % 1440 === 0 ? 1440 : 60) : 1,
+  )
+  const [amount, setAmount] = useState(() => (value ? String(value / unit) : ''))
+  const min = Math.ceil(15 / unit)
+  const max = Math.floor(525600 / unit)
+  function update(text, scale) {
+    setAmount(text)
+    setUnit(scale)
+    const count = Number(text)
+    const minutes = count * scale
+    change(Number.isSafeInteger(count) && minutes >= 15 && minutes <= 525600 ? minutes : null)
+  }
+  return (
+    <>
+      <label>
+        定期维护
+        <Picker
+          label="定期维护"
+          value={custom ? 'custom' : value}
+          options={[...intervals, ['custom', '自定义周期']]}
+          onChange={(key) => {
+            setCustom(key === 'custom')
+            if (key === 'custom') update(amount, unit)
+            else change(Number(key))
+          }}
+        />
+      </label>
+      {custom && (
+        <div>
+          <div className="twocol">
+            <label>
+              间隔数值
+              <input
+                type="number"
+                inputMode="numeric"
+                required
+                min={min}
+                max={max}
+                step="1"
+                placeholder={min + ' 至 ' + max}
+                value={amount}
+                onChange={(e) => update(e.target.value, unit)}
+              />
+            </label>
+            <label>
+              周期单位
+              <Picker
+                label="周期单位"
+                options={units}
+                value={unit}
+                onChange={(v) => update(amount, Number(v))}
+              />
+            </label>
+          </div>
+          <small role="status">
+            {value == null
+              ? '请输入 ' + min + ' 至 ' + max + ' 之间的整数'
+              : '每 ' +
+                Number(amount) +
+                ' ' +
+                units.find(([n]) => n === unit)[1] +
+                '运行一次' +
+                (value < 1440 && 1440 % value === 0 ? '，每天 ' + 1440 / value + ' 次' : '')}
+          </small>
+        </div>
+      )}
+    </>
+  )
+}
+
 export function Forms({
   dialog,
   open,
@@ -60,8 +148,8 @@ export function Forms({
           review: 'adaptive',
           interval: 0,
           write: false,
-          network: 'inherit',
           ...data,
+          network: data?.network ?? 'inherit',
         },
         send: { kind: projects.length ? 'work' : 'audit', id: projects[0]?.id, goal: '', ...data },
       })[type],
@@ -375,7 +463,7 @@ export function Forms({
   const chief = edit && !data.parent
   const levels = models.find((m) => m.name === d.model)?.levels || Object.keys(level).filter(Boolean)
   async function save() {
-    if (busy) return
+    if (busy || (type === 'project' && d.interval == null)) return
     setBusy(true)
     try {
       const action = chief
@@ -560,16 +648,7 @@ export function Forms({
                 负责人选择独立复核人，保留必审和审计。直接指派时可能增加一次只读选人。返工不设固定次数，有新证据可继续修正。重复失败时由负责人判断是否换方法。持续缺人会纳入组织复盘。
               </p>
             )}
-            {select(
-              'interval',
-              '定期维护',
-              [...new Set([0, 60, 360, 1440, 10080, d.interval])].map((x) => [
-                x,
-                { 0: '仅手动', 60: '每小时', 360: '每 6 小时', 1440: '每天', 10080: '每周' }[x] ||
-                  x + ' 分钟',
-              ]),
-              Number,
-            )}
+            <MaintenanceInterval value={d.interval} change={(v) => setOne('interval', v)} />
             {select('network', '项目联网', [
               ['inherit', '跟随司南默认 · ' + (state.settings?.network ? '开启' : '关闭')],
               ['on', '开启'],
@@ -578,7 +657,8 @@ export function Forms({
             {checkbox('write', '允许执行角色修改项目文件')}
             <p>
               {d.write ? '执行阶段使用 workspace-write，复核和汇报阶段只读。' : '当前仅允许检查和汇报。'}
-              {d.interval > 0 ? '保存一个周期后开始，服务需保持运行。' : ''}
+              {d.interval > 0 &&
+                (d.paused ? '周期已暂停，恢复后开始计时。' : '保存后按新间隔计时，服务需保持运行。')}
             </p>
           </>
         )}
@@ -713,7 +793,11 @@ export function Forms({
           <button
             type="submit"
             className="btn primary"
-            disabled={busy || (type === 'send' && d.kind === 'work' && !projects.length)}
+            disabled={
+              busy ||
+              (type === 'project' && d.interval == null) ||
+              (type === 'send' && d.kind === 'work' && !projects.length)
+            }
           >
             {type === 'send' ? (
               <>

@@ -594,6 +594,7 @@ async function liveProgress(page, open, { job, state, work, other, waiting, depe
             Array.from(item.children).every((field) => {
               const rects = Array.from(field.getClientRects()).filter((r) => r.width && r.height)
               return (
+                field.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
                 rects.length > 0 &&
                 rects.every((r) =>
                   field.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
@@ -655,10 +656,35 @@ async function liveProgress(page, open, { job, state, work, other, waiting, depe
   await toggle.click()
   await checkCollapsed('reordered/closed', [delayed, executing])
   await page.setViewportSize(viewport)
-  await check('swapped', [
-    [{ ...running, phase: 'waiting', waitingFor: 'work', waitReason: 'directory' }, directory],
+  const swapped = [
+    [{ ...running, phase: 'waiting', waitingFor: 'work', waitReason: 'directory', waits }, directory],
     [other, '执行中', other.task],
-  ])
+  ]
+  await check('swapped', swapped)
+  async function inspectWait(turns, name) {
+    await toggle.press('Enter')
+    await detail.getByRole('button', { name: '分支时间线' }).click()
+    const row = await text(history)
+    assert.ok(row.includes(running.role))
+    assert.deepEqual(branchIds(row), [running.branch])
+    await progress.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await toggle.press('Space')
+    assert.equal(await focusOn(toggle), true)
+    await checkCollapsed(name, turns)
+  }
+  await inspectWait(swapped, 'swapped/closed')
+  const restarted = { ...running, since: Date.now(), waits, task: '比对归档签名' }
+  job.live = [other, restarted]
+  state.seq++
+  await summary.getByText(restarted.task, { exact: true }).waitFor()
+  const released = [
+    [other, '执行中', other.task],
+    [restarted, '执行中', restarted.task],
+  ]
+  await checkCollapsed('swapped/released', released)
+  await inspectWait(released, 'swapped/released/closed')
+  assert.ok(!(await progress.innerText()).includes(directory))
+  assert.ok(!(await toggle.getAttribute('title'))?.includes(directory))
   const revision = { ...running, attempt: 2, task: '核对（样本） ·  修改\n摘要' }
   await check('retry', [[revision, '返工中', '核对（样本） · 修改 摘要'], delayed])
   await check('missingTask', [[{ ...running, task: undefined }, '执行中'], delayed])
@@ -690,6 +716,380 @@ async function liveProgress(page, open, { job, state, work, other, waiting, depe
         await detail.locator('.lane-list').waitFor()
         await toggle.focus()
       } else await checkCollapsed('reviewing/' + key, reviewing)
+    }
+  }
+}
+
+// Measure before Playwright can reveal a button below the sticky header.
+async function exposed(locator) {
+  return locator.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    return (
+      el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+      box.width > 0 &&
+      box.height > 0 &&
+      [box.top + 1, box.bottom - 1].every((y) =>
+        [box.left + 5, box.right - 5].every((x) => el.contains(document.elementFromPoint(x, y))),
+      )
+    )
+  })
+}
+
+function seedConversation(job, other) {
+  job.dialogue = Array.from({ length: 12 }, (_, i) => ({
+    id: 'earlier-' + i,
+    actor: other.actor,
+    role: other.role,
+    kind: 'message',
+    status: 'answered',
+    text: '第 ' + (i + 1) + ' 份档案校对情况如何？',
+    reply: '已核对文件名，等待字段检查。',
+    at: job.started + i,
+  }))
+}
+
+async function taskOriginal(page, open, { state, job, other }, expectEqual) {
+  const progress = page.locator('.chat-progress')
+  const toggle = progress.locator(':scope > button')
+  const status = progress.locator('.facts-line [role=status]')
+  const meter = progress.locator('.task-meter > button')
+  const trigger = progress.getByRole('button', { name: '查看原文' })
+  const dialog = page.getByRole('dialog', { name: '任务原文' })
+  const close = dialog.getByRole('button', { name: '收起原文' })
+  const original = dialog.locator('p')
+  const feed = page.locator('.chat-feed')
+  const message = feed.locator('[data-response="' + job.id + ':goal"]')
+  const goal =
+    '对照原始清单，核对交付文件和字段。\n' +
+    '保留换行与  空格，检查所有归档记录并标注异常。'.repeat(24) +
+    '\n' +
+    'abc123'.repeat(26) +
+    '。末尾'
+  state.settings = { ...state.settings, showTaskUsage: true }
+  job.steps = []
+  job.live = [{ ...other, phase: 'accept', task: goal }]
+  delete job.shortTitle
+  await open('chat', state)
+  await status.waitFor()
+  const reference = (await progress.boundingBox()).height
+  // Allow the actions to wrap onto a separate row on a longer topic.
+  const extraRow = (await progress.locator('.facts-actions').boundingBox()).height
+
+  async function collapsed(phase, usage) {
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+    assert.equal(await text(status), phase)
+    assert.equal(await meter.isVisible(), usage)
+    const height = (await progress.boundingBox()).height
+    const available = (await feed.boundingBox()).height
+    console.log('Task original', phase, { height, available, reference })
+    expectEqual(phase + '/compact', height <= reference + extraRow + 1, true)
+    expectEqual(phase + '/status', await exposed(status), true)
+    expectEqual(phase + '/message', await exposed(feed), true)
+    const normalized = (s) => s.replace(/\s+/gu, ' ').trim()
+    expectEqual(
+      phase + '/preview',
+      normalized(await progress.innerText()).includes(normalized(job.goal)),
+      false,
+    )
+    assert.equal(await message.textContent(), job.goal)
+    await fits(progress)
+    assert.equal(await trigger.count(), 1)
+    assert.equal(await exposed(trigger), true)
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
+    assert.equal(await dialog.isVisible(), false)
+    if (usage) assert.equal(await exposed(meter), true)
+  }
+  async function verifyOriginal() {
+    await original.waitFor()
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true')
+    assert.equal(await trigger.getAttribute('aria-controls'), await dialog.getAttribute('id'))
+    assert.equal(await original.textContent(), job.goal)
+    await fits(original)
+    assert.equal(await exposed(close), true)
+    assert.equal(await exposed(original), true)
+  }
+  async function readEnd() {
+    assert.equal(await focusOn(close), true)
+    await page.keyboard.press('Tab')
+    assert.ok(await original.evaluate((el) => el === document.activeElement))
+    await page.keyboard.press('End')
+    await page.waitForFunction(() => {
+      const el = document.activeElement
+      return el.scrollHeight - el.scrollTop - el.clientHeight <= 1
+    })
+  }
+  async function lastVisible() {
+    return original.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const r = Array.from(range.getClientRects()).at(-1)
+      return (
+        el === document.activeElement &&
+        r?.width > 0 &&
+        el.contains(document.elementFromPoint(r.right - 1, r.top + r.height / 2))
+      )
+    })
+  }
+  job.goal = goal
+  // Exercise a scrolled conversation even when every copy of the long
+  // instruction is folded. Keep the scroll and focus assertions below.
+  seedConversation(job, other)
+  await open('chat', state, true)
+  await collapsed('项目验收', true)
+  assert.ok(!(await feed.innerText()).includes('abc123'.repeat(10)))
+  const position = await feed.evaluate((el) => {
+    el.scrollTop = (el.scrollHeight - el.clientHeight) / 3
+    return el.scrollTop
+  })
+  assert.ok(position > 0)
+  await trigger.press('Enter')
+  await verifyOriginal()
+  await readEnd()
+  // Poll while reading the last line. Updating the short title, meter and
+  // phase must not replace the text, close the panel or reset either reader.
+  job.shortTitle = '核对归档清单'
+  job.live = [{ ...other, phase: 'review', task: undefined }]
+  state.settings.showTaskUsage = false
+  state.seq++
+  await status.filter({ hasText: '复核中' }).waitFor()
+  await verifyOriginal()
+  assert.ok(await lastVisible())
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await focusOn(trigger), true)
+  await collapsed('复核中', false)
+  assert.equal(await text(progress.locator('.facts-topic > strong')), job.shortTitle)
+  await trigger.press('Space')
+  await verifyOriginal()
+  assert.equal(await original.evaluate((el) => el.scrollTop), 0)
+  await page.keyboard.press('Enter')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await focusOn(trigger), true)
+  assert.equal(await feed.evaluate((el) => el.scrollTop), position)
+
+  state.settings.showTaskUsage = true
+  job.pendingUsage = [{ phase: 'review', role: other.role, tokens: 123456, at: Date.now() }]
+  state.seq++
+  await meter.waitFor()
+  assert.equal(await text(meter), '123,456 tokens')
+  await collapsed('复核中', true)
+  await meter.press('Enter')
+  await progress.locator('.meter-panel').waitFor()
+  await page.keyboard.press('Escape')
+  await progress.locator('.meter-panel').waitFor({ state: 'hidden' })
+  assert.equal(await feed.evaluate((el) => el.scrollTop), position)
+  state.settings.showTaskUsage = false
+  delete job.pendingUsage
+  job.live = []
+  job.status = 'done'
+  job.ended = Date.now()
+  job.goal = '旧任务\n' + '长记录'.repeat(2000) + '\n保留末尾。'
+  job.shortTitle = '过长的旧标题'.repeat(100)
+  await open('chat', state)
+  await collapsed('已完成', false)
+  await trigger.click()
+  await verifyOriginal()
+  await readEnd()
+  assert.ok(await original.evaluate((el) => el.scrollTop > 0))
+  assert.ok(await lastVisible())
+  await close.click()
+  await dialog.waitFor({ state: 'hidden' })
+  await collapsed('已完成', false)
+}
+
+async function timelinePages(page, open, { job, state, work, other }, expectEqual) {
+  const start = job.started - 80000
+  job.created = job.started = start
+  job.steps = Array.from({ length: 71 }, (_, i) => ({
+    phase: 'dispatch',
+    status: 'done',
+    actor: work.actor,
+    role: work.role,
+    branch: i === 24 ? '1.2.3.4.5.6.25' : '1.' + (i + 1),
+    startedAt: start + i * 1000,
+    at: start + i * 1000 + 900,
+    route: i < 10 ? [other.role, work.role] : undefined,
+  }))
+  await open('chat', state, true)
+  const progress = page.locator('.chat-progress')
+  await progress.locator(':scope > button').press('Enter')
+  const body = progress.locator('.time-body')
+  const nav = body.locator('.time-pages')
+  const button = (name) => nav.getByRole('button', { name, exact: true })
+  async function check(view, action, branch) {
+    const first = body.locator(view === '关键时间线' ? '.key-events li' : '.lane-row').first()
+
+    const label = view + '/' + action
+    expectEqual(label + '/branch', branchIds(await text(first)), [branch])
+    // Check before click() can scroll a clipped second line into view.
+    const clipped = await nav.evaluate((bar) => {
+      const bounds = bar.getBoundingClientRect()
+      const outer = bar.closest('.chat-progress')
+      const top = outer.querySelector(':scope > button').getBoundingClientRect().bottom
+      const bottom = outer.getBoundingClientRect().bottom
+      return [...bar.children]
+        .filter((el) => {
+          const r = el.getBoundingClientRect()
+          return (
+            !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+            r.top < Math.max(bounds.top, top) - 1 ||
+            r.bottom > Math.min(bounds.bottom, bottom) + 1 ||
+            r.left < bounds.left - 1 ||
+            r.right > bounds.right + 1 ||
+            !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+          )
+        })
+        .map((el) => el.innerText)
+    })
+    expectEqual(label + '/pager', clipped, [])
+    // A row can exist on the right page but sit behind the sticky pager.
+    const visible = await first.evaluate((row) => {
+      const body = row.closest('.time-body')
+      const pager = body.querySelector('.time-pages').getBoundingClientRect()
+      const box = row.getBoundingClientRect()
+      const outer = row.closest('.chat-progress').getBoundingClientRect()
+      const bottom = Math.min(body.getBoundingClientRect().bottom, outer.bottom, innerHeight)
+      if (box.top < pager.bottom - 1 || box.bottom > bottom + 1) return false
+      // Transparent text can still receive pointer events. Include nested
+      // branch and stage labels, and check each line after wrapping.
+      const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      let seen = false
+      while (nodes.nextNode()) {
+        const node = nodes.currentNode
+        if (!node.textContent.trim()) continue
+        const field = node.parentElement
+        if (!field.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false
+        range.selectNodeContents(node)
+        const lines = [...range.getClientRects()].filter((r) => r.width && r.height)
+        if (
+          !lines.length ||
+          lines.some(
+            (r) =>
+              r.left < Math.max(box.left, outer.left) - 1 ||
+              r.right > Math.min(box.right, outer.right) + 1 ||
+              r.top < pager.bottom - 1 ||
+              r.bottom > bottom + 1 ||
+              !field.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+          )
+        )
+          return false
+        seen = true
+      }
+      return seen
+    })
+    expectEqual(label + '/visible', visible, true)
+  }
+  for (const view of ['关键时间线', '分支时间线']) {
+    if (view === '分支时间线') await progress.getByRole('button', { name: view }).click()
+    await nav.waitFor()
+    await progress.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await check(view, 'initial', '1.49')
+    const chain = body.locator('.trial')
+    for (const [name, branch, key] of [
+      ['上一页', '1.2.3.4.5.6.25', 'Enter'],
+      ['最早', '1.1'],
+      ['下一页', '1.2.3.4.5.6.25', 'Space'],
+      ['最新', '1.49'],
+    ]) {
+      if (name === '最早') {
+        await chain.locator('summary').click()
+        await progress.evaluate((el) => (el.scrollTop = el.scrollHeight))
+      }
+      const control = button(name)
+      if (key) await control.focus()
+      const outerOffset = await progress.evaluate((el) => el.scrollTop)
+      const offset = await body.evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+        return el.scrollTop
+      })
+      assert.ok(offset > 0)
+      if (name === '最早') {
+        // A background refresh or scale change must not jump back to the top.
+        if (view === '关键时间线') {
+          const last = job.steps.at(-1)
+          job.steps.push({ ...last, branch: '1.72', startedAt: last.at, at: last.at + 900 })
+          state.seq++
+          await nav.filter({ hasText: /\b72\b/ }).waitFor()
+        } else {
+          const scale = nav.locator('button[aria-pressed]')
+          await scale.click()
+          assert.equal(await scale.getAttribute('aria-pressed'), 'true')
+        }
+        expectEqual(view + '/outer', await progress.evaluate((el) => el.scrollTop), outerOffset)
+        expectEqual(view + '/retained', await body.evaluate((el) => el.scrollTop), offset)
+      }
+      if (key) await page.keyboard.press(key)
+      else await control.click()
+      await check(view, name, branch)
+      expectEqual(view + '/' + name + '/chain', await chain.evaluate((el) => el.open), name !== '上一页')
+      if (key) expectEqual(view + '/' + key + '/focus', await focusOn(control), true)
+    }
+  }
+  // A pager can be reachable even when its rows are outside the outer
+  // viewport. Do not let locator.click() reveal the timeline on our behalf.
+  const feed = page.locator('.chat-feed')
+  const steps = job.steps.slice(0, 71)
+  const longGoal = '核对导出清单和记录。'.repeat(85)
+  for (const [count, usage, offset] of [
+    [71, false, 0],
+    [71, true, 0],
+    [49, true, 32],
+  ]) {
+    job.steps = steps.slice(0, count)
+    if (usage) job.goal = longGoal
+    const owner = state.orgs[0].roles.find((r) => !r.parent)
+    seedConversation(job, { actor: owner.id, role: owner.title })
+    state.settings = { ...state.settings, showTaskUsage: usage }
+    for (const view of ['关键时间线', '分支时间线']) {
+      await open('chat', state)
+      await progress.locator(':scope > button').press('Enter')
+      if (view === '分支时间线') await progress.getByRole('button', { name: view }).click()
+      const chain = body.locator('.trial')
+      await chain.locator('summary').click()
+      const position = await feed.evaluate((el) => {
+        el.scrollTop = (el.scrollHeight - el.clientHeight) / 3
+        return el.scrollTop
+      })
+      assert.ok(position > 0)
+      await progress.evaluate((el, top) => (el.scrollTop = top), offset)
+      assert.ok(
+        await body.evaluate((el) => {
+          el.scrollTop = el.scrollHeight
+          return el.scrollTop > 0
+        }),
+      )
+      // On a one-row final page the expanded command chain can fill the
+      // viewport. Scroll only enough to uncover the pager, leaving rows below it.
+      const outer = await nav.evaluate((bar) => {
+        const panel = bar.closest('.chat-progress')
+        const deficit = bar.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom
+        if (deficit > 0) panel.scrollTop += Math.ceil(deficit / panel.currentCSSZoom)
+        return panel.scrollTop
+      })
+      assert.equal(await progress.evaluate((el) => el.scrollTop), outer)
+      const label = view + '/direct/' + count + '/' + usage
+      for (const [name, branch, key] of [
+        ['上一页', '1.2.3.4.5.6.25'],
+        ['上一页', '1.1', 'Enter'],
+        ['下一页', '1.2.3.4.5.6.25'],
+      ]) {
+        const control = button(name)
+        assert.ok(await exposed(control), label + '/' + name)
+        if (key) {
+          assert.equal(await focusOn(control), true)
+          await page.keyboard.press(key)
+        } else {
+          const r = await control.boundingBox()
+          await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2)
+        }
+        await check(view, label + '/' + (key || name), branch)
+        assert.equal(await chain.evaluate((el) => el.open), true)
+        assert.equal(await feed.evaluate((el) => el.scrollTop), position)
+      }
+      await progress.locator(':scope > button').press('Space')
+      assert.equal(await progress.evaluate((el) => el.scrollTop), 0)
+      assert.equal(await feed.evaluate((el) => el.scrollTop), position)
     }
   }
 }
@@ -914,8 +1314,10 @@ async function question(page, open, sample, expectEqual) {
 // the request broker; no model, shared job or external service is involved.
 export async function taskFactsUI(ctx, url, seed, directory) {
   const errors = []
-  const bundle = new URL('../plugins/codex-council/public/app.js', import.meta.url)
-  const digest = hash('sha256', readFileSync(bundle))
+  const assets = ['app.js', 'app.css']
+  const digests = assets.map((name) =>
+    hash('sha256', readFileSync(new URL('../plugins/codex-council/public/' + name, import.meta.url))),
+  )
   for (const [width, zoom, fullReview, cases] of [
     [
       1280,
@@ -945,7 +1347,12 @@ export async function taskFactsUI(ctx, url, seed, directory) {
     }
     // Keep the full original matrix and run the transition controls at every size.
     const reviews = ['fixed', 'parent', 'adaptive'].map((review) => [waits, review, review !== fullReview])
-    for (const [test, review, transitionOnly] of [[liveProgress, fullReview], ...reviews, ...cases]) {
+    const progress = [
+      [timelinePages, fullReview],
+      [taskOriginal, fullReview],
+      [liveProgress, fullReview],
+    ]
+    for (const [test, review, transitionOnly] of [...progress, ...reviews, ...cases]) {
       const page = await ctx.newPage()
       try {
         page.on('pageerror', (error) => errors.push(error))
@@ -959,15 +1366,13 @@ export async function taskFactsUI(ctx, url, seed, directory) {
         )
         async function open(tab, state = sample.state, verifyBundle = false) {
           snapshot = state
-          const [script] = await Promise.all([
-            verifyBundle && page.waitForResponse(url + '/app.js'),
-            page.goto(url + '/?tab=' + tab),
-          ])
-          if (script) {
-            const loaded = hash('sha256', await script.body())
-            console.log('Review app.js', width, zoom, review, tab, loaded)
-            expectEqual(review + '/' + tab + '/app.js', loaded, digest)
-          }
+          const checks = (verifyBundle ? assets : []).map(async (name, i) => {
+            const response = await page.waitForResponse(url + '/' + name)
+            const loaded = hash('sha256', await response.body())
+            console.log('Review', name, width, zoom, review, tab, loaded)
+            expectEqual(review + '/' + tab + '/' + name, loaded, digests[i])
+          })
+          await Promise.all([...checks, page.goto(url + '/?tab=' + tab)])
           if (zoom !== 1) await page.evaluate((z) => (document.documentElement.style.zoom = z), zoom)
         }
         await test(page, open, sample, expectEqual, transitionOnly)

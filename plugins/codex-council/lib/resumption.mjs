@@ -223,6 +223,7 @@ export function restartPlan(old, org, key = 'continue') {
       at: t.at,
       advisory: t.advisory,
       summary: t.summary,
+      receiptTail: t.receiptTail,
       assignments: t.assignments,
       rejectedPlan: t.rejectedPlan,
       takeover: t.takeover,

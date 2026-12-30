@@ -1,3 +1,4 @@
+import { deliveryRefs } from './delivery-records.mjs'
 import { checkpointIssue } from './checkpoints.mjs'
 import { acceptanceIssues, correctionKey, normalized, recoveryEvidence } from './rework.mjs'
 import { amendedNeeds } from './branch-contract.mjs'
@@ -6,7 +7,7 @@ import { dimensions, reviewDepth } from './acceptance.mjs'
 import { acceptanceSource } from './acceptance-source.mjs'
 import { renderSections } from './prompt-sections.mjs'
 import { projectAllowed } from './dependencies.mjs'
-import { continueStages, executionSteps, triedRemedies } from './resumption.mjs'
+import { continueStages, executionSteps, reviewsWork, triedRemedies } from './resumption.mjs'
 import { mayCombine } from './collaboration.mjs'
 import { requiredChecks } from './harness.mjs'
 import { dispatchRoster, reviewOptions, selectReview } from './review-routing.mjs'
@@ -144,20 +145,33 @@ export async function execute(store, id, stage, broker, signal) {
           .length || 0,
     }
   })
-  const progress = (branch) =>
-    JSON.stringify(
-      latest(store, id)
+  const progress = (branch) => {
+    const steps = latest(store, id)
+    const last = new Map()
+    for (const x of steps) if (x.phase === 'work' && !x.advisory) last.set(x.branch, x)
+    return JSON.stringify(
+      steps
         .filter((x) => x.phase !== 'criteria' && (!branch || x.branch === branch))
         .map((x) => ({
           已执行角色: x.role,
           阶段: x.phase,
           状态: x.status,
-          交付: x.summary.slice(0, 1800),
+          分支: x.branch,
+          轮次: x.attempt,
+          交付:
+            x === last.get(x.branch) ||
+            (x.phase === 'review' &&
+              !x.advisory &&
+              last.has(x.branch) &&
+              reviewsWork(x, last.get(x.branch)))
+              ? x.summary + (x.receiptTail || '')
+              : x.summary.slice(0, 1800),
           交付证据: x.evidence,
           复核依据: x.checks,
           岗位手册: x.usedMethod ? '已复用' : '未复用',
         })),
     )
+  }
   function arrange(who, task) {
     const [actor, ...parents] = chain(team, who.id)
     const targets = (kind) => related(links, actor.id, kind)
@@ -273,7 +287,12 @@ export async function execute(store, id, stage, broker, signal) {
       )
     }
     function blocked(attempt, cause, why = '') {
-      const out = { status: 'blocked', summary: why + details() }
+      const out = {
+        status: 'blocked',
+        summary: why + details(),
+        blockReason: why,
+        receiptRefs: deliveryRefs(item(store.read().jobs, id), meta.branch, actor.id),
+      }
       if (
         meta.acceptFiles ||
         !reviews.length ||
@@ -538,6 +557,7 @@ export async function execute(store, id, stage, broker, signal) {
     return {
       ...(canAmend && { amend, issuer: meta.assignedBy }),
       status: failed ? 'blocked' : 'done',
+      receiptRefs: deliveryRefs(item(store.read().jobs, id), meta.branch, actor.id),
       summary: (verdict.length ? '本次最终复核 ' + JSON.stringify(verdict) + '\n' : '') + details(),
     }
   }

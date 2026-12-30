@@ -88,6 +88,53 @@ function processes() {
     .map((line) => line.trim().split(/\s+/).slice(0, 3))
 }
 let ctx, page
+async function checkInterval(page, state, btn) {
+  const viewport = page.viewportSize()
+  const cycle = page.getByLabel('定期维护', { exact: true })
+  const units = page.getByLabel('周期单位')
+  const amount = page.getByLabel('间隔数值')
+  const network = page.getByLabel('项目联网')
+  const inherited = (await state()).settings?.network ? '开启' : '关闭'
+  async function saveAndReopen(minutes, value, unit) {
+    await btn('保存').click()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    const project = (await state()).projects[0]
+    assert.equal(project.interval, minutes)
+    assert.equal(project.network ?? 'inherit', 'inherit')
+    await btn('项目设置').click()
+    assert.equal(await cycle.getAttribute('data-value'), 'custom')
+    assert.equal(await amount.inputValue(), value)
+    assert.equal(await units.getAttribute('data-value'), unit)
+    assert.equal(await network.getAttribute('data-value'), 'inherit')
+  }
+  assert.equal(await network.getAttribute('data-value'), 'inherit')
+  assert.ok((await network.innerText()).includes('跟随司南默认 · ' + inherited))
+  await page.setViewportSize({ width: 390, height: 840 })
+  await choose(cycle, 'custom')
+  for (const [unit, value] of [
+    ['1', '14'],
+    ['1440', '366'],
+    ['60', '0'],
+    ['60', '2.5'],
+    ['60', ''],
+  ]) {
+    if ((await units.getAttribute('data-value')) !== unit) await choose(units, unit)
+    await amount.fill(value)
+    assert.ok(await btn('保存').isDisabled(), unit + '/' + value)
+  }
+  await amount.fill('8')
+  await page.getByText('每 8 小时运行一次，每天 3 次', { exact: true }).waitFor()
+  for (const field of [amount, units, network]) {
+    const r = await field.boundingBox()
+    assert.ok(r.x >= 0 && r.x + r.width <= 390)
+  }
+  await saveAndReopen(480, '8', '60')
+  await page.setViewportSize(viewport)
+  await choose(units, '1')
+  await amount.fill('90')
+  await saveAndReopen(90, '90', '1')
+}
+
 async function run() {
   await Promise.race([
     once(app.stdout, 'data'),
@@ -512,6 +559,7 @@ async function run() {
   await page.getByLabel('长期维护目标').fill('周期可暂停')
   await page.getByText('CEO 逐级派工', { exact: true }).waitFor()
   await choose(page.getByLabel('项目优先级'), '2')
+  await checkInterval(page, state, btn)
   await choose(page.getByLabel('定期维护'), '60')
   await btn('保存').click()
   assert.equal((await state()).projects[0].priority, 2)

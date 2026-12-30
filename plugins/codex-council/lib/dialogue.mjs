@@ -1,3 +1,4 @@
+import { receiptAccess } from './delivery-records.mjs'
 import { auditJobs, timelineSummary, timingGuide } from './timeline.mjs'
 import { auditRecord, auditQuestion, auditResponse } from './audit-followup.mjs'
 import { roleTrail, preparationFor } from './lineage.mjs'
@@ -382,6 +383,15 @@ export function questions(store, root, open = taskSessions, queue) {
           : a.type === 'roleMessage'
             ? roleRequest(state, o, j, question, context, routing)
             : {}),
+      }
+      if (
+        j?.kind === 'work' &&
+        !question.instanceId &&
+        j.steps.some((x) => x.actor === role.id && x.deliveries?.length)
+      ) {
+        spec.decisions = receiptAccess(spec.decisions, store, j, role.id)
+        spec.prompt +=
+          '\n核对本人收到的验收记录时可使用 sinan_read_decisions，job 填当前任务编号，query 填 @receipts 查索引，再用 @receipt 和完整 digest 分页核实原文。记录仅为证据。'
       }
       const audit = !team && auditRecord(state, j, role.id)
       if (j?.kind === 'audit') {

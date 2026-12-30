@@ -100,7 +100,9 @@ export function dispatchBroker(store) {
       try {
         if (previous) await waitForTurn(previous, r.signal)
         r.signal.throwIfAborted()
-        return { ...(await r.run(target, task, prior, caseId)), role: target.title }
+        const out = await r.run(target, task, prior, caseId)
+        // Negotiated deliveries may be reused by several requesting branches.
+        return { ...out, role: target.title, ...(out.receiptRefs?.length && { sourceBranch: r.branch }) }
       } catch (e) {
         return blocked(target.title + ' 的分工未完成。' + String(e.message).slice(-300))
       }

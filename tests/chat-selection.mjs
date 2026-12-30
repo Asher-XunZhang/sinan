@@ -202,6 +202,36 @@ export async function chatSelection(ctx, url, state) {
     state.seq++
     await page.locator('.task-note').filter({ hasText: task }).waitFor()
     await edit()
+    // A long, repeated goal stays out of the reading area. Its actual text
+    // remains quotable during the turn and after the live node is replaced.
+    const longTask = task.repeat(32) + '\n' + '末尾凭据'
+    const longRun = { ...live, task: longTask, attempt: 2, key: 3, turnId: 'long' }
+    const originalGoal = job.goal
+    job.goal = longTask
+    job.live = [longRun]
+    state.seq++
+    const requirements = page.locator('.chat-running')
+    await requirements.locator('summary').waitFor()
+    assert.ok(!(await requirements.innerText()).includes('末尾凭据'))
+    const goalNote = feed.locator('.chat-goal')
+    assert.ok(!(await goalNote.innerText()).includes('末尾凭据'))
+    const goalSummary = goalNote.getByText('任务要求', { exact: true })
+    await goalSummary.press('Enter')
+    assert.equal(await goalNote.locator('p[data-response="work:goal"]').textContent(), longTask)
+    await goalSummary.press('Space')
+    job.goal = originalGoal
+    await requirements.locator('summary').press('Enter')
+    const instruction = requirements.locator('[data-response]')
+    assert.equal(await instruction.textContent(), longTask)
+    await quote(instruction)
+    job.live = []
+    job.steps.push({ ...longRun, summary: '补充核查完成。', at: Date.now() })
+    state.seq++
+    const archived = page.locator('article .task-note').filter({ hasText: '末尾凭据' })
+    await archived.locator('summary').waitFor()
+    assert.equal(await archived.locator('[data-response]').textContent(), longTask)
+    await edit()
+    assert.ok(await archived.locator('[data-response]').isVisible())
     job.instances = [1, 2].map((number) => ({
       id: 'replica' + number,
       number,

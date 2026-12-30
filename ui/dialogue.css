@@ -248,6 +248,14 @@
   color: var(--accent);
   cursor: pointer;
 }
+:is(.chat-running, .task-note) > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+:is(.chat-running, .task-note) > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .chat-running {
   font-size: 13px;
   color: var(--accent);

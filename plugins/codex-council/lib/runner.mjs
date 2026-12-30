@@ -2036,7 +2036,8 @@ export function scheduler(
         const relayed = store.update((s) => {
           const x = item(s.jobs, id)
           check(x.status === 'running', '已取消。')
-          const summary = (result.reason || result.summary || result.reviewReason || '').slice(0, 6000)
+          const originalText = result.reason || result.summary || result.reviewReason || ''
+          const summary = originalText.slice(0, 6000)
           if (
             canRequest &&
             typeof result.organizationGoal === 'string' &&
@@ -2070,6 +2071,10 @@ export function scheduler(
             phase,
             ...meta,
             ...receipt,
+            // The ordinary feed stays bounded. Preserve the rest of the public
+            // delivery on its own step so the signer can verify the original.
+            ...(['work', 'review'].includes(phase) &&
+              originalText.length > summary.length && { receiptTail: originalText.slice(summary.length) }),
             ...(meta.recovery && {
               retry: result.retry === true,
               scratch: result.scratch === true,

@@ -234,6 +234,7 @@
   background: white;
 }
 .time-body {
+  position: relative;
   max-height: 25dvh;
   overflow: auto;
   overscroll-behavior: contain;
@@ -242,6 +243,10 @@
   flex-wrap: wrap;
   position: sticky;
   top: 0;
+  /* The app header's fixed nav height clips the scale switch when it wraps. */
+  bottom: auto;
+  height: auto;
+  overflow: visible;
   background: #f6f9fa;
   z-index: 1;
 }
@@ -422,6 +427,9 @@
   gap: 4px;
 }
 .time-body .time-pages button {
+  height: auto;
+  min-height: 28px;
+  border-radius: 4px;
   padding: 4px;
 }
 .time-body .lane-row {

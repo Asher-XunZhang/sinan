@@ -1,3 +1,4 @@
+import { signOffInput } from './delivery-records.mjs'
 import { amendedNeeds } from './branch-contract.mjs'
 import { takeCustody } from './takeover.mjs'
 import { teamCandidates } from './relations.mjs'
@@ -14,6 +15,7 @@ export const brief = (out) => ({
   instance: out.instanceNumber,
   status: out.status,
   summary: out.summary?.slice(0, 1800),
+  ...(out.summary?.length > 1800 && { truncated: true }),
 })
 // New plans address work items, legacy after entries still wait for the whole role.
 export function dependencies(parts, part) {
@@ -174,6 +176,10 @@ export async function runParts({ j, store, parts, roles, branch }, dispatchPart)
 
 // A manager releases its own model slot before waiting for children.
 // Each parent only receives its own immediate deliveries.
+const signedBrief = (r) => ({
+  ...brief(r),
+  ...(r.receiptRefs?.length && { receiptRefs: r.receiptRefs, sourceBranch: r.sourceBranch }),
+})
 export async function hierarchy({ j, ceo, options, context, stage, deliver, store, broker, signal }) {
   const signals = dispatchSignals(store.read(), j)
   const style = renderSections(j.promptPlan)
@@ -308,7 +314,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
         results = [...results, ...(await takeCustody(store, j, stage, context))]
       // Functional sign-off is separate from the coordinator's handoff and mandatory reviews.
       if (root && approval.length && results.every((x) => x.status === 'done')) {
-        const packageSummary = JSON.stringify(results.map(brief))
+        const packageSummary = JSON.stringify(signOffInput(item(store.read().jobs, j.id), results))
         const receipts = await Promise.all(
           approval.map(async (actor) => {
             const approver = item(roles, actor)
@@ -319,14 +325,14 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
                 instruction +
                 context(actor, task) +
                 packageSummary,
-              { ...meta, professional: true, deliveries: results.map(brief) },
+              { ...meta, professional: true, deliveries: results.map(signedBrief) },
             )
             return { role: approver.title, status: receipt.status, summary: receipt.summary }
           }),
         )
         results = [...results, ...receipts]
       }
-      const delivery = results.map(brief)
+      const delivery = results.map(signedBrief)
       const blocked = results.some((r) => r.status !== 'done')
       const eligible = () => {
         if (root || blocked || !plan.length) return []
@@ -360,7 +366,7 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
           context(leader.id, task) +
           packet +
           '直接下属交付 ' +
-          JSON.stringify(delivery),
+          JSON.stringify(signOffInput(item(store.read().jobs, j.id), results)),
         { ...meta, deliveries: delivery, ...(correctable.length && { correctable }) },
       )
       if (
@@ -372,7 +378,12 @@ export async function hierarchy({ j, ceo, options, context, stage, deliver, stor
         const target = eligible().find((x) => x.branch === result.correctBranch)
         if (target && correctable.includes(target.branch)) {
           const fixed = await target.amend(result.counterexample.trim().slice(0, 3000))
-          if (fixed.status !== 'done') return { ...fixed, role: leader.title }
+          if (fixed.status !== 'done')
+            return {
+              role: leader.title,
+              status: fixed.status,
+              summary: fixed.blockReason || brief(fixed).summary,
+            }
           return summarize(
             results.map((x) => (x === target ? { ...fixed, role: target.role } : x)),
             plan,
