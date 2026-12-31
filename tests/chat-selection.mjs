@@ -269,7 +269,7 @@ export async function chatSelection(ctx, url, state) {
     state.seq++
     await btn('立即暂停').waitFor()
     await btn('岗位总览').click()
-    await page.getByText('组织架构', { exact: true }).first().click()
+    await page.locator('nav').getByRole('button', { name: '组织架构', exact: true }).click()
     await page.locator('[data-worker="replica1"]').waitFor()
     assert.equal(await page.locator('[data-worker]').count(), 2)
     await page.locator('[data-worker="replica2"] strong').waitFor()
@@ -316,7 +316,7 @@ export async function chatSelection(ctx, url, state) {
     state.jobs = [audit, job]
     state.seq++
     await page.reload()
-    await page.getByText('角色对话', { exact: true }).first().click()
+    await page.locator('nav').getByRole('button', { name: '角色对话', exact: true }).click()
     await progress.click()
     await page.getByLabel('复盘依据').selectOption(job.id)
     // 1,200 steps + the terminal event must not repeat the prior page.
@@ -359,7 +359,7 @@ export async function chatSelection(ctx, url, state) {
     state.seq++
     await page.setViewportSize({ width: 1210, height: 820 })
     await page.reload()
-    await page.getByText('角色对话', { exact: true }).first().click()
+    await page.locator('nav').getByRole('button', { name: '角色对话', exact: true }).click()
     await progress.click()
     const rounds = page.getByLabel('执行轮次', { exact: true })
     await rounds.selectOption('run0')

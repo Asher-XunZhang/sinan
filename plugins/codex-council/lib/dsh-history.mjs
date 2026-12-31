@@ -76,7 +76,33 @@ function text(parts) {
         .join('\n')
     : ''
 }
-async function transcript(id, signal, home = dshHome(), files, studyText = false) {
+// dsh v4 writes one final reading per assistant step. Cache reads and writes
+// are separate from inputTokens. Reject incomplete or ambiguous turns.
+export function dshStepUsage(steps) {
+  let input = 0,
+    cached = 0,
+    output = 0
+  const seen = new Set()
+  for (const { step, usage } of steps) {
+    if (!usage || !Number.isSafeInteger(step) || seen.has(step)) return
+    seen.add(step)
+    const {
+      inputTokens: i,
+      outputTokens: o,
+      cacheReadTokens: r = 0,
+      cacheWriteTokens: w = 0,
+      totalTokens: n,
+    } = usage
+    if (![i, o, r, w, n].every((v) => Number.isSafeInteger(v) && v >= 0) || i + r + w + o !== n || !n)
+      return
+    input += i + r + w
+    cached += r
+    output += o
+  }
+  if (seen.size && Number.isSafeInteger(input + output))
+    return { tokens: input + output, usage: { input, cached, output } }
+}
+async function transcript(id, signal, home = dshHome(), files, studyText = false, meter) {
   const path = (await (files || index(home, signal))).get(id)
   if (!path) throw Error('未找到对应的 DeepSeek Harness 会话。')
   const stat = await lstat(path)
@@ -97,6 +123,7 @@ async function transcript(id, signal, home = dshHome(), files, studyText = false
         input: [],
         answer: '',
         progress: [],
+        readings: [],
       }
     }
     if (!current) continue
@@ -106,6 +133,7 @@ async function transcript(id, signal, home = dshHome(), files, studyText = false
     }
     if (data?.turn !== current.number) continue
     if (type === 'assistant/message' && data.message?.role === 'assistant') {
+      if (meter) current.readings.push({ step: data.step, usage: data.usage })
       if (studyText && current.answer)
         current.progress.push({ type: 'agentMessage', phase: 'commentary', text: current.answer })
       current.answer = text(data.message.content)
@@ -115,16 +143,19 @@ async function transcript(id, signal, home = dshHome(), files, studyText = false
     const completed = data.reason?.kind === 'completed'
     if (input && ((completed && current.answer) || studyText)) {
       const owner = input.match(/^\[sinan:([\da-f-]{36})\]\n/)
-      turns.push({
-        id: owner?.[1] || String(current.number),
-        status: completed ? 'completed' : 'interrupted',
-        startedAt: current.startedAt,
-        items: [
-          { type: 'userMessage', content: [{ type: 'text', text: input.slice(owner?.[0].length || 0) }] },
-          ...current.progress,
-          ...(current.answer ? [{ type: 'agentMessage', text: current.answer }] : []),
-        ],
-      })
+      if (meter && completed && owner?.[1] === meter)
+        turns.push({ reading: dshStepUsage(current.readings) })
+      else if (!meter)
+        turns.push({
+          id: owner?.[1] || String(current.number),
+          status: completed ? 'completed' : 'interrupted',
+          startedAt: current.startedAt,
+          items: [
+            { type: 'userMessage', content: [{ type: 'text', text: input.slice(owner?.[0].length || 0) }] },
+            ...current.progress,
+            ...(current.answer ? [{ type: 'agentMessage', text: current.answer }] : []),
+          ],
+        })
     }
     current = null
   }
@@ -133,6 +164,17 @@ async function transcript(id, signal, home = dshHome(), files, studyText = false
   return { tip, turns: turns.reverse() }
 }
 
+// Match the client-issued marker of this turn only. Do not charge old
+// sessions, poll other agents or fall back to context-window occupancy.
+export async function dshReading({ threadId, turnId }, signal, home) {
+  try {
+    if (!turnId || home !== dshHome()) return
+    const { tip, turns } = await transcript(threadId, signal, home, undefined, false, turnId)
+    if (turns.length === 1 && tip === turnId) return turns[0].reading
+  } catch {
+    signal?.throwIfAborted()
+  }
+}
 export async function currentDshTip(session, signal) {
   try {
     const { tip } = await transcript(session.threadId, signal)

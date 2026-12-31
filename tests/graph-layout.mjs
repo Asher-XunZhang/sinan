@@ -58,7 +58,7 @@ export async function graphLayout(ctx, url, state, output) {
       state.seq++
       return r.fulfill({ json: { state } })
     })
-    await page.goto(url)
+    await page.goto(url + '/?tab=graph')
     await page.locator('[data-worker="sample-1"]').waitFor()
     const organize = page.getByRole('button', { name: '整理布局', exact: true })
     await organize.click()

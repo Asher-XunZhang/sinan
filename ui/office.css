@@ -15,7 +15,7 @@
 .office-compose form {
   flex: 1 1 410px;
   min-width: 0;
-  border: 1px solid #ccdcd9;
+  border: 1px solid var(--line);
   border-radius: 15px;
   box-shadow: var(--shadow);
   padding: 10px 13px;
@@ -26,7 +26,7 @@
   box-shadow: 0 0 0 3px #08796712;
 }
 .office-compose form[data-drop] {
-  background: #edf9f5;
+  background: var(--well);
 }
 .office-compose textarea {
   width: 100%;
@@ -54,7 +54,7 @@
   min-width: 0;
   padding: 6px 9px;
   min-height: 32px;
-  background: #f3f7f6;
+  background: var(--well);
   border: none;
   font-size: 13px;
 }
@@ -86,7 +86,7 @@
   font-size: 12px;
 }
 .office-compose form [role='alert'] {
-  color: #a54432;
+  color: light-dark(#a54432, #ffa79b);
 }
 #office-schedule {
   margin-top: 12px;
@@ -181,12 +181,12 @@
   border: 1px solid transparent;
 }
 .inbox-list button:hover {
-  background: #f1f7f6;
+  background: var(--well);
 }
 .inbox-list button[aria-pressed='true'] {
-  color: #095e52;
-  background: #e5f5f1;
-  border-color: #a7d9cf;
+  color: var(--accent);
+  background: var(--well);
+  border-color: light-dark(#a7d9cf, #465667);
 }
 .inbox-list small {
   display: flex;
@@ -223,7 +223,7 @@
 .inbox-review .ask-panel .actions {
   position: sticky;
   bottom: 0;
-  background: white;
+  background: var(--paper);
   padding: 10px 0 2px;
   flex-wrap: wrap;
 }
@@ -258,8 +258,8 @@
   gap: 6px 12px;
   padding: 6px 12px;
   font-size: 13px;
-  background: #fff3db;
-  color: #73410f;
+  background: light-dark(#fff3db, #40311a);
+  color: light-dark(#73410f, #ffc47c);
   overflow-wrap: anywhere;
   align-items: center;
 }

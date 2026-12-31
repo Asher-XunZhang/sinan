@@ -574,6 +574,7 @@ export function change(s, a, models, runtime) {
     case 'rollbackPrompts':
       log(s, o, officeAction(o, a, models, s.projects))
       return
+    case 'releaseNumbering':
     case 'releaseConfig':
     case 'releaseStart':
     case 'releasePause':

@@ -72,7 +72,7 @@ export function IconBtn({ title, children, ...props }) {
     </button>
   )
 }
-export function Modal({ name, close, children }) {
+export function Modal({ name, close, children, size = 'regular' }) {
   return (
     <div
       className="shade"
@@ -80,14 +80,14 @@ export function Modal({ name, close, children }) {
         if (e.currentTarget === e.target) close()
       }}
     >
-      <section className="modal" role="dialog" aria-modal="true" aria-label={name}>
+      <section className="modal" data-size={size} role="dialog" aria-modal="true" aria-label={name}>
         <div className="between modalhead">
           <h2>{name}</h2>
           <IconBtn title="关闭" onClick={close}>
             <X />
           </IconBtn>
         </div>
-        {children}
+        <div className="modal-body">{children}</div>
       </section>
     </div>
   )

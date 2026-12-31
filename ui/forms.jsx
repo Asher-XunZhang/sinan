@@ -190,7 +190,7 @@ export function Forms({
             ? '组织复盘至少需要两名决策成员，请先增补或关闭定期复盘。'
             : ''
     return (
-      <Modal name={'删除角色「' + data.title + '」？'} close={close}>
+      <Modal size="small" name={'删除角色「' + data.title + '」？'} close={close}>
         <div className="journal">
           {blocked ? (
             <p>{blocked}</p>
@@ -491,7 +491,7 @@ export function Forms({
     }
   }
   return (
-    <Modal name={titles[type]} close={close}>
+    <Modal size={type === 'rename' ? 'small' : 'regular'} name={titles[type]} close={close}>
       <ActionForm onSave={save}>
         {type === 'rename' &&
           field('name', '组织名称', { autoFocus: true, placeholder: '输入名称', maxLength: 80 })}

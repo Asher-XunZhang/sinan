@@ -1,3 +1,4 @@
+import {checkFocus} from './appearance-ui.mjs'
 import assert from 'node:assert/strict'
 import { choose } from './picker.mjs'
 export async function decisionsUI(ctx, url, state, output) {
@@ -45,10 +46,11 @@ export async function decisionsUI(ctx, url, state, output) {
     const rows = browser.locator('.dec-row')
     const pending = browser.getByRole('button', { name: '待我处理 · 1' })
     await pending.waitFor()
+    await checkFocus(page,'.dec-tools label')
     assert.equal(await rows.count(), 10)
     await browser.locator('.decision-evidence summary').click()
     await page.screenshot({ path: output + '/decision-browser.png' })
-    await pending.click()
+    await pending.dblclick()
     assert.equal(await rows.count(), 1)
     await pending.click()
     await browser.getByLabel('下一页决议').click()

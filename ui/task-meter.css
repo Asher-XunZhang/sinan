@@ -36,11 +36,13 @@
   cursor: pointer;
 }
 .task-meter > button {
+  border-radius: min(4px, var(--round));
+  min-height: 32px;
   gap: 5px;
   padding: 3px 8px;
-  background: white;
-  border: 1px solid #b7dbd3;
-  color: #006d5c;
+  background: var(--paper);
+  border: 1px solid light-dark(#b7dbd3, #465667);
+  color: var(--accent);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -48,7 +50,7 @@
 }
 .task-meter > button:is(:hover, [aria-expanded='true']),
 .meter-panel .meter-title button:hover {
-  background: #ddf3ed;
+  background: var(--tint);
   border-color: #68bdab;
 }
 .meter-panel {
@@ -59,8 +61,8 @@
   padding: 14px 18px 16px;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid #d6e3e6;
-  background: white;
+  border: 1px solid var(--line);
+  background: var(--paper);
   box-shadow: 0 8px 30px #142c4124;
   border-radius: 15px;
   font-size: 13px;
@@ -93,7 +95,7 @@
 .meter-panel [role='group'] {
   display: flex;
   margin: 14px 0 10px;
-  background: #edf3f3;
+  background: var(--well);
   padding: 3px;
   border-radius: 10px;
 }
@@ -103,8 +105,8 @@
   font-size: 12px;
 }
 .meter-panel [role='group'] button[aria-pressed='true'] {
-  background: white;
-  color: #006956;
+  background: var(--paper);
+  color: var(--accent);
   box-shadow: 0 1px 5px #0b342b1c;
   font-weight: 600;
 }
@@ -130,7 +132,7 @@
   grid-column: 1/-1;
   margin-bottom: 5px;
   height: 5px;
-  background: #edf3f3;
+  background: var(--well);
   border-radius: 4px;
 }
 .meter-panel dl i {
@@ -140,10 +142,10 @@
   height: 100%;
 }
 .meter-panel footer {
-  border-top: 1px solid #d6e3e6;
+  border-top: 1px solid var(--line);
   padding-top: 10px;
   margin-top: 10px;
-  color: #006956;
+  color: var(--accent);
 }
 @container (max-width:440px) {
   .task-meter > button {

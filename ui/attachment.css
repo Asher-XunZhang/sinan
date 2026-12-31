@@ -7,9 +7,9 @@
   text-align: left;
 }
 .reply-file {
-  background: #edf6f4;
+  background: var(--well);
   padding: 2px 7px;
-  border: 1px solid #d4e8e4;
+  border: 1px solid light-dark(#d4e8e4, #465667);
   vertical-align: middle;
 }
 .reply-file svg {
@@ -26,7 +26,7 @@
   object-fit: contain;
   border-radius: 9px;
 }
-.modal:has(.attachment-preview) {
+.modal:has(> .modal-body > .attachment-preview) {
   width: min(980px, 96vw);
 }
 .modal:has(.attachment-preview) h2 {
@@ -58,7 +58,7 @@
   overflow: auto;
   margin: 0;
   line-height: 1.6;
-  background: #f5f8fb;
+  background: var(--canvas);
   padding: 16px;
   border-radius: 8px;
 }

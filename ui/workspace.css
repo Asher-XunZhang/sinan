@@ -11,14 +11,14 @@
   padding: 0 9px;
   gap: 10px;
   font-size: 13px;
-  background: #f5f8f9;
+  background: var(--canvas);
   border: 1px solid var(--line);
 }
 .workspace-button[aria-expanded='true'],
 .workspace-button:hover:not(:disabled) {
   color: var(--accent);
-  background: #e4f4ef;
-  border-color: #cce6df;
+  background: var(--well);
+  border-color: light-dark(#cce6df, #465667);
 }
 .workspace-button span,
 .ws-task strong[data-status] {
@@ -54,7 +54,7 @@
   flex: none;
   flex-direction: column;
   border-left: 1px solid var(--line);
-  background: #f7faf9;
+  background: var(--canvas);
   font-size: 13px;
   overflow-wrap: anywhere;
   min-height: 0;
@@ -89,8 +89,8 @@
 .ws-head [aria-selected='true'],
 .ws-head [aria-selected='true']:hover:not(:disabled),
 .ws-mode [aria-pressed='true'] {
-  background: #dff2ec;
-  color: #096d5d;
+  background: var(--line);
+  color: light-dark(#096d5d, #83e1c4);
   font-weight: 600;
 }
 .ws-head [role='tab'] svg {
@@ -109,7 +109,7 @@
   outline-offset: -2px;
 }
 .ws-body small {
-  color: #5d7280;
+  color: var(--fg);
 }
 .ws-body .picker {
   width: 100%;
@@ -164,7 +164,7 @@
   line-height: 1.6;
 }
 .ws-report {
-  background: white;
+  background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
@@ -192,20 +192,20 @@
   top: 24px;
   bottom: 2px;
   width: 1px;
-  background: #d1dedc;
+  background: var(--line);
 }
 .ws-steps li > svg {
   height: 19px;
   width: 19px;
   margin-top: 1px;
   flex: none;
-  color: #be681f;
+  color: light-dark(#be681f, #ffc47c);
 }
 .ws-steps li[data-status='done'] > svg {
   color: var(--accent);
 }
 .ws-steps li[data-status='live'] > svg {
-  color: #247bc3;
+  color: light-dark(#247bc3, #9ac9ff);
 }
 .ws-steps details,
 .ws-steps li > div {
@@ -289,7 +289,7 @@
   margin-bottom: 10px;
 }
 .ws-body [role='alert'] {
-  color: #a73726;
+  color: light-dark(#a73726, #ffa79b);
 }
 .ws-paging {
   justify-content: center;
@@ -310,7 +310,7 @@
 .ws-preview {
   padding: 12px;
   border: 1px solid var(--line);
-  background: white;
+  background: var(--paper);
   border-radius: 10px;
 }
 .ws-image {
@@ -329,11 +329,11 @@
   margin-bottom: 4px;
 }
 .ws-console small {
-  color: #b0c4cb;
+  color: var(--muted);
 }
 .ws-console b,
 .ws-exit {
-  color: #83e5c3;
+  color: light-dark(#83e5c3, #83e1c4);
 }
 .ws-exit {
   font-size: 12px;
@@ -450,7 +450,7 @@
 }
 .ws-tree li button:hover,
 .ws-tree li button[aria-pressed='true'] {
-  background: #e1f3ed;
+  background: var(--line);
   color: var(--accent);
 }
 .ws-tree li summary {

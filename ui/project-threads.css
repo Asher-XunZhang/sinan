@@ -2,7 +2,7 @@
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: white;
+  background: var(--paper);
   min-width: 0;
 }
 .project-overview h3 {
@@ -69,19 +69,19 @@
   max-width: 40%;
   padding: 3px 7px;
   border-radius: 7px;
-  background: #f3f6f7;
+  background: var(--well);
 }
 .thread-state[data-state='active'] {
   color: var(--accent);
-  background: #e1f4ee;
+  background: var(--line);
 }
 .thread-state:is([data-state='decision'], [data-state='blocked']) {
-  color: #914700;
-  background: #fff3df;
+  color: light-dark(#914700, #ffc47c);
+  background: light-dark(#fff3df, #40311a);
 }
 .project-threads summary:hover,
 .project-threads button:hover {
-  background: #f0f6f5;
+  background: var(--well);
 }
 .project-scope {
   display: flex;
@@ -108,7 +108,7 @@
   padding: 7px 8px 7px 29px;
   border: 1px solid transparent;
   color: var(--accent);
-  background: #e3f4ef;
+  background: var(--line);
   font-size: 13px;
   font-weight: 550;
   gap: 5px;
@@ -134,10 +134,10 @@
 }
 .chat-progress {
   flex: none;
-  background: #f1f8f6;
+  background: var(--well);
   font-size: 13px;
   line-height: 1.5;
-  color: #136656;
+  color: var(--accent);
   padding: 7px 18px;
   overflow: auto;
   max-height: 16dvh;
@@ -184,7 +184,7 @@
   --limit: calc(100dvh - 188px);
 }
 .project-index {
-  background: white;
+  background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 15px;
   padding: 10px;
@@ -211,11 +211,11 @@
   justify-content: stretch;
 }
 .project-index button:hover {
-  background: #eff5f5;
+  background: var(--well);
 }
 .project-index button[aria-pressed='true'] {
-  background: #e2f4ef;
-  color: #006956;
+  background: var(--line);
+  color: var(--accent);
 }
 .project-detail {
   overflow: auto;
@@ -230,7 +230,7 @@
   font-weight: 600;
   padding: 10px 14px;
   color: var(--accent);
-  background: #edf7f4;
+  background: var(--well);
   overflow-wrap: anywhere;
   margin: 0;
 }

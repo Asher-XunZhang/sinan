@@ -12,7 +12,22 @@ export function* receiptRows(j) {
   for (const m of j.meetings || []) for (const x of m.lines || []) yield ['meeting', x]
 }
 
-const key = (x) => x.threadId && x.turnId && JSON.stringify([x.threadId, x.turnId])
+// A role can switch adapters after a run. Only use the receipt, session or
+// frozen assignment. Older bindings omit the default Codex identifier.
+export function receiptAgent(j, x) {
+  if (x.agent) return x.agent
+  const session =
+    x.threadId &&
+    j.sessions?.find(
+      (s) => s.threadId === x.threadId && (!x.turnId || !s.turnIds?.length || s.turnIds.includes(x.turnId)),
+    )
+  const owner = session || (x.actor && j.snapshot?.find((r) => r.id === x.actor))
+  if (owner) return owner.agent || 'codex'
+  if (x.model || x.tokens) return 'codex' // only Codex had metered legacy receipts
+  return 'unknown'
+}
+export const turnKey = (j, x) =>
+  x.threadId && x.turnId && JSON.stringify([receiptAgent(j, x), x.threadId, x.turnId])
 const measured = (n) => Number.isSafeInteger(n) && n > 0
 const active = (j) => ['queued', 'running', 'stopping'].includes(j.status)
 
@@ -21,7 +36,7 @@ const active = (j) => ['queued', 'running', 'stopping'].includes(j.status)
 // remains visible but is never counted as a complete training sample.
 export function* accountedRows(j, seen = new Set()) {
   function* row(phase, x, pending) {
-    const id = key(x)
+    const id = turnKey(j, x)
     if (id && seen.has(id)) return
     if (id && measured(x.tokens)) seen.add(id)
     yield [phase, x, pending]
@@ -33,8 +48,8 @@ export function* accountedRows(j, seen = new Set()) {
 export function clearSettled(j) {
   if (!j.pendingUsage?.length) return
   const paid = new Set()
-  for (const [, x] of receiptRows(j)) if (measured(x.tokens)) paid.add(key(x))
-  j.pendingUsage = j.pendingUsage.filter((x) => !paid.has(key(x)))
+  for (const [, x] of receiptRows(j)) if (measured(x.tokens)) paid.add(turnKey(j, x))
+  j.pendingUsage = j.pendingUsage.filter((x) => !paid.has(turnKey(j, x)))
   if (!j.pendingUsage.length) delete j.pendingUsage
 }
 
@@ -46,7 +61,8 @@ export function meterFor(store, job, role, phase, meta = {}) {
   return ({ threadId, turnId, tokens, usage }) => {
     if (!threadId || !turnId || !measured(tokens)) return
     const j = current(store.read())
-    const matches = (x) => x.threadId === threadId && x.turnId === turnId
+    const agent = role.agent || 'codex'
+    const matches = (x) => x.threadId === threadId && x.turnId === turnId && receiptAgent(j, x) === agent
     if (!j || j.pendingUsage?.some((x) => matches(x) && x.tokens >= tokens)) return
     store.update((s) => {
       const task = current(s)
@@ -59,6 +75,7 @@ export function meterFor(store, job, role, phase, meta = {}) {
         tokens,
         usage,
         at: Date.now(),
+        agent,
         actor: role.id,
         role: role.title,
         instanceNumber: meta.instanceNumber,
@@ -99,6 +116,7 @@ const phases = {
 export function taskUsage(job, jobs = []) {
   const stages = new Map(),
     people = new Map(),
+    agents = new Map(),
     calls = new Set(),
     runs = new Set()
   const result = {
@@ -115,6 +133,7 @@ export function taskUsage(job, jobs = []) {
     active: active(job),
     stages,
     people,
+    agents,
   }
   const add = (map, label, n) => map.set(label, (map.get(label) || 0) + n)
   function include(j, label) {
@@ -128,6 +147,11 @@ export function taskUsage(job, jobs = []) {
       result.partial = true
     function record(phase, x, live = false) {
       const n = x.tokens
+      const id = receiptAgent(j, x)
+      if (!agents.has(id)) agents.set(id, { total: 0, missing: 0 })
+      const byAgent = agents.get(id)
+      if (measured(n)) byAgent.total += n
+      else byAgent.missing++
       if (!measured(n)) {
         result.partial = true
         return

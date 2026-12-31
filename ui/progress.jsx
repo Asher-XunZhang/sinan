@@ -47,7 +47,7 @@ function usePage(items, extra) {
   const page = Math.min(index ?? last, last)
   const rows = items.slice(page * pageSize, (page + 1) * pageSize)
   const nav = last > 0 && (
-    <nav className="time-pages" aria-label="时间线翻页">
+    <nav className="time-pages" data-page={page} aria-label="时间线翻页">
       <button type="button" onClick={() => go(0)} disabled={!page}>
         最早
       </button>

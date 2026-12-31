@@ -1,3 +1,4 @@
+import { appearanceUI } from './appearance-ui.mjs'
 import { topicsUI } from './topics-ui.mjs'
 import { historyScope } from './history-scope.mjs'
 import { materialBrowser } from './material-browser.mjs'
@@ -204,13 +205,14 @@ async function run() {
   if (process.argv.includes('--history-scope')) return
   await taskFactsUI(ctx, url, await state(), projectPath)
   if (process.argv.includes('--task-facts')) return
+  await appearanceUI(ctx, url, await state(), output)
   await graphLayout(ctx, url, await state(), output)
   await checkPreparation(ctx, url, await state(), output)
   await agentDirectory(ctx, url, await state(), output)
   await activity(ctx, url, await state())
   await officeReports(ctx, url, await state(), output)
   await chatSelection(ctx, url, await state())
-  await page.goto(url)
+  await page.goto(url + '/?tab=graph')
   await card('首席执行官').waitFor()
   await wait(500)
   console.log('nodes', await card('首席执行官').boundingBox())
@@ -577,6 +579,17 @@ async function run() {
   assert.equal((await state()).projects[0].priority, 2)
   assert.equal((await state()).projects[0].review, 'adaptive')
   assert.equal((await state()).projects[0].directory, projectPath)
+  const releasePanel = page.locator('.project-release').first()
+  await releasePanel.locator('summary').click()
+  await releasePanel.getByRole('button', { name: '修改规则' }).click()
+  await releasePanel.getByLabel('递增位置').selectOption('minor')
+  await releasePanel.getByLabel('基准版本').fill('0.11.5')
+  await releasePanel.getByLabel('步长').fill('2')
+  assert.equal(await releasePanel.locator('output').textContent(), '下一版 v0.13.0')
+  await releasePanel.getByRole('button', { name: '保存规则' }).click()
+  await releasePanel.getByText('次版本号 +2 · 下一版 v0.13.0').waitFor()
+  assert.equal((await state()).projects[0].numbering.step, 2)
+  await releasePanel.locator('summary').click()
   await btn('司南设置').click()
   await page.getByLabel('允许执行角色修改项目文件').check()
   await choose(page.getByLabel('验证目录 · 联网'), 'off')
@@ -702,7 +715,7 @@ async function run() {
   await gate.click()
   await page.locator('.structure-toggle[aria-checked="true"]').waitFor()
   assert.equal((await state()).orgs[2].policy.mode, 'auto')
-  await page.goto(url)
+  await page.goto(url + '/?tab=graph')
   await card('工部').waitFor()
   await wait(450)
   await page.screenshot({ path: output + '/mobile.png' })

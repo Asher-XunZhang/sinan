@@ -1,12 +1,27 @@
 import React, { useId, useRef, useState, useLayoutEffect } from 'react'
 import { ChartNoAxesColumn, X } from 'lucide-react'
 import { taskUsage } from '../plugins/codex-council/lib/task-usage.mjs'
+import { agentName } from '../plugins/codex-council/lib/agents.mjs'
 import './task-meter.css'
 
 const number = (n) => n.toLocaleString('en-US')
-const tabs = ['按阶段', '按执行人', '输入输出']
+const tabs = ['按阶段', '按执行人', '输入输出', '按 Agent']
 
 function Breakdown({ data, tab }) {
+  if (tab === 3 && data.agents.size)
+    return (
+      <dl>
+        {[...data.agents].map(([id, r]) => (
+          <div key={id}>
+            <dt>
+              {id === 'unknown' ? '来源未记录' : agentName(id)}
+              {r.missing > 0 && r.total > 0 && <small>{r.missing} 轮未上报</small>}
+            </dt>
+            <dd>{r.total ? number(r.total) : '未上报'}</dd>
+          </div>
+        ))}
+      </dl>
+    )
   if (!data.total) return <p>{data.active ? '等待模型首次回传用量。' : '这次执行没有可用的用量记录。'}</p>
   if (tab === 2)
     return (

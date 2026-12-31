@@ -107,7 +107,7 @@ export function DeleteOrganizations({ state, o, targets, act, selectOrg, close }
     } else wait(false)
   }
   return (
-    <Modal name={'删除 ' + ids.length + ' 个组织'} close={close}>
+    <Modal size="small" name={'删除 ' + ids.length + ' 个组织'} close={close}>
       <div className="journal">
         <strong>
           {targets.map((t) => '「' + t.name + '」' + (t.id === o.id ? '（当前）' : '')).join('、')}

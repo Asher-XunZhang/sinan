@@ -1,5 +1,12 @@
 import React, { useState } from 'react'
 import { PackageCheck } from 'lucide-react'
+import {
+  parts,
+  nextNumber,
+  ruleFor,
+  versionBase,
+  numberingFor,
+} from '../plugins/codex-council/lib/numbering.mjs'
 import { Picker } from './picker'
 import './releases.css'
 
@@ -44,6 +51,115 @@ const maintenance = {
   openIncident: '准备独立修复',
   stopIncident: '保留原断点',
 }
+function NumberRule({ p, act, locked }) {
+  const managed = p.managedRelease
+  const value = numberingFor(p)
+  const baseline = versionBase(p)
+  const [draft, edit] = useState(null)
+  const [busy, wait] = useState(false)
+  const v = draft?.rule || { part: value.part, step: value.step, base: baseline }
+  const off = v.part === 'off'
+  const set = (k, x) => edit({ ...draft, rule: { ...v, [k]: x } })
+  const enabled = !locked && !p.repairLease && (!managed || managed.stage === 'idle')
+  let preview, error
+  if (!off)
+    try {
+      const checked = ruleFor(p, managed, v)
+      preview = nextNumber(v.base, checked)
+    } catch (e) {
+      error = e.message
+    }
+  const save = async (e) => {
+    e.preventDefault()
+    if (busy || error || !enabled) return
+    wait(true)
+    try {
+      if (await act({ type: 'releaseNumbering', id: p.id, ...draft }, '已保存本项目的版本规则。'))
+        edit(null)
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <section className="number-rule">
+      <div className="between">
+        <b>版本递增</b>
+        {!draft && (
+          <button
+            type="button"
+            className="textlink"
+            disabled={!enabled}
+            onClick={() => edit({ previous: p.numbering?.id, baseline, managed: !!managed, rule: v })}
+          >
+            修改规则
+          </button>
+        )}
+      </div>
+      {draft ? (
+        <form onSubmit={save}>
+          <label>
+            递增位置
+            <select aria-label="递增位置" value={v.part} onChange={(e) => set('part', e.target.value)}>
+              {!managed && <option value="off">仅使用文件指纹</option>}
+              {parts.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!off && (
+            <div className="number-inputs">
+              <label>
+                基准版本
+                <input
+                  value={v.base}
+                  readOnly={!!managed}
+                  onChange={(e) => set('base', e.target.value.trim())}
+                />
+              </label>
+              <label>
+                步长
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={v.step || ''}
+                  onChange={(e) => set('step', Number(e.target.value))}
+                />
+              </label>
+            </div>
+          )}
+          <small>
+            {managed
+              ? '从已安装版本递增，适用于后续自主发布。'
+              : '编号随交付物发送，不修改源文件。外部目标须回传编号。'}
+          </small>
+          {error ? <small role="alert">{error}</small> : preview && <output>下一版 v{preview}</output>}
+          <div className="group">
+            <button className="btn" type="button" onClick={() => edit(null)}>
+              取消
+            </button>
+            <button className="btn primary" disabled={busy || !!error || !enabled}>
+              保存规则
+            </button>
+          </div>
+        </form>
+      ) : (
+        <small>
+          {off
+            ? '仅使用文件指纹'
+            : error ||
+              parts.find(([id]) => id === v.part)?.[1] +
+                ' +' +
+                v.step +
+                (enabled ? ' · 下一版 v' + preview : ' · 本次沿用原规则')}
+        </small>
+      )}
+    </section>
+  )
+}
+
 function ChannelForm({ project: p, act, close, projects }) {
   const [v, edit] = useState(
     p.channel || {
@@ -223,6 +339,7 @@ export function ProjectRelease({ project: p, act, projects }) {
         <PackageCheck size={16} />
         交付与发布 <span>{status}</span>
       </summary>
+      {!editing && <NumberRule key={p.id} p={p} act={act} locked={locked || r?.state === 'ready'} />}
       {m ? (
         <p>
           本机维护程序接管 · 已安装 v{m.previous}
@@ -241,9 +358,11 @@ export function ProjectRelease({ project: p, act, projects }) {
             <p>配置交付文件和发布目标。新任务通过独立复核并签收后才可发布。</p>
           )}
           {c && <p>{c.condition}</p>}
+          {p.liveRelease?.releaseNumber && <p>当前生效 v{p.liveRelease.releaseNumber}</p>}
           {r && (
             <>
               <p role="status">
+                {r.releaseNumber && 'v' + r.releaseNumber + ' · '}
                 {r.version?.slice(0, 12)} {locked ? phases[r.stage] + ' · ' : ''}
                 {status}
               </p>

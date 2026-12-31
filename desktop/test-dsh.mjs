@@ -26,7 +26,12 @@ const server = createServer(async (req, res) => {
   const tool = action
   action = null
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-  const usage = { input_tokens: 11, output_tokens: 6 }
+  const usage = {
+    input_tokens: 11,
+    output_tokens: 6,
+    cache_read_input_tokens: 5,
+    cache_creation_input_tokens: 2,
+  }
   const historyTool = tool === 'history' && body.tools.find((t) => t.name.includes('sinan_search_history'))
   const start = tool
     ? { type: 'tool_use', id: 'fixture' + requests.length, name: historyTool?.name || 'write', input: {} }
@@ -89,11 +94,13 @@ try {
   const run = (opts = {}, session) => dshTurn({ ...spec, ...opts }, AbortSignal.timeout(20000), { session })
   const first = await dshTurn(spec, AbortSignal.timeout(20000), { start() {} })
   assert.equal(first.answer, 'OK')
-  assert.equal(first.tokens, undefined)
+  assert.equal(first.tokens, 24)
+  assert.deepEqual(first.usage, { input: 18, cached: 5, output: 6 })
   const stored = { threadId: first.threadId, turnIds: [first.turnId] }
   assert.equal(await currentDshTip(stored), true)
   const second = await run({ prompt: 'second' }, first.threadId)
   assert.equal(second.threadId, first.threadId)
+  assert.equal(second.tokens, 24)
   assert.equal(await currentDshTip(stored), false)
   assert.match(JSON.stringify(body.messages), /marker-76135/)
   const list = await listThreads({ agent: 'dsh' })
@@ -195,7 +202,8 @@ try {
   await run()
   assert.equal(existsSync(join(home, 'denied.txt')), false)
   action = 'approved.txt'
-  await run({ write: true })
+  const multi = await run({ write: true })
+  assert.equal(multi.tokens, 48)
   assert.equal(readFileSync(join(home, 'approved.txt'), 'utf8'), 'fixture')
   console.log(
     'dsh ACP passed: resume, isolation, maintenance, read-only denial and project write. Local requests:',

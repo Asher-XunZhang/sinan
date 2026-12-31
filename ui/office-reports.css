@@ -1,6 +1,6 @@
 .office-reports,
 .report-detail {
-  background: #fff;
+  background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 14px;
   box-shadow: var(--shadow);
@@ -35,7 +35,7 @@
 .report-head .report-search {
   flex: 0 1 264px;
   border: 1px solid var(--line);
-  background: #f7f9fa;
+  background: var(--canvas);
   padding: 0 8px 0 11px;
   border-radius: 9px;
   height: 34px;
@@ -48,7 +48,7 @@
   flex: none;
 }
 .report-search:focus-within {
-  background: #fff;
+  background: var(--paper);
   border-color: var(--accent);
   box-shadow: 0 0 0 3px #08796712;
 }
@@ -87,13 +87,13 @@
   font-variant-numeric: tabular-nums;
 }
 .report-filters button[aria-pressed='true'] {
-  color: #026657;
-  background: #e2f4ee;
+  color: light-dark(#026657, #83e1c4);
+  background: var(--line);
   font-weight: 600;
 }
 .report-item {
   padding: 0 12px 0 0;
-  border-top: 1px solid #edf1f3;
+  border-top: 1px solid var(--line);
   gap: 3px;
 }
 .report-item:last-child {
@@ -101,7 +101,7 @@
 }
 .report-item:hover,
 .report-item:focus-within {
-  background: #f5faf9;
+  background: var(--canvas);
 }
 .report-open {
   flex: 1;
@@ -140,16 +140,16 @@ button.report-open:not(:disabled):hover {
   background: #53ad98;
 }
 .report-state[data-state='blocked'] {
-  color: #ac422d;
+  color: light-dark(#ac422d, #ffa79b);
 }
 .report-state[data-state='decision'] {
-  color: #a75105;
+  color: light-dark(#a75105, #ffc47c);
 }
 .report-state[data-state='active'] {
-  color: #1264aa;
+  color: light-dark(#1264aa, #9ac9ff);
 }
 .report-state[data-state='waiting'] {
-  color: #735495;
+  color: var(--muted);
 }
 .report-topic,
 .report-project,
@@ -231,7 +231,7 @@ button.report-open:not(:disabled):hover {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: white;
+  background: var(--paper);
   border-radius: 14px 14px 0 0;
   border-bottom: 1px solid var(--line);
   padding: 10px 14px;

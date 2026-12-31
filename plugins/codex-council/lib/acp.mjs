@@ -159,7 +159,7 @@ export async function acpTurn(child, spec, prompt, signal, session, start, activ
     prompting = true
     const result = await rpc('session/prompt', {
       sessionId: id,
-      prompt: [{ type: 'text', text: start ? '[sinan:' + turnId + ']\n' + prompt : prompt }],
+      prompt: [{ type: 'text', text: '[sinan:' + turnId + ']\n' + prompt }],
     })
     prompting = false
     if (result.stopReason !== 'end_turn') throw Error('ACP 本轮没有正常完成。')

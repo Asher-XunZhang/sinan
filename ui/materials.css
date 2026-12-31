@@ -24,7 +24,7 @@
   font-size: 13px;
   font-weight: 400;
   margin-left: 6px;
-  color: #607585;
+  color: var(--fg);
 }
 .mat-flex .btn,
 .mat-pages .btn {
@@ -36,13 +36,10 @@
   margin: 14px 0 20px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  color: #587082;
+  color: var(--fg);
   border-radius: 9px;
   flex-wrap: nowrap;
-  background: white;
-}
-.mat-search:focus-within {
-  outline: 2px solid var(--accent);
+  background: var(--paper);
 }
 .mat-search input {
   min-width: 0;
@@ -54,7 +51,7 @@
 }
 .mat-path {
   font-size: 13px;
-  color: #597181;
+  color: var(--fg);
   min-height: 25px;
   gap: 4px;
   margin-bottom: 8px;
@@ -65,7 +62,7 @@
   min-height: 30px;
 }
 .mat-path strong {
-  color: #273d48;
+  color: light-dark(#273d48, #9ac9ff);
 }
 .mat-path span {
   margin-left: auto;
@@ -76,14 +73,14 @@
   margin: 8px 0;
 }
 .mat-types button {
-  color: #526575;
+  color: var(--fg);
   font-size: 13px;
   padding: 0 11px;
   border-radius: 7px;
 }
 .mat-types [aria-pressed='true'] {
   color: var(--accent);
-  background: #e2f4ef;
+  background: var(--line);
   font-weight: 600;
 }
 .mat-list {
@@ -97,15 +94,15 @@
   padding: 12px 5px;
   gap: 12px;
   border-bottom: 1px solid var(--line);
-  color: #273d48;
+  color: light-dark(#273d48, #9ac9ff);
 }
 .mat-line:hover,
 .mat-line:focus-visible {
-  background: #f3f9f8;
+  background: var(--well);
 }
 .mat-line > svg {
   flex-shrink: 0;
-  color: #657b88;
+  color: var(--muted);
 }
 .mat-icon {
   display: grid;
@@ -113,16 +110,16 @@
   width: 38px;
   height: 38px;
   border-radius: 10px;
-  background: #e2f4ef;
+  background: var(--line);
   color: var(--accent);
 }
 .mat-line:nth-child(2) .mat-icon {
-  background: #edf2fc;
-  color: #486599;
+  background: var(--well);
+  color: light-dark(#486599, #9ac9ff);
 }
 .mat-line:nth-child(3) .mat-icon {
-  background: #f3effb;
-  color: #775c9d;
+  background: var(--well);
+  color: var(--muted);
 }
 .mat-text {
   flex: 1;
@@ -142,7 +139,7 @@
 }
 .mat-text small,
 .mat-caption {
-  color: #597181;
+  color: var(--fg);
   font-size: 13px;
   margin-top: 3px;
 }
@@ -152,13 +149,13 @@
 }
 .mat-count {
   font-variant-numeric: tabular-nums;
-  color: #48606e;
+  color: var(--fg);
   font-weight: 500;
 }
 .mat-pages {
   justify-content: center;
   margin-top: 14px;
-  color: #526575;
+  color: var(--fg);
   font-size: 13px;
 }
 .mat-pages select {
@@ -167,7 +164,7 @@
   color: inherit;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: white;
+  background: var(--paper);
 }
 .mat-actions {
   justify-content: flex-end;
@@ -198,7 +195,7 @@
 }
 .mat-stats {
   padding: 12px;
-  background: #ecf6f2;
+  background: var(--well);
   border-radius: 8px;
   color: var(--accent);
 }
@@ -219,14 +216,14 @@
 .mat-pages {
   position: sticky;
   bottom: 0;
-  background: white;
+  background: var(--paper);
   border-top: 1px solid var(--line);
   padding: 9px 0 3px;
   margin-top: 0;
 }
 .mat-line mark {
-  background: #d5f2e8;
-  color: #006453;
+  background: var(--tint);
+  color: var(--accent);
 }
 .mat-line:not(:has(.mat-icon)) {
   padding-block: 8px;
@@ -261,7 +258,7 @@ label.mat-line,
   cursor: pointer;
 }
 label.mat-line:has(:checked) {
-  background: #ecf6f3;
+  background: var(--well);
 }
 .mat-confirm {
   max-height: 32dvh;
@@ -299,7 +296,7 @@ label.mat-line:has(:checked) {
 .materials > .mat-flex {
   position: sticky;
   top: 0;
-  background: #fff;
+  background: var(--paper);
   z-index: 1;
 }
 .mat-batch .textlink,

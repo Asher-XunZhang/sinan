@@ -2069,6 +2069,10 @@ test('all roles independently learn from selected evidence, even if a separate r
         const own = spec.role.id === worker.id
         return {
           summary: 'tested',
+          methodology: {
+            text: '先核实已知的边界条件，再检查哪些反例足以改变原结论。',
+            source: own ? 'T1' : 'D999',
+          },
           methods: [
             ...(own ? [method] : []),
             ...(!spec.role.parent ? [{ ...method, phase: 'report' }] : []),
@@ -2099,6 +2103,14 @@ test('all roles independently learn from selected evidence, even if a separate r
   const event = h.state().events.find((e) => e.learned)
   assert.equal(event.learned.length, 2)
   assert.equal(event.learned[0].reference.turn, 'case-one')
+  assert.deepEqual(
+    h.state().jobs[0].approaches.map((x) => x.actor),
+    [worker.id],
+  )
+  assert.deepEqual(h.org().books[worker.id].projects['@pending'].methodology.evidence, {
+    thread: thread.id,
+    turn: 'case-one',
+  })
   assert.ok(!JSON.stringify(h.state()).includes('cover missing fields'))
   assert.equal(h.org().roles.length, 9)
   assert.equal(h.org().sources?.length || 0, 0)
@@ -7561,6 +7573,53 @@ test('a separate repair waits for the installed build, survives reopen and resum
   assert.throws(() => command('installed', key))
   assert.equal(h.state().jobs.filter((x) => x.resumeOf === id).length, 1)
 })
+
+test('numbering accepts a project rule only for the current installed base and idle controller', async (t) => {
+  const { nextNumber } = await import('../plugins/codex-council/lib/numbering.mjs')
+  assert.equal(nextNumber('23.4.9', { part: 'major', step: 2 }), '25.0.0')
+  assert.equal(nextNumber('0.11.5'), '0.11.6')
+  for (const base of ['01.0.0', '1.2', 'v1.2.3', '1.0.9007199254740991'])
+    assert.throws(() => nextNumber(base))
+  const h = harness(t)
+  const id = h.project({ review: 'parent', write: true })
+  const project = () => h.state().projects.find((x) => x.id === id)
+  const dir = join(h.dir, 'maintenance')
+  mkdirSync(dir, { recursive: true })
+  const org = h.org().id
+  writeFileSync(
+    join(dir, 'repair-route.json'),
+    JSON.stringify({ org, project: id, directory: project().directory }),
+  )
+  const base = '0.12.0'
+  const stage = (stage) => writeFileSync(join(dir, 'cycle.json'), JSON.stringify({ stage, previous: base }))
+  const apply = (step, extra = {}) =>
+    h.update((s) =>
+      change(
+        s,
+        {
+          id,
+          org,
+          rev: h.org().rev,
+          type: 'releaseNumbering',
+          managed: true,
+          baseline: base,
+          rule: { base, part: 'patch', step, ...extra },
+        },
+        models,
+        { home: h.dir },
+      ),
+    )
+  stage('watch')
+  assert.throws(() => apply(2), /空闲/)
+  stage('idle')
+  for (const x of [0, -1, 1.1, '5', null, Number.MAX_VALUE]) assert.throws(() => apply(x))
+  assert.throws(() => apply(1, { base: '0.11.5' }), /已安装版本/)
+  assert.throws(() => apply(1, { part: 'off' }))
+  apply(2)
+  h.reset()
+  assert.equal(nextNumber(base, project().numbering), '0.12.2')
+  assert.throws(() => apply(1), /刷新/)
+})
 test('a signed work artifact goes through the native release worker and survives reopen', async (t) => {
   const h = harness(t)
   const id = h.project({ review: 'parent', write: true })
@@ -7576,6 +7635,14 @@ test('a signed work artifact goes through the native release worker and survives
     rollback: true,
   }
   act({ type: 'releaseConfig', config })
+  const assign = {
+    type: 'releaseNumbering',
+    managed: false,
+    baseline: '0.0.0',
+    rule: { base: '0.11.7', part: 'minor', step: 2 },
+  }
+  act(assign)
+  assert.throws(() => act(assign), /刷新/)
   const active = h.start(async (spec) => {
     if (spec.phase === 'work') writeFileSync(join(spec.cwd, 'index.html'), 'site')
     return done
@@ -7590,6 +7657,9 @@ test('a signed work artifact goes through the native release worker and survives
     'ready',
     JSON.stringify([r, h.state().jobs[0].steps.map((x) => [x.phase, x.status, x.artifactDigest])]),
   )
+  assert.equal(r.releaseNumber, '0.13.0')
+  const lower = { ...assign, previous: project().numbering.id, baseline: '0.13.0' }
+  assert.throws(() => act(lower), /空闲/)
   act({ type: 'releaseStart', release: r.id, previous: project().channel.id })
   const { releaseController } = await import('../plugins/codex-council/lib/releases.mjs')
   const worker = releaseController({ read: h.state, update: h.update }, h.dir, () => ({}))
@@ -7598,6 +7668,10 @@ test('a signed work artifact goes through the native release worker and survives
   h.reset()
   for (let i = 0; i < 3; i++) await Promise.all(worker.tick())
   assert.equal(project().release.state, 'live')
+  assert.equal(project().liveRelease.releaseNumber, '0.13.0')
+  assert.throws(() => act(lower), /基准/)
+  act({ ...lower, rule: { part: 'off' } })
+  assert.equal(project().lastNumber, '0.13.0')
   assert.equal(
     readFileSync(join(h.dir, 'delivery', 'local', org.id, id, 'website', r.version), 'utf8'),
     'site',
@@ -7641,6 +7715,7 @@ for (const kind of ['service', 'desktop', 'package', 'website']) {
                 ? 'failed'
                 : 'ok',
             observed,
+            releaseNumber: info.releaseNumber,
             evidence: 'probe',
             operation,
             version: behavior === 'mismatch' ? 'a'.repeat(64) : version,
@@ -7674,6 +7749,13 @@ for (const kind of ['service', 'desktop', 'package', 'website']) {
       assert.throws(() => act({ type: 'releaseConfig', config }))
       writeFileSync(file, JSON.stringify(profile))
       act({ type: 'releaseConfig', config })
+      if (kind === 'package')
+        act({
+          type: 'releaseNumbering',
+          managed: false,
+          baseline: '0.0.0',
+          rule: { base: '1.2.3', part: 'patch', step: 2 },
+        })
       const current = () => h.state().projects.find((p) => p.id === id)
       const record = () => current().release
       const control = (type) => act({ type, previous: current().channel.id, release: record().id })
@@ -7732,6 +7814,7 @@ for (const kind of ['service', 'desktop', 'package', 'website']) {
       assert.equal(Buffer.from(calls[0][0].content, 'base64').toString(), 'v1')
       assert.ok(!JSON.stringify(h.state()).includes('fixture-secret'))
       const v1 = record().version
+      assert.ok(calls.every(([x]) => x.releaseNumber === (kind === 'package' ? '1.2.5' : undefined)))
       await start('v2')
       behavior = 'bad'
       for (let i = 0; i < 6; i++) await step()
@@ -7740,7 +7823,13 @@ for (const kind of ['service', 'desktop', 'package', 'website']) {
       assert.equal(calls.at(-1)[0].action, 'restored')
       await step()
       assert.equal(corrections.length, 1)
+      if (kind === 'package') {
+        assert.equal(current().liveRelease.releaseNumber, '1.2.5')
+        assert.equal(calls.at(-1)[0].priorNumber, '1.2.5')
+        assert.equal(calls.at(-1)[0].releaseNumber, '1.2.7')
+      }
       await start('v3')
+      if (kind === 'package') assert.equal(record().releaseNumber, '1.2.9')
       behavior = 'mismatch'
       await step()
       assert.equal(record().state, 'unknown')

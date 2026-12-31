@@ -45,7 +45,7 @@ export async function activity(ctx, url, state) {
   try {
     await page.clock.install()
     await page.route('**/api/state', (r) => (offline ? r.abort() : r.fulfill({ json: state })))
-    await page.goto(url)
+    await page.goto(url + '/?tab=graph')
     await card.getByText('返工中').waitFor()
     await card.getByText('+1').waitFor()
     const glow = async (target) =>

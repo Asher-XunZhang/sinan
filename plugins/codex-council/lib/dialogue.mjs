@@ -476,7 +476,16 @@ export function questions(store, root, open = taskSessions, queue) {
       }
       if (a.type === 'roleMessage') {
         controller.signal.throwIfAborted()
-        const applied = store.update((s) => applyRoleReply(s, a, id, output, routing, access?.references))
+        const applied = store.update((s) =>
+          applyRoleReply(
+            s,
+            a,
+            id,
+            { ...output, usageAgent: role.agent || 'codex' },
+            routing,
+            access?.references,
+          ),
+        )
         if (applied?.direct) queue.deliver(a.job, a.actor)
         if (applied?.next) queue.tick()
         return

@@ -118,6 +118,8 @@ export async function confer(store, id, root, direction, signal, deliver, open =
     update((j, m) =>
       m.lines.push({
         ...line,
+        agent: role.agent || 'codex',
+        actor: role.id,
         threadId: result.threadId,
         turnId: result.turnId,
         usage: result.usage,

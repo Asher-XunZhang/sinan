@@ -48,7 +48,7 @@
 .history-controls > div {
   border-radius: 9px;
   padding: 3px;
-  background: #f1f4f5;
+  background: var(--well);
 }
 .history-controls button {
   min-height: 30px;
@@ -56,7 +56,7 @@
 }
 .history-controls [aria-pressed='true'] {
   color: var(--accent);
-  background: white;
+  background: var(--paper);
   box-shadow: var(--shadow);
 }
 .history-results {
@@ -98,7 +98,7 @@
   margin-top: 5px;
 }
 .history-result.selected {
-  background: #e2f4ef;
+  background: var(--line);
   color: var(--accent);
 }
 .history-trash,
@@ -107,8 +107,8 @@
 }
 button.history-trash:not(:disabled):hover,
 button.history-delete:not(:disabled):hover {
-  color: #b32e22;
-  background: #ffedea;
+  color: light-dark(#b32e22, #ffa79b);
+  background: light-dark(#ffedea, #462a2a);
 }
 .history-footer {
   border-top: 1px solid var(--line);
@@ -211,9 +211,9 @@ button.history-delete:not(:disabled):hover {
 }
 .history-menu .history-result:focus-within,
 .history-menu .history-result:hover {
-  background: #eff4f5;
+  background: var(--well);
 }
 .history-menu .history-result.selected:focus-within,
 .history-menu .history-result.selected:hover {
-  background: #d8f0ea;
+  background: var(--tint);
 }

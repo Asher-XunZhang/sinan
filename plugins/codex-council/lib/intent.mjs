@@ -100,6 +100,7 @@ function assignment(s, o, m, output, memory) {
         ...new Set([...(memory.traces || []).map((t) => t.source), ...(memory.cooperation?.sources || [])]),
       ],
       usage: output.usage,
+      usageAgent: output.usageAgent,
       tokens: output.tokens,
     },
     from: m.actor,
@@ -169,7 +170,7 @@ function assign(s, o, m, project, text, choice) {
       intake: true,
       actor: actor.id,
       role: actor.title,
-      ...(actor.agent ? { agent: actor.agent } : {}),
+      agent: intake.usageAgent || actor.agent || 'codex',
       model: actor.model,
       effort: actor.effort,
       at: job.created,
@@ -573,6 +574,8 @@ export function applyRoleReply(s, a, id, output, memory = { methods: [] }, refer
     Object.assign(m, { kind: 'order', route, status: 'waiting' })
     j.routing ??= []
     j.routing.push({
+      agent: output.usageAgent || item(o.roles, m.actor).agent || 'codex',
+      actor: m.actor,
       tokens: output.tokens,
       usage: output.usage,
       role: m.role,

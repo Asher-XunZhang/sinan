@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { nextNumber, ruleFor, versionBase } from './numbering.mjs'
 import { executionSteps, reviewsWork } from './resumption.mjs'
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -116,7 +117,32 @@ function ready(s, p, job, access) {
   )
 }
 export function configureRelease(s, p, a, home, access) {
-  ensure(home && !p.repairLease && !managedRelease(home, p), '已有维护发布程序接管此项目。')
+  const managed = managedRelease(home, p)
+  if (a.type === 'releaseNumbering') {
+    ensure(
+      home &&
+        !p.repairLease &&
+        !releasing(p.release) &&
+        p.release?.state !== 'ready' &&
+        (!managed || managed.stage === 'idle') &&
+        !s.jobs.some(
+          (j) =>
+            j.project === p.id &&
+            j.org === p.org &&
+            ['queued', 'running', 'interrupted', 'stopping'].includes(j.status),
+        ),
+      '请等本项目和发布空闲再修改递增规则。',
+    )
+    ensure(
+      (a.previous || '') === (p.numbering?.id || '') &&
+        a.baseline === versionBase(p, managed) &&
+        !!managed === a.managed,
+      '版本或规则已变化，请刷新。',
+    )
+    p.numbering = { ...ruleFor(p, managed, a.rule), id: randomUUID() }
+    return true
+  }
+  ensure(home && !p.repairLease && !managed, '已有维护发布程序接管此项目。')
   const r = p.release
   ensure((a.previous || '') === (p.channel?.id || ''), '发布设置已更改，请刷新。')
   if (a.type === 'releaseConfig') {
@@ -204,7 +230,14 @@ export function configureRelease(s, p, a, home, access) {
 
 export function prepareRelease(s, j, access, home) {
   const p = s.projects.find((p) => p.id === j.project && p.org === j.org)
-  if (!j.channelId || p?.channel?.id !== j.channelId || j.status !== 'done' || releasing(p.release)) return
+  if (
+    j.release?.id ||
+    !j.channelId ||
+    p?.channel?.id !== j.channelId ||
+    j.status !== 'done' ||
+    releasing(p.release)
+  )
+    return
   const c = p.channel
   const prior =
     p.liveRelease?.grant === c.grant &&
@@ -250,6 +283,16 @@ export function prepareRelease(s, j, access, home) {
     ensure(prior !== r.version, '目标已有同一版本。')
     ensure(home, '缺少交付归档目录。')
     archive(home, p, r)
+    if (c && p.numbering && p.numbering.part !== 'off') {
+      const rule = ruleFor(p, null, p.numbering)
+      r.numberRule = rule
+      r.releaseNumber = nextNumber(rule.base, rule)
+      // Reserve after sign-off. A stopped or rolled-back candidate may have
+      // already been published. Never reissue its number.
+      p.lastNumber = r.releaseNumber
+      p.numbering.base = r.releaseNumber
+    }
+    if (prior && p.liveRelease.releaseNumber) r.priorNumber = p.liveRelease.releaseNumber
     r.state = c.auto ? 'queued' : 'ready'
   } catch (error) {
     r.message = error.code ? '交付文件归档失败，未发布。' : error.message
@@ -295,7 +338,10 @@ function localStep(home, p, r, data) {
     ensure(digest(to) && hash(bytes(join(root, to))) === to, '目标文件已变化。')
     if (current() !== to) {
       ensure(current() === from, '目标已切换到其他版本。')
-      put(live, JSON.stringify({ version: to }))
+      put(
+        live,
+        JSON.stringify({ version: to, releaseNumber: to === r.version ? r.releaseNumber : r.priorNumber }),
+      )
     }
   }
   if (['health', 'restored'].includes(r.stage)) {
@@ -323,6 +369,8 @@ async function send(profile, c, r, data, query, signal) {
       kind: c.kind,
       version: r.version,
       prior: r.prior,
+      releaseNumber: r.releaseNumber,
+      priorNumber: r.priorNumber,
       artifact: c.artifact,
       condition: c.condition,
       ...(!query && ['verify', 'publish'].includes(r.stage) ? { content: data.toString('base64') } : {}),
@@ -336,6 +384,7 @@ async function send(profile, c, r, data, query, signal) {
   }
   const out = JSON.parse(Buffer.from(raw, 'latin1').toString('utf8'))
   ensure(out.operation === operation && out.version === r.version, '目标版本或操作不匹配。')
+  if (r.releaseNumber) ensure(out.releaseNumber === r.releaseNumber, '目标未确认发布编号。')
   return out
 }
 
@@ -372,6 +421,7 @@ function advance(p, r, out) {
   if (check) {
     p.liveRelease = {
       version: observed,
+      releaseNumber: stage === 'restored' ? r.priorNumber : r.releaseNumber,
       kind: p.channel.kind,
       grant: p.channel.grant,
       artifact: p.channel.artifact,

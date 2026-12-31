@@ -213,6 +213,8 @@ export function steering(store, id, sessions, cwd, signal, run, fleet) {
       const actors = update((job, s) => {
         if (job.status !== 'running' || job.outcome) return []
         ;(job.routing ??= []).push({
+          agent: role.agent || 'codex',
+          actor: role.id,
           tokens: result.tokens,
           usage: result.usage,
           role: role.title,

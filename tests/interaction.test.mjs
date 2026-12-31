@@ -1734,6 +1734,8 @@ test('study directory expands any selected turn, even beyond 48 or interrupted, 
   const last = keys.at(-1)
   assert.equal(last.status, 'interrupted')
   assert.ok(!records.some((r) => r.turn === last.turn))
+  assert.deepEqual(access.studyEvidence.get('T1'), { thread: records[0].thread, turn: records[0].turn })
+  assert.equal(access.studyEvidence.has(last.key), false)
   let text = ''
   offset = 0
   do {
@@ -1746,10 +1748,13 @@ test('study directory expands any selected turn, even beyond 48 or interrupted, 
   assert.match(text, /可见进度.*\n回复 .*末尾证据/u)
   assert.doesNotMatch(text, /private-log|secret-value/)
   assert.equal(access.stats().expanded, 1)
+  assert.deepEqual(access.studyEvidence.get(last.key), { thread: last.thread, turn: last.turn })
   await call('@read D999', 0, false)
+  assert.equal(access.studyEvidence.has('D999'), false)
   const first = await call('@read T1')
   assert.equal(first.turn, records[0].turn)
   const match = (await call('末尾证据')).matches[0]
+  assert.deepEqual(access.studyEvidence.get(match.key), { thread: match.thread, turn: match.turn })
   assert.equal((await call('@read ' + match.key)).turn, match.turn)
 })
 

@@ -214,7 +214,7 @@ export async function record(ctx, url, example) {
     r.fulfill({ json: { copies: r.request().postDataJSON().texts } }),
   )
   await page.setViewportSize({ width: 1280, height: 820 })
-  await page.goto(url)
+  await page.goto(url + '/?tab=graph')
   const card = (title) => page.locator('[data-role="' + title + '"]')
   await card(worker.title).waitFor()
   await wait(550)

@@ -15,7 +15,7 @@ export function OfficeComposer({ o, projects, open, online, act, talk, sendKey, 
   const storage = 'sinan:office:' + draftKey
   function restored() {
     try {
-      return JSON.parse(localStorage.getItem(storage))
+      return JSON.parse(localStorage.getItem(storage) || sessionStorage.getItem(storage))
     } catch {}
   }
   const [draft, set] = useState(
@@ -41,6 +41,10 @@ export function OfficeComposer({ o, projects, open, online, act, talk, sendKey, 
     try {
       localStorage.removeItem(storage)
     } catch {}
+    // Keep unsent drafts in this window, separate from the durable send receipt.
+    try {
+      sessionStorage.setItem(storage, JSON.stringify({ ...next, attachments: uploads.files.length }))
+    } catch {}
     set(next)
   }
   const enabled =
@@ -54,6 +58,9 @@ export function OfficeComposer({ o, projects, open, online, act, talk, sendKey, 
     drafts.current.delete(draftKey)
     try {
       localStorage.removeItem(storage)
+    } catch {}
+    try {
+      sessionStorage.removeItem(storage)
     } catch {}
     uploads.clear()
     talk(conversation, chief.id)

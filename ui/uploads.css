@@ -15,7 +15,7 @@
   padding: 6px 9px;
   border-radius: 11px;
   border: 1px solid var(--line);
-  background: #f7faf9;
+  background: var(--canvas);
   font-size: 13px;
 }
 .chat-file > svg,
@@ -62,7 +62,7 @@
 .chat-bottom form[data-drop] {
   border-color: var(--accent);
   outline: 2px dashed var(--accent);
-  background: #f0faf7;
+  background: var(--well);
 }
 .chat-drop {
   color: var(--accent);

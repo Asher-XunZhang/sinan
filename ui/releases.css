@@ -4,7 +4,7 @@
   min-width: 0;
 }
 .project-release[open] {
-  background: var(--soft, #f4f8f7);
+  background: var(--soft, var(--well));
   border-radius: 12px;
   padding: 12px;
 }
@@ -13,7 +13,7 @@
   align-items: center;
   gap: 7px;
   cursor: pointer;
-  color: var(--accent, #00796b);
+  color: var(--accent, var(--accent));
   font-weight: 600;
 }
 .project-release > summary span {
@@ -45,4 +45,41 @@
 .project-release .group {
   margin-top: 10px;
   flex-wrap: wrap;
+}
+
+.number-rule {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.number-rule .between {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.number-rule small {
+  display: block;
+  line-height: 1.55;
+  margin-top: 5px;
+}
+.number-rule select {
+  font: inherit;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 9px;
+  border-radius: 8px;
+  width: 100%;
+}
+.number-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.number-rule output {
+  color: var(--accent);
+  font-weight: 600;
+}
+.number-rule button:disabled {
+  opacity: 0.6;
 }

@@ -28,15 +28,15 @@
   cursor: pointer;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--paper);
   font-size: 14px;
   line-height: 1.5;
   font-weight: 550;
 }
 .role-options label:has(:checked) {
-  background: #effaf7;
-  border-color: #98d1c3;
-  color: #086b5e;
+  background: var(--well);
+  border-color: light-dark(#98d1c3, #465667);
+  color: var(--accent);
 }
 .role-options label:focus-within {
   outline: 2px solid var(--accent);
@@ -47,7 +47,7 @@
   font-size: 12px;
   margin-top: 3px;
   line-height: 1.5;
-  color: #576d7e;
+  color: var(--fg);
   font-weight: 400;
 }
 .role-options input[type='checkbox'] {

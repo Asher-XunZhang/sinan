@@ -1,4 +1,4 @@
-.modal:has(.prefs) {
+.modal[data-size='settings'] {
   width: 820px;
 }
 .prefs {
@@ -24,7 +24,7 @@
   white-space: nowrap;
 }
 .pref-tabs button[aria-pressed='true'] {
-  background: #e2f4ef;
+  background: var(--line);
   color: var(--accent);
   font-weight: 600;
 }
@@ -44,7 +44,7 @@
 .pref-detail p,
 .ask-panel p {
   line-height: 1.65;
-  color: #526575;
+  color: var(--fg);
   margin: 8px 0 16px;
 }
 .pref-line {
@@ -119,7 +119,7 @@
 }
 .ask-trigger {
   position: relative;
-  color: #9c5a00;
+  color: light-dark(#9c5a00, #ffc47c);
 }
 .ask-trigger sup {
   position: absolute;
@@ -153,7 +153,7 @@
   font-size: 13px;
   white-space: pre-wrap;
   padding: 14px;
-  background: #f3f6f7;
+  background: var(--well);
   user-select: text;
   max-height: 38dvh;
   overflow: auto;
@@ -173,7 +173,7 @@
 .ask-option[aria-pressed='true'] {
   border-color: var(--accent);
   color: var(--accent);
-  background: #eff9f7;
+  background: var(--well);
 }
 
 .project-access {
@@ -203,7 +203,7 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: white;
+  background: var(--paper);
   box-shadow: 0 1px 3px #20394733;
 }
 .pref-line [role='switch']:checked {
@@ -279,7 +279,7 @@
 }
 .question-groups button:hover,
 .question-resume {
-  background: #eff9f7;
+  background: var(--well);
   color: var(--accent);
 }
 .question-resume {
@@ -348,7 +348,7 @@
   border-top: 1px solid var(--line);
 }
 .agent-list section button:hover {
-  background: #eff9f6;
+  background: var(--well);
 }
 .agent-list section button > svg {
   color: var(--muted);
@@ -360,7 +360,7 @@
   height: 36px;
   flex: none;
   border-radius: 10px;
-  background: #e2f4ef;
+  background: var(--line);
   color: var(--accent);
   font-weight: 650;
 }

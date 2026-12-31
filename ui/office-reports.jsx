@@ -42,7 +42,7 @@ function preview(j, e, o) {
 }
 
 // Rank conversation groups, never mutate their chronological execution history.
-function reports(groups, o, events, query) {
+export function reports(groups, o, events, query) {
   const decisions = new Map()
   for (const e of events) if (!decisions.has(e.job)) decisions.set(e.job, e)
   const rows = new Map()

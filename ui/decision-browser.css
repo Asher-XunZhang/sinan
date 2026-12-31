@@ -35,7 +35,7 @@
   flex-direction: row;
   flex: 1;
   min-width: 200px;
-  background: white;
+  background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 10px;
   color: var(--muted);
@@ -62,9 +62,9 @@
   flex-basis: 123px;
 }
 .dec-todo.btn {
-  color: #9b5505;
-  background: #fff6e6;
-  border-color: #f2dbb7;
+  color: light-dark(#9b5505, #ffc47c);
+  background: light-dark(#fff6e6, #40311a);
+  border-color: light-dark(#f2dbb7, #465667);
 }
 .dec-todo[aria-pressed='true'] {
   border-color: currentColor;
@@ -95,7 +95,7 @@
 .dec-cats button[aria-pressed='true'],
 .dec-row[aria-pressed='true'] {
   color: var(--accent);
-  background: #e2f4ef;
+  background: var(--line);
   font-weight: 600;
 }
 .dec-grid {
@@ -108,14 +108,14 @@
   border: 1px solid var(--line);
   border-radius: 14px;
   overflow: hidden;
-  background: white;
+  background: var(--paper);
 }
 .dec-row {
   border-radius: 0;
   border: 0;
   border-bottom: 1px solid var(--line);
   width: 100%;
-  background: white;
+  background: var(--paper);
   text-align: left;
   justify-content: space-between;
   color: var(--fg);
@@ -126,7 +126,7 @@
 .dec-row:hover,
 .dec-cats button:hover,
 .dec-pager button:enabled:hover {
-  background: #eef6f5;
+  background: var(--well);
 }
 .dec-row:focus-visible {
   outline-offset: -3px;
@@ -150,19 +150,19 @@
   font-weight: 500;
   flex-shrink: 0;
   font-size: 12px;
-  color: #556c7c;
-  background: #f2f5f8;
+  color: var(--fg);
+  background: var(--well);
   padding: 4px 7px;
   border-radius: 6px;
 }
 .dec-row [data-state='已生效'] {
-  background: #d6f2e9;
-  color: #036f5e;
+  background: var(--tint);
+  color: var(--accent);
 }
 .dec-row [data-state='待采纳'],
 .dec-row [data-state='等待生效'] {
-  background: #fff1d9;
-  color: #935203;
+  background: light-dark(#fff1d9, #40311a);
+  color: light-dark(#935203, #ffc47c);
 }
 .dec-trail {
   padding: 0 12px;

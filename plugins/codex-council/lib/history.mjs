@@ -209,6 +209,13 @@ export function historyAccess(store, org, study, read = readHistory) {
   const references = new Map()
   let directory = []
   const excerpts = new Map()
+  // Persist only identifiers for evidence actually returned. A directory
+  // preview on its own is not a source for revising a role's methodology.
+  const studyEvidence = new Map()
+  function cite(key, row) {
+    if (study && row.turn && initial.has(row.thread))
+      studyEvidence.set(key, { thread: row.thread, turn: row.turn })
+  }
   const expanded = new Set()
   let chars = 0,
     pages = 0
@@ -217,11 +224,14 @@ export function historyAccess(store, org, study, read = readHistory) {
   const allowed = () => sources().filter((t) => initial.has(t.id))
   return {
     references,
+    studyEvidence,
     attach(records) {
       if (!study) return
       directory = records.catalog || []
-      for (const x of records)
+      for (const x of records) {
+        cite(x.key, x)
         excerpts.set(x.key, { thread: x.thread, turn: x.turn, title: x.title, at: x.at })
+      }
     },
     stats: () => ({ expanded: expanded.size, pages, chars }),
     tool: {
@@ -285,6 +295,7 @@ export function historyAccess(store, org, study, read = readHistory) {
               allowed().some((t) => t.id === row.thread),
             '该轮已不可用。',
           )
+          cite(key, row)
           expanded.add(JSON.stringify([row.thread, row.turn]))
           pages++
           chars += row.text.length
@@ -297,6 +308,7 @@ export function historyAccess(store, org, study, read = readHistory) {
           .map((r) => {
             // Query-local T1 must not resolve to the first initial review excerpt.
             const key = 'R' + (references.size + 1)
+            cite(key, r)
             references.set(key, { thread: r.thread, turn: r.turn, title: r.title, at: r.at })
             return { ...r, key }
           })

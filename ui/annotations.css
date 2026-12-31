@@ -1,6 +1,6 @@
 ::highlight(sinan-note) {
-  background: #a6d3ff;
-  color: #162f45;
+  background: light-dark(#a6d3ff, #1a3550);
+  color: light-dark(#162f45, #9ac9ff);
 }
 .note-pin {
   position: fixed;
@@ -21,7 +21,7 @@
   z-index: 19;
   margin: 0;
   border: 1px solid var(--line);
-  background: white;
+  background: var(--paper);
   color: var(--ink);
   box-shadow:
     0 6px 24px #17324d19,
@@ -97,7 +97,7 @@
   align-items: center;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: white;
+  background: var(--paper);
   padding: 2px;
   align-self: flex-start;
 }

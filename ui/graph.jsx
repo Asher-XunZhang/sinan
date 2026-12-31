@@ -130,6 +130,7 @@ function Branch({ id, sourceX: x, sourceY: y, targetX: tx, targetY: ty, style, d
 const edgeTypes = { branch: Branch, relation: RelationEdge }
 const fitOptions = { padding: '3.5%', maxZoom: 1.13 }
 export default function Graph({
+  scheme,
   o,
   jobs,
   pendingRequests,
@@ -724,7 +725,7 @@ export default function Graph({
               search('')
               if (innerWidth <= 820) inspect(false)
             }}
-            colorMode="light"
+            forceColorMode={scheme}
           ></ReactFlow>
         </div>
         <div className="foot between">

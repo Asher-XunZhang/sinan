@@ -50,8 +50,8 @@
 }
 .org-batch .remove-one,
 .org-row button.remove-one:hover {
-  color: #aa3b31;
-  background: #fff2ef;
+  color: light-dark(#aa3b31, #ffa79b);
+  background: var(--canvas);
 }
 .batch {
   display: grid;
@@ -71,7 +71,7 @@
   overflow-wrap: anywhere;
 }
 .batch-list label:has(input:checked) {
-  background: #edf9f6;
+  background: var(--well);
 }
 .batch-list label + label {
   border-top: 1px solid var(--line);

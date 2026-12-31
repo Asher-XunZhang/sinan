@@ -592,7 +592,7 @@ export function Settings(props) {
           : '设置已保存',
     )
   return (
-    <Modal name="司南设置" close={props.close}>
+    <Modal size="settings" name="司南设置" close={props.close}>
       <div className="prefs">
         <div className="pref-tabs">
           {tabs.map(([label, Icon], i) => (

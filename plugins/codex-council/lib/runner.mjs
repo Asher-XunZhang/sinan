@@ -2038,7 +2038,7 @@ export function scheduler(
         }
         if (personalReview && result.methodology?.text) {
           const sources =
-            studySources ??
+            (studySources && new Map(access.studyEvidence)) ??
             new Map(
               j.steps.flatMap((x, i) =>
                 x.actor === role.id && !x.prevention ? [[String(i + 1), { step: i + 1 }]] : [],

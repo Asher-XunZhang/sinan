@@ -65,6 +65,7 @@ export async function seek(o, actor, kind, subject, run, progress, signal, userT
       decision = output.decision
       reason = output.reason.trim().slice(0, 320)
       reading = {
+        agent: manager.agent || 'codex',
         tokens: output.tokens,
         usage: output.usage,
         threadId: output.threadId,

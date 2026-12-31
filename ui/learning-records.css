@@ -25,7 +25,7 @@
 }
 .learning-summary td > button:hover,
 .learning-summary td > button[aria-expanded='true'] {
-  background: #def2ee;
+  background: var(--tint);
 }
 .learning-summary tbody td.sample-detail {
   padding: 0;
@@ -35,7 +35,7 @@
 }
 .sample-list {
   border-radius: 8px;
-  background: #f5f9f9;
+  background: var(--canvas);
   max-height: min(48vh, 390px);
   overflow: auto;
   overscroll-behavior: contain;

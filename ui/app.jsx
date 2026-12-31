@@ -1,3 +1,4 @@
+import { protectActivations } from './activation.mjs'
 import { ProjectRelease } from './releases'
 import { TopicHistory } from './topics'
 import { Trial } from './trial'
@@ -63,8 +64,14 @@ import { Forms } from './forms'
 import { Face, phases, statuses, fmt, level, IconBtn, modeName } from './common'
 import { Streams, LiveSteps } from './streams'
 import { syncTurnClock } from './process.mjs'
+import { useAppearance } from './appearance'
+import { Home } from './home'
+import { UsageEntry, UsageView, UsageSummary } from './usage-window'
+import { House, ChartNoAxesColumn } from 'lucide-react'
 import './style.css'
+import './appearance.css'
 const tabs = [
+  ['home', '首页', House],
   ['graph', '组织架构', Network],
   ['office', 'CEO 办公室', BriefcaseBusiness],
   ['chat', '角色对话', MessagesSquare],
@@ -812,6 +819,15 @@ function Pages({
   )
 }
 function App() {
+  const inflight = useRef(new Set())
+  const appearance = useAppearance()
+  const [usage, overlay] = useState('')
+  const [, tick] = useState(0)
+  const refreshBudget = () => tick((v) => v + 1)
+  useEffect(() => {
+    const timer = setInterval(refreshBudget, 60000)
+    return () => clearInterval(timer)
+  }, [])
   const [mode, setMode] = useState('main')
   const [edge, setEdge] = useState(null)
   const [focusDecision, setDecision] = useState(null)
@@ -823,7 +839,7 @@ function App() {
   const [state, set] = useState(null),
     [tab, setTab] = useState(() => {
       const requested = new URLSearchParams(window.location.search).get('tab')
-      return tabs.some(([key]) => key === requested) ? requested : desktop ? 'chat' : 'graph'
+      return tabs.some(([key]) => key === requested) ? requested : window.sinanRequest ? 'graph' : 'home'
     }),
     [orgId, pick] = useState(() => {
       try {
@@ -838,6 +854,7 @@ function App() {
     [online, connected] = useState(null)
   const [taskLink, setTaskLink] = useState(null)
   function nav(page, job = null) {
+    overlay('')
     setTaskLink(page === 'office' ? job : null)
     setTab(page)
   }
@@ -854,7 +871,7 @@ function App() {
   const latest = useRef()
   const reading = useRef()
   const page = useRef()
-  page.current = { tab, orgId, dialog }
+  page.current = { tab, orgId, dialog, mode }
   const operations = useOperations({ accept, latest, load, notify, drafts })
   function accept(s, tag) {
     if (
@@ -907,8 +924,14 @@ function App() {
   }
   useEffect(() => {
     load()
-    const interval = setInterval(load, tab === 'chat' || tab === 'office' ? 900 : 3600)
+    const interval = setInterval(load, ['chat', 'office', 'home', 'usage'].includes(tab) ? 900 : 3600)
     function keys(e) {
+      if (document.querySelector('dialog[open],.shade') && e.key !== 'Escape') return
+      const digit = e.code?.match(/^Digit([1-6])$/)?.[1] || e.key
+      if ((e.metaKey || e.ctrlKey) && e.altKey && /^[1-6]$/.test(digit) && page.current.mode === 'main') {
+        e.preventDefault()
+        nav(tabs[Number(digit) - 1][0])
+      }
       if (e.key === 'Escape') {
         modal(null)
         expand(false)
@@ -1011,6 +1034,17 @@ function App() {
     modal({ type, data, org: o.id, rev: o.rev })
   }
   async function act(action, msg, active = () => true) {
+    const key = JSON.stringify([dialog?.org ?? o.id, action])
+    const pending = inflight.current
+    if (pending.has(key)) return false
+    pending.add(key)
+    try {
+      return await submitAction(action, msg, active)
+    } finally {
+      pending.delete(key)
+    }
+  }
+  async function submitAction(action, msg, active) {
     const body = { org: dialog?.org ?? o.id, rev: dialog?.rev ?? o.rev, ...action }
     const visible = () =>
       page.current.tab === tab && page.current.orgId === orgId && page.current.dialog === dialog && active()
@@ -1079,6 +1113,10 @@ function App() {
     focusChat({ org: o.id, job, actor, instanceId })
     nav('chat')
   }
+  const usageProps = { jobs, o, projects, nav, refresh: refreshBudget }
+  const detail = () => (appearance.t.usagePage ? nav('usage') : overlay('detail'))
+  const entries =
+    appearance.t.usagePage || tab === 'usage' ? [...tabs, ['usage', '用量与预算', ChartNoAxesColumn]] : tabs
   const props = {
     pendingRequests: inbox.groups.flatMap((g) => g.items),
     network: state.settings?.network,
@@ -1098,11 +1136,22 @@ function App() {
     <AgentCatalog.Provider value={state.agents}>
       <div
         className="shell"
+        data-nav={mode === 'main' ? appearance.t.nav : undefined}
         data-mac={desktop?.mac || undefined}
         data-desktop={desktop ? mode : undefined}
         onClick={() => expand(false)}
       >
         <Operations.Provider value={operations}>
+          {appearance.editor}
+          {usage && (
+            <UsageView
+              key={o.id + usage}
+              {...usageProps}
+              mode={usage}
+              detail={detail}
+              close={() => overlay('')}
+            />
+          )}
           <header>
             <div className="left">
               <img src={window.sinanLogo || '/compass.svg'} alt="" />
@@ -1154,11 +1203,20 @@ function App() {
               </div>
             </div>
             <nav>
-              {tabs.map(([key, t, Icon]) => (
+              {entries.map(([key, t, Icon]) => (
                 <button
                   key={key}
                   className={tab === key ? 'on' : ''}
                   aria-label={t}
+                  title={
+                    key === 'usage'
+                      ? t
+                      : t +
+                        '  ·  ' +
+                        (desktop?.mac ? '⌘⌥' : 'Ctrl+Alt+') +
+                        (tabs.findIndex((x) => x[0] === key) + 1)
+                  }
+                  aria-current={tab === key ? 'page' : undefined}
                   aria-description={key === 'office' && count ? count + ' 项待决策' : undefined}
                   onClick={() => {
                     if (key === 'chat' && tab !== key) focusChat(null)
@@ -1166,7 +1224,7 @@ function App() {
                   }}
                 >
                   <Icon />
-                  {t}
+                  <span className="nav-name">{t}</span>
                   {key === 'office' && <DecisionCount count={count} />}
                   {key === 'events' &&
                     events.some((e) => e.proposal === 'pending' && e.revision === o.rev) && <b />}
@@ -1189,6 +1247,8 @@ function App() {
                   office={tab === 'office'}
                 />
               )}
+              <UsageEntry {...usageProps} show={() => (appearance.t.quick ? overlay('peek') : detail())} />
+              {appearance.button}
               <DesktopTools {...{ o, rows, count, online }} />
               <IconBtn title="司南设置" onClick={() => open('settings')}>
                 <Settings />
@@ -1220,8 +1280,19 @@ function App() {
             }
           >
             <Briefs org={o.id} key={o.id}>
-              {tab === 'graph' ? (
-                <Graph key={o.id} {...props} />
+              {tab === 'usage' ? (
+                <UsageView mode="page" {...usageProps} key={o.id} />
+              ) : tab === 'home' ? (
+                <Home
+                  key={o.id}
+                  summary={appearance.t.summary && <UsageSummary {...usageProps} detail={detail} />}
+                  {...props}
+                  theme={appearance.t}
+                  {...{ count, officeDrafts, inbox }}
+                  sendKey={state.settings?.sendKey}
+                />
+              ) : tab === 'graph' ? (
+                <Graph scheme={appearance.scheme} key={o.id} {...props} />
               ) : tab === 'chat' ? (
                 <Dialogue
                   models={state.models}
@@ -1285,4 +1356,5 @@ function App() {
     </AgentCatalog.Provider>
   )
 }
+protectActivations(document)
 createRoot(document.getElementById('root')).render(desktop?.panel ? <TrayPanel /> : <App />)

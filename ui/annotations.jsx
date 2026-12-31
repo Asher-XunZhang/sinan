@@ -249,11 +249,7 @@ function Editor({ note, index, original, feed, update, remove, close }) {
   }, [note.id])
   useLayoutEffect(() => {
     const editor = input.current
-    editor.style.height = '0px'
-    editor.style.width = 'min(254px,calc(100vw - 90px))'
-    const multiline = editor.scrollHeight > 26
-    editor.style.width = ''
-    editor.style.height = editor.scrollHeight + 'px'
+    const multiline = editor.value.includes('\n') || editor.scrollHeight > editor.clientHeight
     grow(multiline || !!original || missing)
   }, [note.annotation, expanded, missing])
   function cancel() {
