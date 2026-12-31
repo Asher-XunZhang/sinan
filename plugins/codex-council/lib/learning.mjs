@@ -1,6 +1,6 @@
 // Both the dashboard and the next dispatch use the same completed work sample.
 // Only counts leave a project. No prompts, role feedback or deliverables here.
-export function learningWindows(jobs, org, project) {
+export function learningGroups(jobs, org, project) {
   const recent = jobs
     .filter(
       (j) =>
@@ -13,26 +13,51 @@ export function learningWindows(jobs, org, project) {
     .sort((a, b) => b.ended - a.ended)
     .slice(0, 12)
   const size = Math.min(6, Math.floor(recent.length / 2) || 1)
-  function summarize(items) {
-    if (!items.length) return null
-    const total = (key) => items.reduce((n, j) => n + (j.learning[key] || 0), 0)
-    const count = (key) => items.filter((j) => j.learning[key] > 0).length
-    const metered = items.filter((j) => Number.isSafeInteger(j.learning.tokens) && j.learning.tokens > 0)
-    return {
-      tasks: items.length,
-      firstPass: items.filter(
-        (j) =>
-          j.status === 'done' &&
-          !j.learning.rework &&
+  return [recent.slice(0, size), recent.slice(size, 2 * size)]
+}
+
+// Keep the table and its drill-down on identical membership rules. Return
+// only numbers to guidance(), never the underlying tasks or skill names.
+export function contribution(j, key) {
+  const l = j.learning
+  switch (key) {
+    case 'done':
+      return Number(j.status === 'done')
+    case 'firstPass':
+      return Number(
+        j.status === 'done' &&
+          !l.rework &&
           j.steps.some((x) => x.phase === 'work' && x.status === 'done') &&
           !j.steps.some((x) => x.phase === 'work' && x.attempt > 1),
-      ).length,
+      )
+    case 'metered':
+      return Number(Number.isSafeInteger(l.tokens) && l.tokens > 0)
+    case 'reuse':
+      return Number((l.passed || 0) + (l.unconfirmed || 0) + (l.failed || 0) > 0)
+    case 'external':
+    case 'rework':
+      return Number(l[key] > 0)
+    default:
+      return l[key] || 0
+  }
+}
+export function learningWindows(jobs, org, project) {
+  const groups = learningGroups(jobs, org, project)
+  function summarize(items) {
+    if (!items.length) return null
+    const total = (key) => items.reduce((n, j) => n + contribution(j, key), 0)
+    const metered = items.filter((j) => contribution(j, 'metered'))
+    return {
+      tasks: items.length,
+      firstPass: total('firstPass'),
       metered: metered.length,
-      meanTokens: metered.length ? Math.round(total('tokens') / metered.length) : null,
-      done: items.filter((j) => j.status === 'done').length,
-      rework: count('rework'),
-      external: count('external'),
-      reuse: items.filter((j) => j.learning.passed + j.learning.unconfirmed + j.learning.failed > 0).length,
+      meanTokens: metered.length
+        ? Math.round(metered.reduce((n, j) => n + j.learning.tokens, 0) / metered.length)
+        : null,
+      done: total('done'),
+      rework: total('rework'),
+      external: total('external'),
+      reuse: total('reuse'),
       local: total('local'),
       candidates: total('candidates'),
       promoted: total('promoted'),
@@ -42,7 +67,7 @@ export function learningWindows(jobs, org, project) {
       reverted: total('reverted'),
     }
   }
-  return { current: summarize(recent.slice(0, size)), previous: summarize(recent.slice(size, 2 * size)) }
+  return { current: summarize(groups[0]), previous: summarize(groups[1]) }
 }
 export function guidance(jobs, org, project) {
   const { current, previous } = learningWindows(jobs, org, project)

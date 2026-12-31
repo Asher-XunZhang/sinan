@@ -1,0 +1,89 @@
+.learning-summary td > button,
+.learning-summary td > span {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: 1.5;
+  padding: 3px 18px 3px 6px;
+  position: relative;
+  font-variant-numeric: tabular-nums;
+}
+.learning-summary td > button {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.learning-summary td > button svg {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.learning-summary td > button[aria-expanded='true'] svg {
+  transform: translateY(-50%) rotate(180deg);
+}
+.learning-summary td > button:hover,
+.learning-summary td > button[aria-expanded='true'] {
+  background: #def2ee;
+}
+.learning-summary tbody td.sample-detail {
+  padding: 0;
+  text-align: left;
+  color: var(--fg);
+  font-weight: 400;
+}
+.sample-list {
+  border-radius: 8px;
+  background: #f5f9f9;
+  max-height: min(48vh, 390px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+}
+.sample-task {
+  border-top: 1px solid var(--line);
+  margin-top: 7px;
+  padding: 9px 0;
+}
+.sample-list > div:first-child,
+.sample-task > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+}
+.sample-list button {
+  white-space: nowrap;
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-size: 12px;
+}
+.sample-task summary {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.sample-task p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+}
+@media (max-width: 560px) {
+  .learning-summary {
+    padding: 12px;
+  }
+  .learning-summary table {
+    font-size: 12px;
+  }
+  .learning-summary td > span {
+    padding: 0;
+  }
+  .sample-list {
+    padding: 8px;
+  }
+}

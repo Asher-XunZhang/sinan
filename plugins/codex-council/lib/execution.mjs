@@ -1,3 +1,4 @@
+import { topicContext } from './topics.mjs'
 import { deliveryRefs } from './delivery-records.mjs'
 import { checkpointIssue } from './checkpoints.mjs'
 import { acceptanceIssues, correctionKey, normalized, recoveryEvidence } from './rework.mjs'
@@ -29,7 +30,12 @@ export async function execute(store, id, stage, broker, signal) {
   if (j.harness?.error) throw Error(j.harness.error)
   const original = stage
   stage = (role, phase, text, ...args) =>
-    original(role, phase, guideText(j.promptGuides, j.project, role.id, phase) + text, ...args)
+    original(
+      role,
+      phase,
+      topicContext(j) + guideText(j.promptGuides, j.project, role.id, phase) + text,
+      ...args,
+    )
   const style = renderSections(j.promptPlan)
   const report =
     style.summary + '控制在 1000 字以内。无法完成或有待修复问题时 status=blocked，其余为 done。'

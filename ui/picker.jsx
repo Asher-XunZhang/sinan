@@ -16,6 +16,7 @@ export function Picker({
   required,
   wide = false,
   observeItem,
+  container,
   placeholder = '请选择',
 }) {
   const items = options.map(([id, title, detail]) => ({ value: String(id), label: title, detail }))
@@ -43,7 +44,7 @@ export function Picker({
         <span>{summary}</span>
         <ChevronDown aria-hidden="true" />
       </Select.Trigger>
-      <Select.Portal>
+      <Select.Portal container={container}>
         <Select.Positioner
           className="picker-layer"
           sideOffset={5}

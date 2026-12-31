@@ -1,0 +1,48 @@
+.project-release {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.project-release[open] {
+  background: var(--soft, #f4f8f7);
+  border-radius: 12px;
+  padding: 12px;
+}
+.project-release > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--accent, #00796b);
+  font-weight: 600;
+}
+.project-release > summary span {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 12px;
+}
+.project-release summary:after {
+  content: '›';
+  font-size: 18px;
+}
+.project-release[open] > summary:after {
+  transform: rotate(90deg);
+}
+.project-release form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+.project-release :is(input, textarea, label, .picker) {
+  min-width: 0;
+  max-width: 100%;
+}
+.project-release label:not(.check) {
+  display: grid;
+  gap: 5px;
+}
+.project-release .group {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}

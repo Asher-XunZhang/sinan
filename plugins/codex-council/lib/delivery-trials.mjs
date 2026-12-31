@@ -1,6 +1,7 @@
 // Trials choose among existing paths; they never create project membership or grant access.
 import { scheduleEvidence } from './schedule-evidence.mjs'
 import { reportSeconds, waitEvidence } from './timeline.mjs'
+import { topicStats, topicSummary } from './topics.mjs'
 import { taskUsage } from './task-usage.mjs'
 import { evaluateTrial } from './trial-evaluation.mjs'
 import { projectHarness } from './project-harness.mjs'
@@ -54,9 +55,11 @@ export function currentTrial(o, p) {
     !['testing', 'adopted'].includes(t.state) ||
     (t.state === 'testing' && t.used >= t.limit) ||
     t.scope !== fingerprint(o, p) ||
-    (t.mode === 'direct'
-      ? !o.roles.some((r) => r.id === t.lead && r.parent && r.id !== p.review)
-      : !teamCandidates(o, p, t.lead).length)
+    (t.mode === 'topic'
+      ? !p.topics?.raters.includes(t.lead) || !o.roles.some((r) => r.id === t.lead && r.voter && r.parent)
+      : t.mode === 'direct'
+        ? !o.roles.some((r) => r.id === t.lead && r.parent && r.id !== p.review)
+        : !teamCandidates(o, p, t.lead).length)
   )
     return
   return t
@@ -134,6 +137,7 @@ export function metrics(j, jobs = []) {
       0,
     ),
     feedback: j.routingFeedback?.kind,
+    ...(j.topicDecision?.selected && { impact: topicStats(j) }),
     review: j.review,
     write: j.write,
   }
@@ -176,11 +180,12 @@ export function schedulingReview(s, o, jobs) {
       结果: j.status,
       调度: dispatched,
       待验证分工建议: j.divisionIdea,
+      选题与回访: topicSummary(j),
       最终接管: j.steps.filter((x) => x.takeover).map((x) => [x.actor, x.status, x.confirmed]),
       协调整改: j.steps.filter((x) => x.recovery).map((x) => [x.branch, x.recovery, x.retry]),
       基线配置: j.trialContext,
       变更岗位: j.addedRoles,
-      试验: j.deliveryTrial?.id,
+      试验: (j.topicTrial || j.deliveryTrial)?.id,
       实施: contributors,
       复核: reviewers,
       兼任调度与复核: dispatched.filter((x) => reviewers.includes(x)),
@@ -229,7 +234,7 @@ export function observations(s, o, t) {
   return {
     baseline: baseline.map((j) => metrics(j, s.jobs)),
     results: jobs
-      .filter((j) => j.deliveryTrial?.id === t.id)
+      .filter((j) => (j.topicTrial || j.deliveryTrial)?.id === t.id)
       .map((j) => ({
         ...metrics(j, s.jobs),
         matches: trialMatches(baseline, j).map((b) => b.id),
@@ -258,6 +263,7 @@ export function stopReason(results) {
         !r.verified ||
         r.reviewGaps ||
         r.missed ||
+        r.impact?.state === 'regressed' ||
         ['miss', 'route', 'duplicate', 'mistaken', 'unnecessary'].includes(r.feedback),
     )
   )
@@ -312,6 +318,7 @@ export function checkTrialCommit(s, o, trial) {
   if (trial.state === 'stopped' && current?.id === trial.id) trial.used = current.used
 }
 export const trialGuide =
+  '仅在项目已启用自主选题、有同类基线且不同首选显著影响用户时才可提出 mode=topic，lead 限基线中独立提出不同首选的现有决策岗。限该类别分歧时试行选题权，guide 留空，signers 为空，不改变交付权；区分已交付、已发布和观察到用户收益，无后续证据不得推广。' +
   '先评估调度复盘的待验证建议与相反证据。比较责任分离、合并、授权与维持现状，授权不足时只在审议范围内单独提出有边界的项目授权变化。优先选择一个可推翻、可撤回的替代方案，记录可比基线和退出条件，无可靠依据时保留现状。先核对强制条件、独立验收、漏检和返工。首次通过不能证明没有缺陷。质量相当时优先缩短用户等待、减少纠偏，再看每次合格交付的总成本。尊重项目预算和时限，按同类任务的整体表现判断，不要求每轮更省。' +
   'evaluation 按用例比较原分工和本次分工的首次通过数、每次交付平均 Token 和秒数。gain 仅表示样本改善，tradeoff 有得有失，须结合既定标准解释取舍。suspended 表示已暂停套用，请复查或停止。' +
   '只用 matches 里对应的原分工比较收益。文字相似只能参考经验，目标不同且未绑定同一验收用例、临时追加工作或配置改变时不计成绩。' +
@@ -354,14 +361,14 @@ export function prepareTrial(s, o, plan, roles, links, ids, changes) {
   )
   requireValue(scope === fingerprint(o, p), '请先单独调整组织或授权并核实生效，再试验分工。')
   const mode = a.mode ?? 'team'
-  requireValue(['team', 'direct'].includes(mode), '试验模式无效。')
+  requireValue(['team', 'direct', 'topic'].includes(mode), '试验模式无效。')
   const lead = ids.get(a.lead),
     guide = a.guide ? ids.get(a.guide) : null,
     signers = a.signers?.map((x) => ids.get(x)) || []
   const person = (id) => roles.some((r) => r.id === id && r.parent) && id !== p.review
   requireValue(
     person(lead) &&
-      (mode === 'direct' || teamCandidates({ ...o, roles, links }, p, lead).length) &&
+      (mode !== 'team' || teamCandidates({ ...o, roles, links }, p, lead).length) &&
       (!a.guide || (person(guide) && guide !== lead)) &&
       signers.length <= 4 &&
       signers.every((id) => person(id) && id !== lead) &&
@@ -385,12 +392,56 @@ export function prepareTrial(s, o, plan, roles, links, ids, changes) {
       ),
     '试验基线不属于当前项目或执行范围。',
   )
+  let category
+  if (mode === 'topic') {
+    requireValue(
+      p.topics &&
+        lead !== p.topics.decider &&
+        p.topics.raters.includes(lead) &&
+        roles.some((r) => r.id === lead && r.voter) &&
+        !guide &&
+        !signers.length &&
+        baseline.length,
+      '试行选题需要已有的独立排序人和可比基线，不能同时变更交付分工。',
+    )
+    for (const id of baseline) {
+      const b = s.jobs.find((x) => x.id === id)
+      const d = b.topicDecision
+      const primary = d?.ratings.find((x) => x.actor === p.topics.decider)
+      const other = d?.ratings.find((x) => x.actor === lead)
+      category ??= d?.selected?.category
+      requireValue(
+        category &&
+          b.status === 'done' &&
+          stableScope(b) &&
+          d?.material &&
+          d.decider === p.topics.decider &&
+          d.selected?.category === category &&
+          d.candidates.every((x) => x.category === category) &&
+          primary &&
+          other &&
+          primary.order[0] !== other.order[0] &&
+          b.cooperation?.verified &&
+          !b.topicTrial &&
+          !b.deliveryTrial,
+        '基线缺少同类任务中影响用户的真实选题分歧。',
+      )
+    }
+  } else if (p.topics)
+    requireValue(
+      baseline.length && (!p.topics.lead || p.topics.lead === lead),
+      '自主选题需提供分工基线并遵守项目指定的交付负责人。',
+    )
   changes.push(
     '试行项目分工 · ' +
       p.name +
       ' · ' +
       roles.find((r) => r.id === lead).title +
-      (mode === 'direct' ? '单实例交付 · ' : '调度 · ') +
+      (mode === 'topic'
+        ? '试行选题 · ' + category + ' · '
+        : mode === 'direct'
+          ? '单实例交付 · '
+          : '调度 · ') +
       a.limit +
       ' 次',
   )
@@ -399,6 +450,7 @@ export function prepareTrial(s, o, plan, roles, links, ids, changes) {
     project: p.id,
     scope,
     mode,
+    ...(category && { category }),
     state: 'testing',
     used: 0,
     limit: a.limit,
@@ -414,7 +466,7 @@ export function prepareTrial(s, o, plan, roles, links, ids, changes) {
 // The same eligibility check applies to intake hints and actual dispatch.
 export function applicableTrial(s, o, p, job) {
   const t = currentTrial(o, p)
-  if (!t || !stableScope(job)) return
+  if (!t || t.mode === 'topic' || !stableScope(job)) return
   const { baseline: control, results } = observations(s, o, t)
   if (stopReason(results)) return
   if (t.state === 'adopted') {
@@ -431,7 +483,7 @@ export function applicableTrial(s, o, p, job) {
     j.trialContext = trialContext(j)
   }
   if (!stableScope(j)) return
-  if (!t.baseline.length) return j.goal === p.goal ? t : undefined
+  if (!t.baseline.length) return !j.topicPolicy && j.goal === p.goal ? t : undefined
   const baseline = s.jobs.filter((x) => t.baseline.includes(x.id) && eligible(o, p, x) && x.ended)
   if (trialMatches(baseline, j).length) return t
 }
@@ -466,4 +518,32 @@ export function startTrial(s, j) {
   }
   t.used++
   j.deliveryTrial = structuredClone(t)
+}
+
+// Reserve a different decision maker only for the disputed class approved
+// by the organization. The ordinary delivery assignment remains unchanged.
+export function reserveTopicTrial(s, j, category, ratings) {
+  const o = s.orgs.find((x) => x.id === j.org)
+  const p = s.projects.find((x) => x.id === j.project && x.org === j.org)
+  const t = currentTrial(o, p)
+  if (
+    t?.mode !== 'topic' ||
+    !category ||
+    t.category !== category ||
+    !stableScope(j) ||
+    j.topicTrial ||
+    j.deliveryTrial ||
+    !eligible(o, p, j)
+  )
+    return
+  const other = ratings.find((x) => x.actor === t.lead)
+  const first = ratings.find((x) => x.actor === p.topics.decider)
+  if (!other || !first || other.order[0] === first.order[0]) return
+  const { baseline, results } = observations(s, o, t)
+  if (stopReason(results) || (t.state === 'adopted' && evaluateTrial(t, baseline, results).block)) return
+  const control = s.jobs.filter((x) => t.baseline.includes(x.id) && eligible(o, p, x) && x.ended)
+  if (!trialMatches(control, { ...j, topicDecision: { selected: { category } } }).length) return
+  t.used++
+  j.topicTrial = structuredClone(t)
+  return t.lead
 }

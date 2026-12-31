@@ -236,7 +236,9 @@ test('old and new methods coexist until two follow-up tasks pass, then a regress
   assert.equal(book().methods.find((m) => m.id === revision).good, 0)
   assert.equal(run({ used: revision }).learning.promoted, 0)
   assert.equal(memory().methods.length, 2)
-  assert.equal(run({ used: revision }).learning.promoted, 1)
+  const accepted=run({used:revision})
+  assert.equal(accepted.learning.promoted,1)
+  assert.equal(accepted.learningRefs.find(x=>x.key==='promoted').method, revision)
   assert.deepEqual(
     memory().methods.map((m) => m.id),
     [revision],
@@ -244,7 +246,11 @@ test('old and new methods coexist until two follow-up tasks pass, then a regress
   const failure = { used: revision, review: 'blocked', status: 'blocked' }
   run(failure)
   assert.equal(memory('Q').methods.length, 0)
-  assert.equal(run(failure).learning.reverted, 1)
+  const restored=run(failure)
+  assert.equal(restored.learning.reverted, 1)
+  assert.equal(restored.learningRefs.find(x=>x.key==='reverted').method,old)
+  assert.equal(restored.learningRefs.find(x=>x.key==='reuse').grade,'failed')
+  assert.ok(!JSON.stringify(guidance(s.jobs,o.id,'P')).includes(revision))
   assert.deepEqual(
     memory().methods.map((m) => m.id),
     [old],

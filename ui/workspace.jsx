@@ -1,3 +1,4 @@
+import { repairLabel } from './common'
 import { stageLabel } from './task-facts'
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import {
@@ -50,6 +51,7 @@ function status(job, pending, prep) {
   if (!job) return '工作区'
   if (pending) return '待确认'
   if (prep) return prep.label
+  if (repairLabel(job)) return repairLabel(job)
   if (job.status === 'queued') return ['已排队', job.waitingReason].filter(Boolean).join(' · ')
   if (job.status === 'running' && job.outcome) return '复盘中'
   if (job.status === 'running' && job.live?.length === 1) {

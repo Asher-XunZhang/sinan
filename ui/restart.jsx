@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Play, X } from 'lucide-react'
 import { canRestart, restartChoices, unresolvedEffects } from '../plugins/codex-council/lib/resumption.mjs'
-import { usePending } from './operations'
+import { usePending, PendingNotice } from './operations'
 import { preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
 import { Face, phases, IconBtn } from './common'
 
@@ -11,6 +11,9 @@ function RestartDialog({ job, o, act, online, close, initial, recheck }) {
   const options = restartChoices(job, o)
   const [key, setKey] = useState(initial)
   const [busy, wait] = useState(false)
+  const [unconfirmed, warn] = useState(false)
+  const { pending: operations } = usePending()
+  const op = operations.find((x) => x.org === job.org && x.type === 'resumeWork' && x.id === job.id)
   const [verify, setVerify] = useState(false)
   const [note, edit] = useState('')
   const pending = unresolvedEffects(job)
@@ -25,18 +28,24 @@ function RestartDialog({ job, o, act, online, close, initial, recheck }) {
   const chosen = options.find((x) => x.key === key)
   const missing = chosen?.points.some((p) => !role(p.actor))
   const submit = async () => {
+    if (busy || op) return
     wait(true)
-    await act(
-      {
-        type: 'resumeWork',
-        id: job.id,
-        ...(!recheck && { restart: key }),
-        ...(verify && { verifiedAbsent: note }),
-      },
-      '已安排新一轮执行，可在原对话查看进度。',
-    )
-    wait(false)
-    close()
+    warn(false)
+    try {
+      const created = await act(
+        {
+          type: 'resumeWork',
+          id: job.id,
+          ...(!recheck && { restart: key }),
+          ...(verify && { verifiedAbsent: note }),
+        },
+        '已安排新一轮执行，可在原对话查看进度。',
+      )
+      if (created) close()
+      else warn(true)
+    } finally {
+      wait(false)
+    }
   }
   return (
     <dialog
@@ -147,13 +156,18 @@ function RestartDialog({ job, o, act, online, close, initial, recheck }) {
           ? '原岗位已移除，请改选「重新分工」或在项目页从头运行。'
           : '在原对话下新增一次执行，保留已有文件。只计算新增用量，按当前权限执行。'}
       </p>
+      {op ? (
+        <PendingNotice op={op} onSuccess={close} />
+      ) : (
+        unconfirmed && <p role="alert">未能确认续接，已保留填写的内容。请核对当前任务状态。</p>
+      )}
       <div className="actions">
         <button type="button" className="btn" onClick={close}>
           取消
         </button>
         <button
           className="btn primary"
-          disabled={!online || busy || missing || !chosen || (verify && note.trim().length < 2)}
+          disabled={!online || busy || !!op || missing || !chosen || (verify && note.trim().length < 2)}
           onClick={submit}
         >
           {busy
@@ -204,6 +218,7 @@ export function Restart({ job: current, jobs, o, act, online }) {
   if (
     !job ||
     job.kind !== 'work' ||
+    ['reserved', 'active'].includes(job.repair?.state) ||
     job.replacedBy ||
     job.prerequisite?.next ||
     preparationFor(jobs, job)?.waiting

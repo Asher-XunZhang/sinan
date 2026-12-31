@@ -1,3 +1,5 @@
+import { topicsUI } from './topics-ui.mjs'
+import { historyScope } from './history-scope.mjs'
 import { materialBrowser } from './material-browser.mjs'
 import { graphLayout } from './graph-layout.mjs'
 import { checkPreparation } from './preparation.mjs'
@@ -190,6 +192,16 @@ async function run() {
     await wait(380)
   }
   if (process.env.SINAN_DEMO) await (await import('./demo.mjs')).record(ctx, url, await state())
+  if (!process.argv.includes('--task-facts') && !process.argv.includes('--history-scope'))
+    await topicsUI(ctx, url, await state(), output)
+  if (!process.argv.includes('--task-facts') && !process.argv.includes('--history-scope'))
+    await (await import('./decisions-ui.mjs')).decisionsUI(ctx, url, await state(), output)
+  if (process.argv.includes('--topics')) {
+    await activity(ctx, url, await state())
+    return
+  }
+  if (!process.argv.includes('--task-facts')) await historyScope(ctx, url, await state(), output)
+  if (process.argv.includes('--history-scope')) return
   await taskFactsUI(ctx, url, await state(), projectPath)
   if (process.argv.includes('--task-facts')) return
   await graphLayout(ctx, url, await state(), output)
@@ -999,11 +1011,11 @@ async function run() {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   assert.equal(await scan.evaluate((el) => el.getAnimations().length), 0)
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await btn('查看全部').click()
-  const scope = page.getByRole('navigation', { name: '按项目查看会话' })
-  await scope.getByRole('button', { name: /第二项目.*2 组/ }).click()
+  await btn('历史检索').click()
+  const scope = page.getByRole('combobox', { name: '按项目查看会话' })
+  await choose(scope, { label: /第二项目.*2 组/ })
   assert.equal(await page.locator('.history-browser .history-result').count(), 2)
-  await scope.getByRole('button', { name: '全部项目' }).click()
+  await choose(scope, '')
   const auto = page.getByLabel(/显示自动会话/)
   assert.equal(await auto.isChecked(), false)
   await auto.check()
@@ -1606,15 +1618,15 @@ async function run() {
   await btn('保存规则').click()
   await page.getByText('交付附上原文链接。', { exact: true }).waitFor()
   await btn('关闭').click()
-  await btn('查看全部').click()
-  const library = page.getByRole('dialog', { name: '任务与对话' })
+  await btn('历史检索').click()
+  const library = page.getByRole('dialog', { name: '历史检索' })
   const find = library.getByRole('searchbox')
   const top = library.locator('.history-result').first()
   assert.equal(await top.getAttribute('data-id'), cid)
   await find.fill('数据来源')
   await top.locator('.history-open').click()
   await page.locator('.chat-feed [data-match=true]').waitFor()
-  await btn('查看全部').click()
+  await btn('历史检索').click()
   await find.fill('数据来源')
   await top.getByLabel('删除对话').click()
   await btn('取消').click()

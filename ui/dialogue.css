@@ -431,6 +431,14 @@
   font-size: 13px;
   flex: none;
 }
+.repair-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  background: var(--surface, #f1f8f6);
+  color: var(--muted);
+}
 .task-ended summary {
   cursor: pointer;
 }

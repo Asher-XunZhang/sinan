@@ -16,6 +16,21 @@ export function removeConversation(scope, a) {
 
 export function removeJob(s, o, job, a) {
   check(a.confirm === true, '请确认删除任务。')
+  check(
+    !s.projects.some(
+      (p) =>
+        p.release?.job === job.id &&
+        ['queued', 'sending', 'waiting', 'unknown', 'paused'].includes(p.release.state),
+    ),
+    '请先核对当前发布。',
+  )
+  check(
+    !s.jobs.some(
+      (j) =>
+        ['reserved', 'active'].includes(j.repair?.state) && (j.id === job.id || j.repair.child === job.id),
+    ),
+    '请等独立修复结束后再删除。',
+  )
   check(!preparationFor(s.jobs, job)?.waiting, '组织调整尚未结束，暂不能删除原任务。')
   check(['done', 'blocked', 'failed', 'canceled'].includes(job.status), '请等待任务结束或先终止任务。')
   check((job.dialogue?.at(-1)?.id || '') === a.last, '任务对话有变化，请重新核对。')

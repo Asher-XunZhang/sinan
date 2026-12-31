@@ -697,6 +697,11 @@ export function learn(s, j) {
   const o = s.orgs.find((x) => x.id === j.org)
   o.books ||= {}
   const project = j.project || '@organization'
+  // Store references at the time of scoring. Neither the current state of a
+  // method nor the last task that used it proves when a promotion happened.
+  const refs = (j.learningRefs = [])
+  const record = (key, actor, method, grade) =>
+    refs.push({ key, actor, method: method.id, version: method.version, phase: method.phase, grade })
   const tally = (j.learning = {
     candidates: 0,
     promoted: 0,
@@ -878,7 +883,14 @@ export function learn(s, j) {
               : eligible
                 ? 'passed'
                 : 'unconfirmed'
-        const score = scores.get(key) || { book, c: reused, grade: 'passed', portable: true, rows: [] }
+        const score = scores.get(key) || {
+          actor: r.id,
+          book,
+          c: reused,
+          grade: 'passed',
+          portable: true,
+          rows: [],
+        }
         // Count one result per method and job. A successful sibling cannot mask a rejected delivery.
         if (grade === 'failed' || score.grade === 'passed') score.grade = grade
         score.portable &&= !!review?.portable && !p.how
@@ -961,6 +973,7 @@ export function learn(s, j) {
           } else {
             book.methods.push(c)
             tally.candidates++
+            record('candidates', r.id, c)
           }
         } else if (!c.disabled && !c.replacedBy) {
           const extra = originOf(j, r, step)
@@ -980,7 +993,19 @@ export function learn(s, j) {
     book.history.unshift(row)
     book.history.length = Math.min(book.history.length, 40)
   }
-  for (const { c, book, grade, portable, rows, grant, content, proof, incomplete } of scores.values()) {
+  for (const {
+    actor,
+    c,
+    book,
+    grade,
+    portable,
+    rows,
+    grant,
+    content,
+    proof,
+    incomplete,
+  } of scores.values()) {
+    record('reuse', actor, c, grade)
     tally[grade]++
     for (const row of rows) row.grade = grade
     if (grant) {
@@ -1038,6 +1063,7 @@ export function learn(s, j) {
       if (previous && !previous.disabled && previous.good > 0 && c.trialPasses < 2) continue
       c.candidate = false
       tally.promoted++
+      record('promoted', actor, c)
       if (previous && !previous.replacedBy) previous.replacedBy = c.id
     }
   }
@@ -1046,7 +1072,10 @@ export function learn(s, j) {
     for (const old of book.methods) {
       if (old.replacedBy && book.methods.find((c) => c.id === old.replacedBy)?.disabled) {
         delete old.replacedBy
-        if (!old.disabled) tally.reverted++
+        if (!old.disabled) {
+          tally.reverted++
+          record('reverted', id, old)
+        }
       }
     }
     const sorted = book.methods.sort((a, b) => b.last - a.last)

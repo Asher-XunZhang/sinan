@@ -16,6 +16,20 @@ const key = (x) => x.threadId && x.turnId && JSON.stringify([x.threadId, x.turnI
 const measured = (n) => Number.isSafeInteger(n) && n > 0
 const active = (j) => ['queued', 'running', 'stopping'].includes(j.status)
 
+// The live meter and per-stage learning data share the same turn identity.
+// A final receipt supersedes a cumulative reading. An interrupted reading
+// remains visible but is never counted as a complete training sample.
+export function* accountedRows(j, seen = new Set()) {
+  function* row(phase, x, pending) {
+    const id = key(x)
+    if (id && seen.has(id)) return
+    if (id && measured(x.tokens)) seen.add(id)
+    yield [phase, x, pending]
+  }
+  for (const [phase, x] of receiptRows(j)) yield* row(phase, x, false)
+  for (const x of j.pendingUsage || []) yield* row(x.phase, x, true)
+}
+
 export function clearSettled(j) {
   if (!j.pendingUsage?.length) return
   const paid = new Set()
@@ -60,6 +74,9 @@ export function meterFor(store, job, role, phase, meta = {}) {
 }
 
 const phases = {
+  exploreTopic: '选题与决策',
+  rankTopic: '选题与决策',
+  decideTopic: '选题与决策',
   work: '开发与测试',
   review: '独立复核',
   criteria: '制定验收条件',
@@ -110,14 +127,11 @@ export function taskUsage(job, jobs = []) {
     )
       result.partial = true
     function record(phase, x, live = false) {
-      const n = x.tokens,
-        id = key(x)
-      if (id && calls.has(id)) return
+      const n = x.tokens
       if (!measured(n)) {
         result.partial = true
         return
       }
-      if (id) calls.add(id)
       if (live && !active(j)) result.partial = true
       result.total += n
       result.count++
@@ -140,8 +154,7 @@ export function taskUsage(job, jobs = []) {
         result.output += output
       } else result.undivided += n
     }
-    for (const [phase, x] of receiptRows(j)) record(phase, x)
-    for (const x of j.pendingUsage || []) record(x.phase, x, true)
+    for (const [phase, x, pending] of accountedRows(j, calls)) record(phase, x, pending)
   }
   // Only explicit resume edges and reciprocal preflight decisions are part of
   // the same commission. A new message or periodic review has its own meter.

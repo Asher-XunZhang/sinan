@@ -144,7 +144,7 @@ export async function chatSelection(ctx, url, state) {
     await page.goto(url + '/?tab=chat')
     await oldService
     const trigger = page.getByLabel('当前任务', { exact: true })
-    await btn('查看全部').click()
+    await btn('历史检索').click()
     const taskTitle = page.locator('.history-result[data-id="work"] .history-open span')
     assert.notEqual(await taskTitle.textContent(), title)
     available = true
@@ -160,7 +160,7 @@ export async function chatSelection(ctx, url, state) {
       (await rows.allTextContents()).every((x) => x.includes(title) && !x.includes('用户已明确确认')),
     )
     await page.keyboard.press('Escape')
-    await btn('查看全部').click()
+    await btn('历史检索').click()
     await page.locator('.history-browser input').first().fill('feature/export-cleanup')
     assert.equal(await page.locator('.history-open').count(), 2)
     await page.locator('.history-browser button[aria-label="关闭"]').click()

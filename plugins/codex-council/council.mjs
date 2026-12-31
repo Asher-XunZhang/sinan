@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { releaseController, managedRelease } from './lib/releases.mjs'
+import { permissions } from './lib/settings.mjs'
 import { trialEvidence } from './lib/delivery-trials.mjs'
 import { capabilityId } from './lib/capabilities.mjs'
 import { withUploads, cleanUploads } from './lib/uploads.mjs'
@@ -29,7 +31,7 @@ import { openStore } from './lib/store.mjs'
 import { optimizer } from './lib/prompt-office.mjs'
 import { invoke, scheduler } from './lib/runner.mjs'
 import { modelCatalog } from './lib/templates.mjs'
-import { check, change, log, queueReason } from './lib/domain.mjs'
+import { check, change, log, queueReason, processReleaseLinks } from './lib/domain.mjs'
 import { decisionFacts } from './lib/decision.mjs'
 
 process.umask(0o077)
@@ -39,7 +41,7 @@ const home = process.env.COUNCIL_HOME || join(homedir(), '.local', 'share', 'cod
 const port = Number(process.env.COUNCIL_PORT || 47831)
 const host = '127.0.0.1:' + port,
   url = 'http://' + host
-const version = '0.11.4'
+const version = '0.11.5'
 const headers = { 'x-council': '1' }
 const cmd = process.argv[2] || 'start'
 const assets = new Map([
@@ -83,7 +85,32 @@ async function serve() {
     messages = questions(db, realpathSync(join(home, 'review')), undefined, queue),
     screen = presenter(db, home),
     prompts = optimizer(db, realpathSync(join(home, 'review')), invoke, log)
+  const releases = releaseController(db, home, permissions, (s, p, j, row) => {
+    const org = s.orgs.find((o) => o.id === p.org)
+    const id = change(
+      s,
+      { type: 'run', id: p.id, org: p.org, rev: org.rev, goal: j.goal, returnOf: j.id },
+      models,
+    )
+    const child = s.jobs.find((x) => x.id === id)
+    child.releaseReturn = {
+      version: row.version,
+      stage: row.returnStage || row.stage,
+      evidence: row.message,
+    }
+    const parent = s.jobs.find(
+      (x) => x.id === j.repairFor && x.repair?.child === j.id && x.repair.state === 'active',
+    )
+    if (parent) {
+      parent.repair.child = id
+      child.repairFor = parent.id
+      child.repairReason = j.repairReason
+    }
+    return id
+  })
   function tick() {
+    processReleaseLinks(db)
+    for (const run of releases.tick()) run.catch((e) => console.error('发布检查失败', e.message))
     queue.tick()
     prompts.tick()?.catch((error) => console.error('提示词优化失败', error.message))
   }
@@ -109,6 +136,7 @@ async function serve() {
         capabilityVersions: Object.fromEntries(o.roles.map((r) => [r.id, capabilityId(o, r)])),
       })),
       jobs,
+      projects: s.projects.map((p) => ({ ...p, managedRelease: managedRelease(home, p) })),
       requests: requests.list(),
       actionReceipts: db.actionReceipts(),
       events,
@@ -319,7 +347,9 @@ async function serve() {
         const result = withUploads(
           action,
           () =>
-            withIndependentProject(action, () => db.update((d) => change(d, action, models), operation)),
+            withIndependentProject(action, () =>
+              db.update((d) => change(d, action, models, { home, version }), operation),
+            ),
           db.read(),
         )
         if (
@@ -376,6 +406,7 @@ async function serve() {
     clearInterval(timer)
     for (const closeStream of streams) closeStream()
     await new Promise((resolve) => server.close(resolve))
+    await releases.stop()
     await Promise.all([account.stop(), prompts.stop(), queue.stop(), screen.stop(), messages.stop()])
     cleanUploads(db.read())
     db.close()

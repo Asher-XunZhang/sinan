@@ -1,7 +1,8 @@
+import { repairLabel } from './common'
 import React, { useMemo, useEffect, useRef, useState } from 'react'
 import { Popover } from '@base-ui/react/popover'
 import { groupReceipt } from '../plugins/codex-council/lib/lineage.mjs'
-import { Search, Trash2, X, ChevronLeft, ChevronRight, ChevronDown, Check } from 'lucide-react'
+import { History, Search, Trash2, X, ChevronLeft, ChevronRight, ChevronDown, Check } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { fmt, statuses } from './common'
 import { request, headers } from './request'
@@ -88,7 +89,7 @@ export function recordLabel(row) {
   const { job, messages, at } = row
   return (
     (job
-      ? (row.preparation?.label || job.waitingReason || statuses[job.status]) +
+      ? (row.preparation?.label || repairLabel(job) || job.waitingReason || statuses[job.status]) +
         (row.executions.length > 1 ? ' · ' + row.executions.length + ' 次执行' : '') +
         ' · ' +
         (job.projectName || '复盘')
@@ -195,8 +196,26 @@ export function DeleteRecord({ row, org, act, done, compact }) {
   )
 }
 
+export function HistoryLabel({ onOpen }) {
+  return (
+    <div className="history-label">
+      <span>任务与对话</span>
+      <button
+        className="textlink"
+        title="搜索历史任务、对话与消息正文"
+        aria-haspopup="dialog"
+        onClick={onOpen}
+      >
+        <History />
+        历史检索
+      </button>
+    </div>
+  )
+}
+
 const size = 8
 export function HistoryBrowser({
+  initial,
   rows,
   observe,
   scope,
@@ -212,7 +231,7 @@ export function HistoryBrowser({
   requests,
 }) {
   const [filter, setFilter] = useState('全部'),
-    [q, setQ] = useState(''),
+    [q, setQ] = useState(initial?.query || ''),
     [page, to] = useState(1)
   const dialog = useRef(null),
     list = useRef(null),
@@ -223,7 +242,7 @@ export function HistoryBrowser({
     input.current.focus()
     return () => el.close()
   }, [])
-  const [project, chooseProject] = useState('')
+  const [project, chooseProject] = useState(initial?.project || '')
   const groups = projectBuckets(rows, projects, requests)
   const selected = groups.find((g) => g.id === project)
   const scoped = new Map(selected?.entries.map((e) => [e.row.id, e]))
@@ -248,7 +267,7 @@ export function HistoryBrowser({
     <dialog
       className="record-dialog history-browser"
       ref={dialog}
-      aria-label="任务与对话"
+      aria-label="历史检索"
       onCancel={close}
       onMouseDown={(e) => {
         if (e.target === dialog.current) {
@@ -259,7 +278,7 @@ export function HistoryBrowser({
       }}
     >
       <div className="between">
-        <h2>任务与对话</h2>
+        <h2>历史检索</h2>
         <button className="icon" aria-label="关闭" onClick={close}>
           <X />
         </button>
@@ -289,7 +308,9 @@ export function HistoryBrowser({
       </div>
       <ProjectScope
         groups={groups}
-        value={selected?.id || ''}
+        selected={selected}
+        count={rows.length}
+        container={dialog}
         onChange={(id) => {
           chooseProject(id)
           to(1)

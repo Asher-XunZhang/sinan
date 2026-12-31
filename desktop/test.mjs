@@ -251,10 +251,21 @@ try {
   await page.locator('.mini-anchor[data-side=top][data-tab]').waitFor()
   assert.equal((await bounds()).y, area.y)
   await page.mouse.move(64, 12)
-  await page.locator('.mini-anchor:not([data-tab])').waitFor()
+  await page.locator('.mini-anchor[data-side=top]:not([data-tab])').waitFor()
+  // The tab loses its attribute before the animated hit region has unfolded.
+  await page.waitForFunction(() => {
+    const button = document.querySelector('.mini-anchor[data-side=top]:not([data-tab]) .float-mini')
+    return (
+      button?.contains(document.elementFromPoint(64, 12)) &&
+      !button.getAnimations({ subtree: true }).some((animation) => animation.playState === 'running')
+    )
+  })
   await page.mouse.down()
   await page.mouse.move(64, 200)
-  await wait(150)
+  await page.locator('.mini-anchor[data-moving]').waitFor()
+  // The next pointer event is relative to the moved native window.
+  for (let i = 0; i < 50 && (await bounds()).y === atTop.y; i++) await wait(30)
+  assert.ok((await bounds()).y > atTop.y)
   await page.mouse.move(64, 64)
   await page.mouse.up()
   await page.locator('.mini-anchor:not([data-side])').waitFor()
@@ -282,9 +293,11 @@ try {
     await compass.press('Shift+Arrow' + key)
     await page.locator('.mini-anchor[data-side=' + side + '][data-tab]').waitFor()
     const rect = await bounds()
-    if (side === 'right') assert.equal(rect.x + rect.width, area.x + area.width)
-    if (side === 'top') assert.equal(rect.y, area.y)
-    if (side === 'bottom') assert.equal(rect.y + rect.height, area.y + area.height)
+    // The Dock can resize the work area while we manipulate the floating window.
+    const liveArea = await app.evaluate(({ screen }, r) => screen.getDisplayMatching(r).workArea, rect)
+    if (side === 'right') assert.equal(rect.x + rect.width, liveArea.x + liveArea.width)
+    if (side === 'top') assert.equal(rect.y, liveArea.y)
+    if (side === 'bottom') assert.equal(rect.y + rect.height, liveArea.y + liveArea.height)
     await wait(210)
     await shot('mini-' + side)
   }

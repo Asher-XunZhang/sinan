@@ -1,3 +1,4 @@
+import { TopicSettings } from './topics'
 import { wouldCycle } from '../plugins/codex-council/lib/relations.mjs'
 import { departmentName } from '../plugins/codex-council/lib/relations.mjs'
 import { Handbook, Share } from './handbook'
@@ -648,6 +649,7 @@ export function Forms({
                 负责人选择独立复核人，保留必审和审计。直接指派时可能增加一次只读选人。返工不设固定次数，有新证据可继续修正。重复失败时由负责人判断是否换方法。持续缺人会纳入组织复盘。
               </p>
             )}
+            <TopicSettings project={d} roles={o.roles} onChange={(v) => setOne('topics', v)} />
             <MaintenanceInterval value={d.interval} change={(v) => setOne('interval', v)} />
             {select('network', '项目联网', [
               ['inherit', '跟随司南默认 · ' + (state.settings?.network ? '开启' : '关闭')],

@@ -1,0 +1,240 @@
+.content.dec-page {
+  max-width: 1200px;
+  padding-top: 26px;
+}
+.dec-page .decision-intro {
+  padding: 13px 19px;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.dec-page .decision-intro h3,
+.dec-page .decision-intro p {
+  margin: 2px 0;
+}
+.dec-page .decision-intro > div:first-child {
+  flex: 1;
+  min-width: min(100%, 325px);
+}
+.dec-page .decision-tools {
+  width: auto;
+}
+.dec-tools,
+.dec-tools label,
+.dec-cats,
+.dec-row,
+.dec-pager {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.dec-tools,
+.dec-cats {
+  flex-wrap: wrap;
+}
+.dec-tools label {
+  flex-direction: row;
+  flex: 1;
+  min-width: 200px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  padding: 0 12px;
+  height: 39px;
+}
+.dec-tools label:focus-within {
+  border-color: var(--accent);
+}
+.dec-tools label input {
+  padding: 0;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+.dec-tools .picker {
+  width: auto;
+  flex: 0 1 205px;
+  min-width: 0;
+}
+.dec-tools .picker[aria-label='决议状态'] {
+  flex-basis: 123px;
+}
+.dec-todo.btn {
+  color: #9b5505;
+  background: #fff6e6;
+  border-color: #f2dbb7;
+}
+.dec-todo[aria-pressed='true'] {
+  border-color: currentColor;
+}
+.dec-cats {
+  margin: 12px 0;
+  gap: 5px;
+}
+.dec-cats button,
+.dec-pager button {
+  font-size: 13px;
+  border: 0;
+  background: none;
+  padding: 6px 11px;
+  color: var(--fg);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.dec-cats span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin-left: 3px;
+}
+.dec-cats .dec-clear {
+  margin-left: auto;
+  color: var(--accent);
+}
+.dec-cats button[aria-pressed='true'],
+.dec-row[aria-pressed='true'] {
+  color: var(--accent);
+  background: #e2f4ef;
+  font-weight: 600;
+}
+.dec-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 40%) minmax(0, 1fr);
+  align-items: start;
+  gap: 15px;
+}
+.dec-index {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: white;
+}
+.dec-row {
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  width: 100%;
+  background: white;
+  text-align: left;
+  justify-content: space-between;
+  color: var(--fg);
+  padding: 12px 15px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.dec-row:hover,
+.dec-cats button:hover,
+.dec-pager button:enabled:hover {
+  background: #eef6f5;
+}
+.dec-row:focus-visible {
+  outline-offset: -3px;
+}
+.dec-row > span:first-child {
+  min-width: 0;
+}
+.dec-row b,
+.dec-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dec-row small {
+  margin-top: 5px;
+  font-weight: 400;
+  font-size: 12px;
+}
+.dec-row [data-state] {
+  font-weight: 500;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #556c7c;
+  background: #f2f5f8;
+  padding: 4px 7px;
+  border-radius: 6px;
+}
+.dec-row [data-state='已生效'] {
+  background: #d6f2e9;
+  color: #036f5e;
+}
+.dec-row [data-state='待采纳'],
+.dec-row [data-state='等待生效'] {
+  background: #fff1d9;
+  color: #935203;
+}
+.dec-trail {
+  padding: 0 12px;
+  max-height: 140px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.dec-pager {
+  padding: 8px 12px;
+  justify-content: flex-end;
+}
+.dec-pager button {
+  display: grid;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.dec-pager button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.dec-body {
+  min-width: 0;
+  position: sticky;
+  top: 10px;
+  max-height: calc(100dvh - 72px);
+  overflow: auto;
+  border-radius: 14px;
+}
+.dec-body .entry {
+  margin: 0;
+}
+.dec-body .dec-back {
+  display: none;
+}
+.dec-body .between {
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .dec-page .decision-tools {
+    width: 100%;
+  }
+  .dec-grid {
+    display: block;
+  }
+  .dec-grid[data-detail='true'] .dec-index,
+  .dec-grid[data-detail='false'] .dec-body {
+    display: none;
+  }
+  .dec-body {
+    position: static;
+    max-height: none;
+  }
+  .dec-body .dec-back {
+    display: inline-flex;
+    margin-bottom: 10px;
+    align-items: center;
+    gap: 5px;
+  }
+  .dec-tools label {
+    min-width: 100%;
+  }
+  .dec-tools .picker {
+    flex: 1 1 130px;
+  }
+  .dec-cats button {
+    padding: 4px 6px;
+  }
+}
+.dec-row small.dec-outcome {
+  white-space: normal;
+  line-height: 1.5;
+  text-wrap: balance;
+}

@@ -165,9 +165,10 @@ export function handoffContext(job, branch) {
   const path = branch.split('.')
   const plans = []
   let budget = 4000
+  const steps = executionSteps(job)
   for (let n = 1; n < path.length && budget > 0; n++) {
     const parent = path.slice(0, n).join('.')
-    const decision = job.steps.findLast(
+    const decision = steps.findLast(
       (x) => x.phase === 'dispatch' && x.branch === parent && !x.advisory && !x.rejectedPlan,
     )
     if (decision?.status !== 'done' || !Array.isArray(decision.assignments)) continue

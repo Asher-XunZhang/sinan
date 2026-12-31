@@ -1,4 +1,6 @@
+import { repairLabel } from './common'
 import React from 'react'
+import { Picker } from './picker'
 import { Folder, ChevronRight } from 'lucide-react'
 import { fmt, phases, statuses } from './common'
 import { projectBuckets, timeline } from './history.mjs'
@@ -31,6 +33,7 @@ export function ProjectThreads({ group, talk, expanded = false }) {
             state === 'decision'
               ? labels.decision
               : preparation?.label ||
+                repairLabel(target) ||
                 target?.waitingReason ||
                 (['stopping', 'interrupted', 'failed'].includes(target?.status)
                   ? statuses[target.status]
@@ -93,19 +96,23 @@ export function projectOverview(o, jobs, projects, requests) {
   return projectBuckets(rows, projects, requests).filter((g) => !g.id.startsWith('@'))
 }
 
-export function ProjectScope({ groups, value, onChange }) {
-  if (groups.length < 2 && !value) return null
+export function ProjectScope({ groups, selected, count, onChange, container }) {
+  if (groups.length < 2 && !selected) return null
+  const total = count + ' 组'
+  const summary = selected ? summaryOf(selected) : total
   return (
-    <div role="navigation" className="project-scope" aria-label="按项目查看会话">
-      <button aria-pressed={!value} onClick={() => onChange('')}>
-        全部项目
-      </button>
-      {groups.map((g) => (
-        <button key={g.id} aria-pressed={value === g.id} onClick={() => onChange(g.id)}>
-          <strong>{g.name}</strong>
-          <small>{summaryOf(g)}</small>
-        </button>
-      ))}
+    <div className="project-scope">
+      <div className="scope-picker">
+        <Folder size={15} aria-hidden="true" />
+        <Picker
+          label="按项目查看会话"
+          value={selected?.id || ''}
+          container={container}
+          options={[['', '全部项目', total], ...groups.map((g) => [g.id, g.name, summaryOf(g)])]}
+          onChange={onChange}
+        />
+      </div>
+      <small title={summary}>{summary}</small>
     </div>
   )
 }
@@ -123,9 +130,15 @@ export function ProjectBrowser({ projects, groups, children }) {
       return { p, g, at: Math.max(p.created || 0, ...(g?.entries.map((e) => e.row.at || 0) || [])) }
     })
     .filter(({ p, g }) =>
-      [p.name, p.directory, p.goal, ...(g?.entries.map((e) => e.row.title) || [])].some((t) =>
-        t?.toLowerCase().includes(q.trim().toLowerCase()),
-      ),
+      [
+        p.name,
+        p.directory,
+        p.goal,
+        ...(g?.entries.flatMap(({ row }) => [
+          row.title,
+          ...(row.items || []).filter((x) => x.job?.project === p.id).flatMap((x) => [x.title, x.job.goal]),
+        ]) || []),
+      ].some((t) => t?.toLowerCase().includes(q.trim().toLowerCase())),
     )
     .sort((a, b) => rank(a.g) - rank(b.g) || b.at - a.at)
   const id = rows.find(({ p }) => p.id === choice)?.p.id || rows[0]?.p.id

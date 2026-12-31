@@ -17,6 +17,37 @@ function record(step) {
   }
 }
 
+// Only a matching successful delivery can supply an exact result. Preview
+// boundaries can fall in the middle of that literal, including on resume.
+export function verifiedLiteral(job, review, value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 160 || /[\p{Cc}\p{Cf}]/u.test(value))
+    return
+  const work = executionSteps(job).findLast(
+    (x) => x.phase === 'work' && !x.advisory && x.branch === review.branch,
+  )
+  if (work?.status === 'done' && reviewsWork(review, work) && record(work).summary.includes(value.trim()))
+    return value.trim()
+}
+
+// For each branch only the final version and last verdict per reviewer
+// are binding. A successful peer cannot make an older version current.
+export function currentLiterals(job) {
+  const branches = new Map()
+  for (const x of executionSteps(job)) {
+    if (x.advisory) continue
+    if (x.phase === 'work') branches.set(x.branch, { work: x, checks: new Map() })
+    const row = branches.get(x.branch)
+    if (x.phase === 'review' && row && reviewsWork(x, row.work)) row.checks.set(x.actor, x)
+  }
+  const result = new Set()
+  for (const { work, checks } of branches.values()) {
+    const all = [...checks.values()]
+    if (work.status !== 'done' || all.some((x) => x.status !== 'done' || x.returnForCorrection)) continue
+    for (const x of all) if (x.carry && record(work).summary.includes(x.carry)) result.add(x.carry)
+  }
+  return [...result]
+}
+
 function reference(job, step) {
   const slot = job.steps.lastIndexOf(step)
   const { phase, actor, instanceId, branch, attempt, at, status, subject, reviewOf } = step

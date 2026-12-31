@@ -1,3 +1,4 @@
+import { repairLabel } from './common'
 import {
   agentLabel,
   supports,
@@ -10,7 +11,7 @@ import { Recent, desktop, FloatBar } from './desktop'
 import { branch, preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
 import { FileChips, useUploads } from './uploads'
 import { Assignment, Workspace, WorkspaceButton } from './workspace'
-import { HistoryBrowser, HistoryPicker, useRecordTitles } from './history'
+import { HistoryBrowser, HistoryLabel, HistoryPicker, useRecordTitles } from './history'
 import { feedbackKinds } from '../plugins/codex-council/lib/acceptance.mjs'
 import { TurnProcess } from './turn-process'
 import { indexUpdates } from './process.mjs'
@@ -22,7 +23,6 @@ import { Reply } from './reply'
 import { AttachmentScope, Picture } from './attachment'
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import {
-  ListFilter,
   MessageSquarePlus,
   MessagesSquare,
   Send,
@@ -534,7 +534,7 @@ function Conversation({
                   ? '执行已结束，正在复盘。可在这里继续交办，后续任务会排队等待复盘结束。'
                   : '执行阶段已结束。'
                 : '此任务' +
-                  (prep?.label || statuses[current.status]) +
+                  (prep?.label || repairLabel(current) || statuses[current.status]) +
                   '。' +
                   (follow
                     ? '追问会直接回复，明确要求执行会在「' +
@@ -880,11 +880,41 @@ function Conversation({
           <Reply>{prep.detail}</Reply>
         </details>
       )}
+      {(current?.repair || current?.repairFor || current?.afterRepair) && (
+        <div className="task-ended repair-progress" role="status">
+          {current.repairFor
+            ? '独立修复'
+            : current.afterRepair
+              ? '已安装 v' + current.afterRepair.version + '，从断点继续'
+              : {
+                  reserved: '正在保留断点',
+                  active: '等待独立修复和安装',
+                  stopped: '修复已停止，未自动续推',
+                  installed: '已安装 v' + current.repair?.version + '，已续推',
+                }[current.repair?.state]}
+          {(() => {
+            const id = current.repairFor || current.afterRepair?.child || current.repair?.child
+            const target = jobs.find((t) => t.org === current.org && t.id === id)
+            return (
+              target && (
+                <button type="button" className="textlink" onClick={() => select(target.id)}>
+                  {current.repairFor ? '查看原任务' : '查看修复对话'}
+                </button>
+              )
+            )
+          })()}
+        </div>
+      )}
       {!prep && ['blocked', 'failed'].includes(current?.status) && (
         <details className="task-ended">
           <summary>
-            {fmt(current.ended)} {current.status === 'blocked' ? '因阻塞结束，无需中止' : '执行失败'} ·
-            查看原因
+            {fmt(current.ended)}{' '}
+            {current.repair
+              ? '原任务受阻'
+              : current.status === 'blocked'
+                ? '因阻塞结束，无需中止'
+                : '执行失败'}{' '}
+            · 查看原因
           </summary>
           <Reply>
             {current.prerequisite?.error ||
@@ -1513,7 +1543,7 @@ export function Dialogue({
     return () => compact.removeEventListener('change', resize)
   }, [show])
   const selectedJob = jobs.find((x) => x.id === scope)
-  const [browser, browse] = useState(false)
+  const [browser, browse] = useState(null)
   const [hit, locate] = useState(null)
   const groupId = rowsByTime.find((row) => row.items.some((part) => part.id === scope))?.id || scope
   const { records, observe } = useRecordTitles(o.id, rowsByTime, groupId)
@@ -1582,28 +1612,34 @@ export function Dialogue({
         model: entry.model,
       })
   }
-  function status(id) {
+  function status(id, preview) {
+    // Expanding a different conversation must not reuse the open thread's actors or receipts.
+    const job = preview ? preview.job : j
+    const messages = preview ? preview.messages : dialogue
+    const executions = preview ? preview.executions : path
     const live =
-      j?.live?.find((r) => r.actor === id && r.phase !== 'waiting') || j?.live?.find((r) => r.actor === id)
-    const last = dialogue.findLast((m) => m.actor === id)
+      job?.live?.find((r) => r.actor === id && r.phase !== 'waiting') ||
+      job?.live?.find((r) => r.actor === id)
+    const last = messages.findLast((m) => m.actor === id)
     return (
       <RoleStatus
-        preparation={prep}
+        preparation={preview ? preview.preparation : prep}
         live={live}
         last={last}
         label={labels[last?.status]}
-        job={j}
+        job={job}
         actor={id}
-        step={j?.steps.findLast(
+        step={job?.steps.findLast(
           (x) =>
             x.actor === id &&
             ['dispatch', 'delegate', 'work', 'review', 'accept', 'report'].includes(x.phase),
         )}
         pending={
-          requests.some((x) => x.org === o.id && x.actor === id && path.some((t) => t.id === x.job)) ||
-          dialogue.some((m) => m.actor === id && m.status === 'confirming')
+          requests.some(
+            (x) => x.org === o.id && x.actor === id && executions.some((t) => t.id === x.job),
+          ) || messages.some((m) => m.actor === id && m.status === 'confirming')
         }
-        participant={participants.has(id)}
+        participant={!!preview || participants.has(id)}
       />
     )
   }
@@ -1697,18 +1733,7 @@ export function Dialogue({
               </button>
             </div>
           )}
-          <div className="history-label">
-            <span>任务与对话</span>
-            <button
-              className="textlink"
-              title="搜索任务与对话"
-              aria-haspopup="dialog"
-              onClick={() => browse(true)}
-            >
-              <ListFilter />
-              查看全部
-            </button>
-          </div>
+          {!recent && <HistoryLabel onOpen={() => browse({})} />}
           {!recent && (
             <div className="history-picker">
               <HistoryPicker
@@ -1720,6 +1745,7 @@ export function Dialogue({
           )}
           {recent ? (
             <Recent
+              openHistory={browse}
               projects={projects}
               requests={requests}
               rows={records.filter(shown)}
@@ -1848,6 +1874,7 @@ export function Dialogue({
       )}
       {browser && (
         <HistoryBrowser
+          initial={browser}
           projects={projects}
           requests={requests}
           scope={groupId}
@@ -1864,7 +1891,7 @@ export function Dialogue({
             if (!value && selected?.automatic) clearScope()
           }}
           observe={observe}
-          close={() => browse(false)}
+          close={() => browse(null)}
         />
       )}
       <AttachmentScope org={o.id} job={j?.id}>

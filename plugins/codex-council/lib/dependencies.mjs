@@ -104,6 +104,7 @@ export function waitingFor(s, j, harness, view) {
   if (!sameProject(j, parent) || rootId(s.jobs, parent) !== rootId(s.jobs, j))
     return '找不到原对话的上游任务'
   if (parent.status !== 'done') return '等待上游验收通过'
+  if (parent.topicDecision && !parent.topicDecision.selected) return '上游本轮暂缓选题，尚无可交接的成果'
   if (gate.reviewer && !approvedStep(parent, gate.reviewer)) return '等待指定验收人通过'
   if (!projectAllowed(s, j)) return '项目或授权已变更，请取消后重新安排'
   const actual = harness === undefined ? projectHarness(parent.directory, parent.goal) : harness

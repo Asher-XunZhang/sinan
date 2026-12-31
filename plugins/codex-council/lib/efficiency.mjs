@@ -1,4 +1,4 @@
-import { receiptRows } from './task-usage.mjs'
+import { accountedRows } from './task-usage.mjs'
 import { issuesFor } from './rework.mjs'
 
 // Comparisons are local to one role, project, model, effort and phase. A token
@@ -97,7 +97,10 @@ export function stageUsage(j) {
     total += n
     stages[phase] = (stages[phase] || 0) + n
   }
-  for (const [phase, row] of receiptRows(j)) add(phase, row.tokens)
+  for (const [phase, row, pending] of accountedRows(j)) {
+    add(phase, row.tokens)
+    if (pending) complete = false
+  }
   if (j.meetings?.some((m) => !['confirmed', 'resolved'].includes(m.status))) complete = false
   return { total, stages, complete: complete && total > 0 }
 }

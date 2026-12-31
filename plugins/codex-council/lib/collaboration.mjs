@@ -1,3 +1,4 @@
+import { executionSteps, reviewsWork } from './resumption.mjs'
 import { comparable, similar } from './comparable.mjs'
 export { comparable }
 import { createHash } from 'node:crypto'
@@ -14,6 +15,7 @@ const short = (s, n = 120) => (typeof s === 'string' ? s.trim().slice(0, n) : ''
 export function contextKey(o, p, j, session = false) {
   return hash([
     p.goal,
+    ...(p.topics ? [p.topics] : []),
     p.owner,
     p.directory,
     j.review,
@@ -118,19 +120,17 @@ export function returnedDelivery(job, review) {
 }
 
 export function recordCollaboration(j) {
+  if (j.topicDecision && !j.topicDecision.selected) return
   if (j.kind !== 'work' || !j.contextKey || !['done', 'blocked'].includes(j.status)) return
   const steps = j.steps
+  // Reused work is delivery evidence, not another call or coordination step.
+  const evidence = executionSteps(j).filter((x) => !x.advisory)
   const final = new Map()
-  for (const w of steps) if (w.phase === 'work') final.set(w.branch, w)
+  for (const w of evidence) if (w.phase === 'work') final.set(w.branch, w)
   const delivered = [...final.values()].map((w) => {
-    const review = steps.filter(
-      (r) =>
-        r.phase === 'review' &&
-        r.subject === w.actor &&
-        r.branch === w.branch &&
-        r.attempt === w.attempt &&
-        r.actor !== w.actor,
-    )
+    const review = evidence
+      .slice(evidence.indexOf(w) + 1)
+      .filter((r) => r.phase === 'review' && reviewsWork(r, w))
     return {
       branch: w.branch,
       owner: w.accountable || w.actor,

@@ -66,6 +66,8 @@ export function acceptanceIssues(job, actor, branch, attempt, issue) {
     if (normalized(value) && !items.has(normalized(value)))
       items.set(normalized(value), { id: 'A' + (items.size + 1), issue: value })
   }
+  const previous = job.restart?.issues?.find((x) => x.actor === actor && x.branch === branch)
+  for (const x of previous?.acceptance || []) add(x.issue)
   for (const x of executionSteps(job))
     if (
       x.phase === 'work' &&

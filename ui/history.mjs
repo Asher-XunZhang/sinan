@@ -1,5 +1,28 @@
-import { conversationGroups, preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
+import { conversationGroups, preparationFor, rootId } from '../plugins/codex-council/lib/lineage.mjs'
 import { displayTitle, needsTitle, titleSource } from '../plugins/codex-council/lib/titles.mjs'
+
+// The newest row may only be waiting for the recoverable job. Never
+// redirect across a conversation, project, or working directory.
+export function projectRecovery(jobs, p) {
+  const current = jobs.find((x) => x.org === p.org && x.project === p.id && x.kind === 'work')
+  const seen = new Set()
+  let j = current
+  while (j?.status === 'queued' && j.dependency?.id && !j.recheckUpstream && !seen.has(j.id)) {
+    seen.add(j.id)
+    const parent = jobs.find(
+      (x) =>
+        x.id === j.dependency.id &&
+        x.org === j.org &&
+        x.project === j.project &&
+        x.directory === j.directory &&
+        x.kind === 'work',
+    )
+    if (!parent || rootId(jobs, parent) !== rootId(jobs, current)) break
+    if (['blocked', 'failed'].includes(parent.status)) return parent
+    j = parent
+  }
+  return current
+}
 
 function heading(record) {
   const source = titleSource(record)

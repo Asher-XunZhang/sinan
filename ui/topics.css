@@ -1,0 +1,30 @@
+.topic-settings:has(.twocol),
+.topic-history[open] {
+  background: var(--soft, #f4f8f7);
+  padding: 14px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.topic-settings p,
+.topic-history p,
+.topic-history h3,
+.topic-history form,
+.topic-history > .picker {
+  margin-top: 10px;
+}
+.topic-settings .twocol {
+  margin-top: 12px;
+}
+.topic-settings label,
+.topic-counts label,
+.topic-settings .picker,
+.topic-history .picker,
+.topic-history input {
+  min-width: 0;
+  max-width: 100%;
+}
+.topic-counts {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(94px, 1fr));
+}

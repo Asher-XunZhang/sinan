@@ -29,6 +29,17 @@ function directory(path) {
   if (!s.isDirectory() || realpathSync(path) !== path) throw Error('并行目录已变化')
   return identity(s)
 }
+// Retain only the identity for final read-only checks. Never use this as
+// a writable instance root or to create a resumed worker.
+export function restoredReviewRoot(job) {
+  if (!job.restart?.steps?.some((x) => x.phase === 'work' && x.published?.length)) return
+  try {
+    return { root: job.directory, id: directory(job.directory) }
+  } catch {
+    // A missing root fails closed if final handoff includes a file receipt.
+  }
+}
+
 export function freshProject(job, home, editable = false) {
   if (job.kind !== 'work' || !job.write || job.restart) return
   // A blocked team can issue fresh instance assignments from the current

@@ -2,7 +2,7 @@ import { contractIssue, currentContractIssue } from './project-harness.mjs'
 import { verifyCoverage, readCriteria } from './acceptance.mjs'
 import { related } from './relations.mjs'
 import { reviewCandidates } from './review-routing.mjs'
-import { executionSteps } from './resumption.mjs'
+import { executionSteps, reviewsWork } from './resumption.mjs'
 
 // Shared by every organization. Role editing, imports, and learned methods
 // cannot override the execution policy or the checklist frozen at claim.
@@ -40,7 +40,7 @@ export function deliveryIssue(j) {
   const final = new Map()
   const steps = executionSteps(j)
   for (const [index, x] of steps.entries()) {
-    if (x.phase === 'work') final.set(JSON.stringify([x.actor, x.branch]), index)
+    if (x.phase === 'work' && !x.advisory) final.set(JSON.stringify([x.actor, x.branch]), index)
   }
   if (!final.size) return '没有可核验的执行记录。'
   const report = steps.findLast(
@@ -51,6 +51,9 @@ export function deliveryIssue(j) {
     const role = j.snapshot.find((r) => r.id === work.actor)
     if (!role || work.status !== 'done' || !work.summary?.trim()) return '执行结果缺失或尚未完成。'
     const { reviews, auditors } = requiredChecks(j, role, work.reviewPlan)
+    const returned = j.restart?.issues?.find((x) => x.actor === work.actor && x.branch === work.branch)
+    if (returned && (!reviews.length || returned.issues.some((x) => !reviews.includes(x.reviewer))))
+      return role.title + '的退回记录缺少原独立复核人。'
     if (
       j.review === 'adaptive' &&
       (!work.reviewPlan?.reason ||
@@ -89,14 +92,27 @@ export function deliveryIssue(j) {
           .findLast(
             (x) =>
               x.phase === phase &&
+              !x.advisory &&
               x.actor === actor &&
               x.subject === work.actor &&
               x.branch === work.branch &&
               (phase !== 'review' || x.attempt === work.attempt),
           )
+        if (phase === 'review' && returned) {
+          const expected = [
+            ...(returned.acceptance || []),
+            ...returned.issues.filter((x) => x.reviewer === actor && !x.legacy),
+          ]
+          for (const { id } of expected) {
+            const check = entry?.rechecks?.[id]
+            if (!['fixed', 'mistaken'].includes(check?.verdict) || !check.proof?.trim())
+              return role.title + '缺少退回项 ' + id + ' 的独立复验证据。'
+          }
+        }
         if (entry?.carry && !report?.summary?.includes(entry.carry)) return '最终汇报遗漏已复核的指定结果。'
         if (
           actor === work.actor ||
+          (phase === 'review' && entry && !reviewsWork(entry, work)) ||
           (work.independent &&
             phase === 'review' &&
             (!entry?.checks || verifyCoverage(criteria.criteria, entry.coverage).failures.length > 0)) ||

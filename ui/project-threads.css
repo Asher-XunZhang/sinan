@@ -53,8 +53,7 @@
   flex: 1;
   min-width: 0;
 }
-.project-threads button small,
-.project-scope small {
+.project-threads button small {
   display: block;
   margin-top: 3px;
 }
@@ -81,40 +80,52 @@
   background: #fff3df;
 }
 .project-threads summary:hover,
-.project-threads button:hover,
-.project-scope button:hover {
+.project-threads button:hover {
   background: #f0f6f5;
 }
 .project-scope {
   display: flex;
-  gap: 6px;
-  overflow: auto;
-  padding: 3px;
+  align-items: center;
+  gap: 8px;
   flex: none;
-  align-items: stretch;
-  scrollbar-width: thin;
+  min-width: 0;
+  justify-content: space-between;
 }
-.project-scope button {
-  flex: none;
-  padding: 7px 12px;
-  border-radius: 10px;
-  text-align: left;
-  color: var(--fg);
-  font-size: 13px;
-  background: #f4f7f8;
-  border: 1px solid transparent;
-}
-.project-scope strong {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 200px;
-}
-.project-scope button[aria-pressed='true'] {
-  background: #e3f4ef;
+.scope-picker {
+  position: relative;
+  min-width: 0;
+  max-width: 66%;
   color: var(--accent);
-  border-color: currentColor;
+}
+.scope-picker > svg {
+  position: absolute;
+  top: 50%;
+  left: 9px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.project-scope .scope-picker button.picker {
+  padding: 7px 8px 7px 29px;
+  border: 1px solid transparent;
+  color: var(--accent);
+  background: #e3f4ef;
+  font-size: 13px;
+  font-weight: 550;
+  gap: 5px;
+}
+.project-scope .scope-picker button.picker:hover {
+  border-color: var(--accent);
+}
+.project-scope .picker > svg {
+  flex: none;
+  color: inherit;
+}
+.project-scope small {
+  flex: 0 0 auto;
+  max-width: 45%;
+  text-align: right;
+  line-height: 1.5;
+  text-wrap: balance;
 }
 .project-scope button:focus-visible,
 .project-threads :focus-visible {

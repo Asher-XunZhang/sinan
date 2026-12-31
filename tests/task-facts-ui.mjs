@@ -1461,6 +1461,13 @@ async function archives(page, open, sample, expectEqual) {
   // "partial" may be shown for inspection but cannot approve a delivery.
   const cases = [
     ['valid', 'valid', () => {}],
+    [
+      'resumed',
+      'valid',
+      () => {
+        job.restart = { steps: job.steps.splice(0, before.length) }
+      },
+    ],
     ['ordered', 'valid', (r) => r.reviewedFiles.reverse()],
     ['absent', 'excluded', () => job.steps.pop()],
     ['digest', 'excluded', wrongFile],
@@ -1502,9 +1509,10 @@ async function archives(page, open, sample, expectEqual) {
 
   async function exercise(kind, expected, modify, mixed) {
     const r = structuredClone(check)
+    delete job.restart
     job.steps = [...before, r]
     modify(r)
-    const target = job.steps.findLast((x) => x.phase === 'work')
+    const target = [...(job.restart?.steps || []), ...job.steps].findLast((x) => x.phase === 'work')
     // Keep the original two-branch positives and vary sibling order on mixed cases.
     if (mixed) {
       if (target.attempt > 1) job.steps.unshift(...control)

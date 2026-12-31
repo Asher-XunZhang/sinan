@@ -1,3 +1,5 @@
+import { ProjectRelease } from './releases'
+import { TopicHistory } from './topics'
 import { Trial } from './trial'
 import { sourceLabel } from './agent-picker'
 import { desktop, DesktopTools, TrayPanel } from './desktop'
@@ -7,7 +9,7 @@ import { Prompts } from './prompts'
 import { OfficeComposer } from './office'
 import { ruleOutcome } from './permissions'
 import { ProjectBrowser, ProjectThreads, projectOverview, summaryOf } from './project-threads'
-import { timeline, projectBuckets } from './history.mjs'
+import { timeline, projectBuckets, projectRecovery } from './history.mjs'
 import { OfficeReports } from './office-reports'
 import { DeleteRecord } from './history'
 import { Restart } from './restart'
@@ -15,14 +17,9 @@ import { Picker } from './picker'
 import { Usage } from './usage'
 import { Requests, Inbox, DecisionCount } from './requests'
 import { requestGroups } from '../plugins/codex-council/lib/request-groups.mjs'
-import {
-  decisionTrail,
-  reviewReason,
-  reviewProgress,
-} from '../plugins/codex-council/lib/decision-trail.mjs'
-import { displayTitle } from '../plugins/codex-council/lib/titles.mjs'
-import { preparationFor, rootId } from '../plugins/codex-council/lib/lineage.mjs'
-import { learningWindows } from '../plugins/codex-council/lib/learning.mjs'
+import { DecisionBrowser } from './decision-browser'
+import { preparationFor } from '../plugins/codex-council/lib/lineage.mjs'
+import { LearningSummary } from './learning-records'
 import { Sessions } from './sessions'
 import { OrganizationList } from './batch'
 import { readTemplate, readYaml } from './yaml'
@@ -533,52 +530,6 @@ function Decision({ e, o, act, projects = [], jobs = [] }) {
     </article>
   )
 }
-function LearningSummary({ org, jobs, filtered }) {
-  const { current, previous } = learningWindows(jobs, org)
-  if (!current) return null
-  return (
-    <details className="learning-summary">
-      <summary>
-        {filtered ? '项目' : '组织'}学习记录 · 最近 {current.tasks} 项任务中，{current.reuse} 项复用方法，
-        {current.rework} 项返工
-      </summary>
-      <table>
-        <thead>
-          <tr>
-            <th>每组 {current.tasks} 项</th>
-            <th>最近一组</th>
-            {previous && <th>上一组</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {[
-            ['done', '完成任务'],
-            ['firstPass', '无需返工就完成'],
-            ['meanTokens', '平均每项 tokens'],
-            ['metered', '用量记录完整的任务'],
-            ['local', '省去的岗位复盘调用'],
-            ['rework', '发生返工'],
-            ['external', '环境或依赖受阻'],
-            ['reuse', '复用方法的任务'],
-            ['candidates', '新增候选方法'],
-            ['promoted', '通过试用的方法'],
-            ['reverted', '恢复旧版的方法'],
-          ].map(([key, title]) => (
-            <tr key={key}>
-              <th scope="row">{title}</th>
-              <td>{current[key]?.toLocaleString() ?? '—'}</td>
-              {previous && <td>{previous[key]?.toLocaleString() ?? '—'}</td>}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>
-        按结束时间分组，每组最多 6
-        项，只统计有复盘记录的已完成或受阻任务。用量包含任务执行、团队指挥、会议和岗位复盘，仅对记录完整的任务取平均。两组任务的工作量可能不同。评估分工调整的效果，请查看项目里的分工试验。
-      </p>
-    </details>
-  )
-}
 function Pages({
   taskLink,
   pendingRequests,
@@ -601,15 +552,6 @@ function Pages({
     decisions = tab === 'events'
   const [initial, clearInitial] = useState(taskLink)
   const [selectedProjects, choose] = useState([])
-  const [task, chooseTask] = useState('')
-  const roots = new Map()
-  if (decisions)
-    for (const j of jobs)
-      if (j.kind === 'work') {
-        const id = rootId(jobs, j)
-        if (!roots.has(id)) roots.set(id, j)
-      }
-  const trail = roots.has(task) ? decisionTrail({ jobs, events }, o, roots.get(task)) : null
   const projectGroups = decisions
     ? []
     : office
@@ -625,12 +567,14 @@ function Pages({
         (j) => !filter.length || filter.includes(j.project || j.study?.project || '@organization'),
       )
     : decisions
-      ? trail?.events || events
+      ? events
       : projects
   return (
     <main className="page">
       <section
-        className={'content ' + (!office && !decisions ? 'project-page' : office ? 'office-page' : '')}
+        className={
+          'content ' + (!office && !decisions ? 'project-page' : office ? 'office-page' : 'dec-page')
+        }
       >
         <div className="between title">
           <h1>{tabs.find((t) => t[0] === tab)[1]}</h1>
@@ -728,7 +672,7 @@ function Pages({
                 </AttachmentScope>
               )}
             </OfficeReports>
-            <LearningSummary jobs={list} org={o.id} filtered={filter.length > 0} />
+            <LearningSummary key={o.id} jobs={list} o={o} talk={talk} filtered={filter.length > 0} />
           </>
         )}
         {decisions && (
@@ -750,42 +694,7 @@ function Pages({
             </div>
           </div>
         )}
-        {decisions && !!roots.size && (
-          <section className="entry task-decisions">
-            <Picker
-              label="按任务查看决议"
-              value={trail ? task : ''}
-              onChange={chooseTask}
-              options={[
-                ['', '全部组织决议'],
-                ...[...roots].map(([id, j]) => [
-                  id,
-                  displayTitle(j),
-                  j.projectName + ' · ' + fmt(j.created),
-                ]),
-              ]}
-            />
-            {trail && (
-              <>
-                {trail.work.map((j) => (
-                  <p key={j.id}>
-                    <small>
-                      {fmt(j.created)} · {j.id}
-                    </small>{' '}
-                    {reviewReason(j)}
-                  </p>
-                ))}
-                {trail.audits.map((a) => (
-                  <p key={a.id}>
-                    <b>{reviewProgress(a)}</b> · {a.source} · {a.id}
-                  </p>
-                ))}
-                {!list.length && <small>此任务暂无关联决议。</small>}
-              </>
-            )}
-          </section>
-        )}
-        {!office && !list.length && !trail && (
+        {!office && !list.length && (!decisions || !jobs.some((j) => j.kind === 'work')) && (
           <div className="empty">
             {decisions ? <History /> : <FolderOpen />}
             <h2>{decisions ? '暂无调整记录' : '接入第一个项目'}</h2>
@@ -803,12 +712,15 @@ function Pages({
             )}
           </div>
         )}
-        {decisions &&
-          list.map((p) => (
-            <AttachmentScope key={p.id} org={o.id} job={p.job}>
-              <Decision e={p} {...{ act, o, projects, jobs }} />
-            </AttachmentScope>
-          ))}
+        {decisions && (!!events.length || jobs.some((j) => j.kind === 'work')) && (
+          <DecisionBrowser {...{ events, jobs, o }}>
+            {(p) => (
+              <AttachmentScope key={p.id} org={o.id} job={p.job}>
+                <Decision e={p} {...{ act, o, projects, jobs }} />
+              </AttachmentScope>
+            )}
+          </DecisionBrowser>
+        )}
         {!decisions && !office && (
           <ProjectBrowser key={o.id} projects={projects} groups={projectGroups}>
             {(p) => (
@@ -833,6 +745,8 @@ function Pages({
                   </small>
                 </div>
                 <p>{p.goal}</p>
+                <ProjectRelease project={p} projects={projects} act={act} />
+                <TopicHistory project={p} jobs={jobs} act={act} />
                 <Trial
                   trial={o.deliveryTrials?.find((t) => t.project === p.id)}
                   roles={o.roles}
@@ -857,7 +771,7 @@ function Pages({
                       </button>
                     </div>
                   ))}
-                <Restart job={jobs.find((j) => j.project === p.id)} {...{ jobs, o, act, online }} />
+                <Restart job={projectRecovery(jobs, p)} {...{ jobs, o, act, online }} />
                 <div className="inline">
                   <Clock3 />
                   {!p.interval ? '手动' : p.paused ? '周期已暂停' : '下次 ' + fmt(p.next)} ·{' '}

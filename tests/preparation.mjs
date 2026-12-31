@@ -86,6 +86,7 @@ export async function checkPreparation(ctx, url, state, output) {
       actions.push(r.request().postDataJSON())
       const op = actions.at(-1)
       if (op.type === 'resumeWork') {
+        if (op.verifiedAbsent) return r.fulfill({ status: 400, json: { error: '测试拒绝本次续接' } })
         const result = 'follow-' + op.id
         state.jobs.unshift({
           ...parent,
@@ -366,8 +367,45 @@ export async function checkPreparation(ctx, url, state, output) {
     await button('核对中断操作').click()
     await button('开始只读核对').waitFor()
     assert.equal(await button('重新分工').count(), 0)
+    await page.locator('.restart-effects input').check()
+    const evidence = page.getByLabel('未生效的核对依据')
+    await evidence.fill('已核对目的地和版本')
+    await button('按核对结果重试').click()
+    await page
+      .locator('dialog.restart')
+      .getByText(/未能确认续接/)
+      .waitFor()
+    assert.equal(await evidence.inputValue(), '已核对目的地和版本')
     await page.keyboard.press('Escape')
     delete parent.stoppedAt
+    parent.id = o.dialogue[0].next = 'blocked-parent'
+    state.jobs = [
+      {
+        ...parent,
+        id: 'queued-child',
+        goal: '后续核查列宽',
+        shortTitle: '后续核查列宽',
+        status: 'queued',
+        created: Date.now(),
+        started: undefined,
+        ended: undefined,
+        steps: [],
+        dependency: { id: parent.id },
+        followUp: parent.id,
+      },
+      parent,
+    ]
+    state.seq++
+    await page.goto(url + '/?tab=projects')
+    await page.getByLabel('搜索项目', { exact: true }).fill('后续核查列宽')
+    await page.locator('article.project').waitFor()
+    await button('从断点继续').click()
+    await page
+      .locator('dialog.restart .restart-topic')
+      .filter({ hasText: /演示自主增岗/ })
+      .waitFor()
+    await page.keyboard.press('Escape')
+    await page.goto(url + '/?tab=chat')
     parent.status = 'done'
     parent.id = o.dialogue[0].next = 'archived'
     state.jobs = [

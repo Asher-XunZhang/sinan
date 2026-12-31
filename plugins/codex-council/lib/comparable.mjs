@@ -29,8 +29,15 @@ export function stableScope(j) {
   )
 }
 
-function sameScope(x, j) {
+export function sameScope(x, j) {
   if (!stableScope(x) || !stableScope(j) || x.harness?.digest !== j.harness?.digest) return false
+  if (j.topicPolicy || x.topicPolicy || j.topicDecision || x.topicDecision) {
+    if (
+      !j.topicDecision?.selected ||
+      j.topicDecision.selected.category !== x.topicDecision?.selected?.category
+    )
+      return false
+  }
   return (
     x.goal === j.goal ||
     !!(

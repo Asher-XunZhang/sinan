@@ -15,6 +15,9 @@ export const level = {
 export const modeName = { off: '已关闭', suggest: '仅提建议', auto: '自动执行' }
 export const phases = {
   coordinate: '指令响应',
+  exploreTopic: '调查候选',
+  rankTopic: '独立排序',
+  decideTopic: '选题决策',
   dispatch: '拟定分工',
   rules: '组织规则复盘',
   authorization: '逐级审批',
@@ -37,6 +40,9 @@ export const phases = {
   propose: '拟定方案',
   vote: '独立表决',
   waiting: '等待角色',
+}
+export function repairLabel(job) {
+  if (['active', 'reserved'].includes(job?.repair?.state)) return '等待修复'
 }
 export const statuses = {
   done: '已完成',

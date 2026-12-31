@@ -1,6 +1,8 @@
+import { repairLabel } from './common'
 import React, { useId, useState } from 'react'
 import { ChevronDown, CircleAlert, CircleCheck, Clock3, ListChecks } from 'lucide-react'
 import { dimensions, readCriteria, verifyCoverage } from '../plugins/codex-council/lib/acceptance.mjs'
+import { executionSteps } from '../plugins/codex-council/lib/resumption.mjs'
 import { related } from '../plugins/codex-council/lib/relations.mjs'
 import { reviewCandidates } from '../plugins/codex-council/lib/review-routing.mjs'
 import { displayTitle } from '../plugins/codex-council/lib/titles.mjs'
@@ -813,8 +815,9 @@ function Disclosure({ label, Icon, children }) {
 }
 
 export function taskSummary(job, pending, prep, org) {
+  const evidence = job.started && job.restart?.steps?.length ? { ...job, steps: executionSteps(job) } : job
   const capacity = currentInstanceWaits(job)
-  const rows = taskFacts(job, org, capacity)
+  const rows = taskFacts(evidence, org, capacity)
   const running = job.status === 'running'
   const current = rows.filter((r) => r.active.length || r.open.length || r.waiting.length)
   // Waiting on an upstream branch does not add another active participant.
@@ -827,7 +830,11 @@ export function taskSummary(job, pending, prep, org) {
       : only && has(only.actor) && has(only.role)
         ? current.find((r) => r.active.includes(only))
         : null
-  const status = prep?.label || (job.status === 'queued' ? '已排队' : statuses[job.status]) || unknown
+  const status =
+    prep?.label ||
+    repairLabel(job) ||
+    (job.status === 'queued' ? '已排队' : statuses[job.status]) ||
+    unknown
   const phase = running && pending ? '待你确认' : primary?.stage || status
   const single = primary || (rows.length === 1 && rows[0])
   // The owner describes the live turn. Open dependencies can belong to other branches.
@@ -845,6 +852,7 @@ export function taskSummary(job, pending, prep, org) {
       : ''
   return {
     rows,
+    evidence,
     turns: liveSummary(job, capacity),
     running,
     current,
@@ -912,8 +920,20 @@ function TaskTopic({ job }) {
 }
 
 export function TaskFacts({ job, pending, prep, chat, org }) {
-  const { rows, turns, running, current, primary, status, phase, single, owner, dependency, basis } =
-    taskSummary(job, pending, prep, org)
+  const {
+    rows,
+    turns,
+    evidence: combined,
+    running,
+    current,
+    primary,
+    status,
+    phase,
+    single,
+    owner,
+    dependency,
+    basis,
+  } = taskSummary(job, pending, prep, org)
   const blocked =
     pending ||
     prep ||
@@ -927,13 +947,13 @@ export function TaskFacts({ job, pending, prep, chat, org }) {
     ...turns.filter(({ turn }) => turn.waitReason === 'instance').map(({ turn }) => turn.since || 0),
     ...(job.dependencyWaits || []).map((x) => x.end || x.at || 0),
   )
-  const receipts = job.steps.filter((x) => ['accept', 'report'].includes(x.phase) && !x.advisory)
+  const receipts = combined.steps.filter((x) => ['accept', 'report'].includes(x.phase) && !x.advisory)
   const attention =
     (!prep?.waiting && ['failed', 'blocked', 'interrupted'].includes(job.status)) || !!pending
   const StatusIcon = attention ? CircleAlert : job.status === 'done' ? CircleCheck : Clock3
   const signers = new Set([...(job.assignment?.signers || []), ...(job.deliveryTrial?.signers || [])])
   const currentReceipts = new Map(
-    rows.map((row) => [row, receipts.filter((x) => currentReceipt(job, row, x, signers))]),
+    rows.map((row) => [row, receipts.filter((x) => currentReceipt(combined, row, x, signers))]),
   )
   return (
     <div className="task-facts" data-attention={attention}>

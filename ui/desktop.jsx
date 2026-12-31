@@ -12,7 +12,7 @@ import {
   ListTree,
   PanelTop,
 } from 'lucide-react'
-import { DeleteRecord, recordLabel } from './history'
+import { DeleteRecord, HistoryLabel, recordLabel } from './history'
 import { MiniCompass } from './mini-compass'
 import { ProjectScope } from './project-threads'
 import { projectBuckets, findRecord } from './history.mjs'
@@ -216,7 +216,8 @@ export function FloatBar({
 function members(row, o) {
   const active = new Set(row.messages.map((m) => m.actor))
   for (const j of row.executions) {
-    for (const entry of [...j.steps, ...(j.sessions || []), ...(j.live || [])]) active.add(entry.actor)
+    for (const entry of [...j.steps, ...(j.instances || []), ...(j.sessions || []), ...(j.live || [])])
+      active.add(entry.actor)
   }
   const members = (row.job?.snapshot || o.roles).filter((r) => active.has(r.id))
   const byId = new Map(members.map((r) => [r.id, r]))
@@ -231,6 +232,7 @@ function members(row, o) {
   })
 }
 export function Recent({
+  openHistory,
   rows,
   o,
   projects,
@@ -244,14 +246,16 @@ export function Recent({
   current,
 }) {
   const [query, search] = useState('')
+  const [project, filter] = useState('')
   const [expanded, toggle] = useState(groupId)
-  const [scope, filter] = useState('')
   const groups = projectBuckets(rows, projects, requests)
-  const selected = groups.find((g) => g.id === scope)
+  const selected = groups.find((g) => g.id === project)
+  const browse = () => openHistory({ project: selected?.id, query })
   const targetByRow = new Map(selected?.entries.map((e) => [e.row.id, e.target?.id]))
   const matches = (selected?.entries.map((e) => e.row) || rows).filter((row) => findRecord(row, query))
   return (
     <>
+      <HistoryLabel onOpen={browse} />
       <label className="desk-search">
         <Search size={16} />
         <input
@@ -259,9 +263,12 @@ export function Recent({
           placeholder="搜索对话、角色或项目"
           aria-label="搜索最近对话"
           onChange={(e) => search(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) browse()
+          }}
         />
       </label>
-      <ProjectScope groups={groups} value={selected?.id || ''} onChange={filter} />
+      <ProjectScope groups={groups} selected={selected} count={rows.length} onChange={filter} />
       <section className="desk-recent" aria-label="最近对话">
         {matches.map((row) => {
           const chosen = groupId === row.id
@@ -302,8 +309,8 @@ export function Recent({
                     onClick={() => select(id, r.id)}
                   >
                     <Face r={r} size={24} />
-                    <span>{r.title}</span>
-                    {chosen && <span className="role-indicator">{status(r.id)}</span>}
+                    <span title={r.title}>{r.title}</span>
+                    <span className="role-indicator">{status(r.id, chosen ? undefined : row)}</span>
                   </button>
                 ))}
             </div>

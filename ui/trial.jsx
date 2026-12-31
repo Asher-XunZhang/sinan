@@ -87,7 +87,7 @@ export function Trial({ trial: t, roles, stop }) {
     <details className="trial">
       <summary>
         分工试验 · {state} · {name(t.lead)}
-        {t.mode === 'direct' ? '单实例交付' : '调度'}
+        {t.mode === 'topic' ? '试行选题 · ' + t.category : t.mode === 'direct' ? '单实例交付' : '调度'}
         {t.state === 'testing' ? ' · ' + t.used + ' / ' + t.limit : ''}
       </summary>
       <p>{t.hypothesis}</p>

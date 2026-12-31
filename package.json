@@ -1,6 +1,6 @@
 {
   "name": "codex-council",
-  "version": "0.11.4",
+  "version": "0.11.5",
   "type": "module",
   "private": true,
   "engines": {

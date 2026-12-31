@@ -1,8 +1,8 @@
 // Only this module reads the workspace. The browser can offer starting points,
 // but the scheduler reconstructs and checks the plan after acquiring the job.
 import { checkChanges } from './branch-workspace.mjs'
-import { unresolvedEffects, reviewsWork } from './resumption.mjs'
-import { issuesFor } from './rework.mjs'
+import { executionSteps, unresolvedEffects, reviewsWork } from './resumption.mjs'
+import { acceptanceIssues, issuesFor } from './rework.mjs'
 const branchOf = (x) => x.branch || '1'
 const within = (b, root) => b === root || b.startsWith(root + '.')
 const affected = (set, b) => [...set].some((root) => within(b, root))
@@ -40,6 +40,8 @@ export function planCheckpoints(job, old) {
     if (!reasons.has(b)) reasons.set(b, why)
   }
   const changes = plan.changes || []
+  if (plan.key === 'revise')
+    for (const point of plan.points) drop(branchOf(point), '已要求原执行者退回修改')
   for (const t of plan.steps) if (t.phase === 'work') latest.set(branchOf(t), t)
   for (const [b, w] of latest) {
     const after = plan.steps.slice(plan.steps.indexOf(w) + 1).filter((t) => branchOf(t) === b)
@@ -74,13 +76,36 @@ export function planCheckpoints(job, old) {
     for (const [from, to] of edges) if (related(invalid, from)) drop(to, '前置分支需要重验')
   }
   plan.reasons = [...reasons].map(([branch, reason]) => ({ branch, reason }))
+  // Reuse only approved stages, but take outstanding obligations from the
+  // whole source run. 'revise' truncates stages before the last delivery.
   plan.issues = []
-  for (const [b, w] of latest) {
-    const issues = issuesFor(old, w.actor, w.branch, Infinity)
-    if (issues.length) plan.issues.push({ branch: w.branch, actor: w.actor, issues })
+  const source = executionSteps(old)
+  const targets = new Map()
+  for (const w of [
+    ...(old.restart?.issues || []),
+    ...source.filter((x) => x.phase === 'work' && !x.advisory && !x.intake),
+  ])
+    targets.set(JSON.stringify([w.branch, w.actor]), w)
+  for (const { branch, actor, assignedBy, at } of targets.values()) {
+    const issues = issuesFor(old, actor, branch, Infinity)
+    // An interruption can happen between an authorized return and the
+    // first work receipt carrying its counterexample.
+    const pending =
+      assignedBy &&
+      source.findLast(
+        (x) =>
+          x.phase === 'accept' &&
+          x.status === 'blocked' &&
+          !x.advisory &&
+          x.actor === assignedBy &&
+          x.correctBranch === branch &&
+          x.at >= at &&
+          !['dependency', 'environment'].includes(x.blockedBy) &&
+          x.correctable?.includes(branch),
+      )
+    const acceptance = acceptanceIssues(old, actor, branch, Infinity, pending?.counterexample)
+    if (issues.length || acceptance.length) plan.issues.push({ branch, actor, issues, acceptance })
   }
-  for (const x of old.restart?.issues || [])
-    if (!plan.issues.some((y) => x.actor === y.actor && x.branch === y.branch)) plan.issues.push(x)
   plan.steps = plan.steps.filter((t) => {
     if (!approved(t)) return false
     const b = branchOf(t)

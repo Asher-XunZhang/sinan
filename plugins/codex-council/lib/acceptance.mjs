@@ -1,4 +1,5 @@
 // This module is also bundled into the UI. Keep it independent of filesystem access.
+import { sameScope } from './comparable.mjs'
 export const dimensions = {
   entry: '真实业务入口',
   integration: '跨模块与下游',
@@ -26,6 +27,7 @@ export function reviewDepth(j, task, jobs, write) {
       h.project === j.project &&
       h.directory === j.directory &&
       h.id !== j.id &&
+      sameScope(h, j) &&
       ['blocked', 'done'].includes(h.status),
   )
   const issue =

@@ -41,12 +41,24 @@ export function evaluateTrial(trial, baseline, results) {
       return {
         block: x.reviewGaps ? '独立验证记录仍有未覆盖项，暂不采纳。' : '缺少完整独立验证，暂不采纳。',
       }
+    if (x.impact && x.impact.state !== 'observed')
+      return { block: '缺少发布后用户效果的完整证据，或已有负面观察。' }
     if (disputed(x)) return { block: '出现遗漏指令或负面反馈，需重新独立验证。' }
     if (!complete(x)) return { block: '试验用量、耗时或返工记录不完整，不能与基线比较。' }
     const key = JSON.stringify(x.matches)
     if (!groups.has(key)) {
       const before = baseline.filter((b) => x.matches.includes(b.job))
-      if (!before.length || before.some((b) => !complete(b) || !b.verified || b.reviewGaps || disputed(b)))
+      if (
+        !before.length ||
+        before.some(
+          (b) =>
+            !complete(b) ||
+            (b.impact && b.impact.state !== 'observed') ||
+            !b.verified ||
+            b.reviewGaps ||
+            disputed(b),
+        )
+      )
         return { block: '缺少可靠的同配置可比基线，请核对任务范围、验收用例、用量和独立复核记录。' }
       groups.set(key, { before, after: [] })
     }

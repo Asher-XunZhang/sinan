@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -42,6 +43,30 @@ const models = [
   { name: 'model-b', levels: ['medium'] },
 ]
 const done = { status: 'done', summary: 'checked' }
+for (const mode of ['omitted', 'included']) {
+  test('verified literal crosses the feed boundary: ' + mode, async (t) => {
+    const h = harness(t)
+    const p = h.project({ goal: '最终汇报原样保留核对值', write: true, review: 'parent' })
+    let request = ''
+    const first = 'a'.repeat(64)
+    h.start(async ({ phase, prompt }) => {
+      if (phase === 'work') return { ...done, summary: 'w'.repeat(5960) + first }
+      if (phase === 'review') return { ...done, carry: first }
+      if (phase === 'report') {
+        request = prompt
+        return { ...done, summary: mode === 'included' ? first : 'missing' }
+      }
+      return done
+    })
+    h.enqueue(p)
+    await h.drain()
+    const j = h.state().jobs[0]
+    assert.equal(j.steps.find((x) => x.phase === 'review').carry, first)
+    assert.ok(request.includes(JSON.stringify([first])))
+    assert.equal(j.status, mode === 'included' ? 'done' : 'blocked', j.message)
+  })
+}
+
 function harness(t, inspectCriteria) {
   const dir = realpathSync(mkdtempSync(tmpdir() + '/sinan-test-'))
   let db = openStore(dir, models),
@@ -1023,6 +1048,41 @@ test('scheduled work coalesces, overlapping paths wait, crash blocks replay unti
   h.act({ type: 'pause', id: p })
   h.update((s) => schedule(s, Date.now() + 15000000))
   assert.equal(h.state().jobs.length, 2)
+})
+test('post-delivery return groups a clean corrective run without borrowing the signed receipt', async (t) => {
+  const { timeline } = await import('../ui/history.mjs')
+  const h = harness(t)
+  const p = h.project()
+  const first = h.enqueue(p)
+  const back = { type: 'run', id: p, goal: 'reproduce the failed check', returnOf: first }
+  assert.throws(() => h.act(back), /退回/)
+  h.update((s) => {
+    const j = claim(s, first)
+    j.steps = [{ actor: j.owner, phase: 'work', status: 'done', summary: 'original' }]
+    j.ended = Date.now()
+    j.status = j.outcome = 'done'
+  })
+  const other = h.project({ name: 'different' })
+  assert.throws(() => h.act({ ...back, id: other }), /退回/)
+  assert.throws(() => h.act({ ...back, after: first }), /退回/)
+  const id = h.act(back)
+  assert.throws(() => h.act(back), /退回/)
+  h.reset()
+  const rows = timeline(h.org(), h.state().jobs)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].job.id, id)
+  assert.equal(rows[0].executions[0].status, 'done')
+  assert.equal(rows[0].executions[0].steps[0].summary, 'original')
+  assert.equal(rows[0].executions.length, 2)
+  h.update((s) => claim(s, id))
+  const j = h.state().jobs.find((j) => j.id === id)
+  assert.equal(j.returnOf, first)
+  assert.equal(j.conversationRoot, first)
+  assert.equal(j.restart, undefined)
+  assert.equal(j.resumeOf, undefined)
+  assert.equal(j.steps.length, 0)
+  assert.equal(j.source, '验收退回')
+  assert.equal(timeline(h.org(), h.state().jobs)[0].job.status, 'running')
 })
 test('a stop in progress remains canceled after unlock, until explicitly resumed', (t) => {
   const h = harness(t)
@@ -6779,7 +6839,8 @@ for (const mode of [
       if (phase === 'work' && role.id === a.id) {
         ++writes
         writeFileSync(join(spec.cwd, 'data'), writes === 1 ? 'old' : writes === 2 ? 'new' : 'newest')
-        if (writes === 3) assert.deepEqual(outputSchema.properties.prevention.required, ['A1', 'A2'])
+        if (writes === 3 && mode === 'another')
+          assert.deepEqual(outputSchema.properties.prevention.required, ['A1', 'A2'])
         if (writes === 2) {
           if (mode === 'outside') writeFileSync(join(spec.cwd, 'other'), 'bad')
           return { ...done, prevention: { A1: { kind: 'defect', proof: 'verified new' } } }
@@ -6843,8 +6904,107 @@ for (const mode of [
     )
     if (mode === 'correct') assert.equal(accept, 2)
     if (mode === 'another') assert.equal(accept, 3)
+    if (mode === 'missing-proof') {
+      // An interrupted correction must not let the same unverified delivery through.
+      h.act({ type: 'resumeWork', id })
+      await h.drain()
+      const resumed = h.state().jobs[0]
+      assert.equal(resumed.status, 'blocked', resumed.message)
+      assert.equal(peer, 1)
+      assert.equal(reviews, 2)
+      assert.ok(resumed.steps.some((x) => x.phase === 'review' && x.rechecks?.A1?.verdict === 'unknown'))
+    }
   })
 }
+
+test('revise and continue carry the original reviewer findings even without a reusable delivery', async (t) => {
+  const h = harness(t)
+  const [lead, reviewer, , , worker] = h.org().roles
+  const { restartPlan } = await import('../plugins/codex-council/lib/resumption.mjs')
+  const { planCheckpoints } = await import('../plugins/codex-council/lib/checkpoints.mjs')
+  const { prepareRework, recordRework } = await import('../plugins/codex-council/lib/rework.mjs')
+  const w = { ...done, phase: 'work', actor: worker.id, branch: '1.1', attempt: 1, at: 1 }
+  const r = {
+    ...w,
+    phase: 'review',
+    subject: worker.id,
+    actor: reviewer.id,
+    at: 2,
+    status: 'blocked',
+    findings: ['decimal comparison'],
+    returnForCorrection: true,
+  }
+  const old = {
+    id: 'original',
+    owner: lead.id,
+    stoppedAt: [{ actor: reviewer.id, phase: 'review' }],
+    steps: [w, r],
+  }
+  for (const key of ['revise', 'continue']) {
+    const resume = (prev, mode) => {
+      const restart = restartPlan(prev, h.org(), mode)
+      planCheckpoints({ restart, directory: h.dir }, prev)
+      return { ...old, restart, steps: [] }
+    }
+    const first = resume(old, key)
+    const next = resume(first, 'continue')
+    for (const j of [first, next]) {
+      const spec = {
+        phase: 'review',
+        role: reviewer,
+        prompt: '',
+        outputSchema: { properties: {}, required: [] },
+      }
+      const plan = prepareRework(j, spec, { ...w, subject: worker.id }, (x) => x)
+      assert.match(spec.prompt, /decimal comparison/)
+      assert.deepEqual(
+        plan.issues.map((x) => x.id),
+        ['R1_1'],
+      )
+      assert.equal(recordRework(plan, done, 'review', true).status, 'blocked')
+      const proof = { ...done, rechecks: { R1_1: { verdict: 'fixed', proof: 'replayed values' } } }
+      assert.equal(recordRework(plan, proof, 'review', true).status, 'done')
+    }
+  }
+  const { deliveryIssue } = await import('../plugins/codex-council/lib/harness.mjs')
+  const assigned = { ...w, assignedBy: lead.id }
+  const decision = {
+    phase: 'accept',
+    actor: lead.id,
+    status: 'blocked',
+    at: 3,
+    branch: '1',
+    correctBranch: w.branch,
+    correctable: [w.branch],
+    counterexample: 'expected cents',
+  }
+  const interrupted = { ...old, steps: [assigned, decision] }
+  const restartA = restartPlan(interrupted, h.org())
+  const final = {
+    directory: h.dir,
+    restart: restartA,
+    kind: 'work',
+    review: reviewer.id,
+    snapshot: h.org().roles,
+    steps: [
+      assigned,
+      { ...r, ...done, returnForCorrection: false, findings: [] },
+      { ...done, phase: 'report', actor: lead.id },
+    ],
+  }
+  planCheckpoints(final, interrupted)
+  assert.deepEqual(restartA.issues[0].acceptance, [{ id: 'A1', issue: 'expected cents' }])
+  assert.match(deliveryIssue(final), /A1/)
+  final.steps[1].rechecks = { A1: { verdict: 'fixed', proof: 'checked values' } }
+  assert.equal(deliveryIssue(final), undefined)
+  const later = { ...old, steps: [w, { ...w, attempt: 2, at: 3 }] }
+  const restart = restartPlan(later, h.org(), 'revise')
+  planCheckpoints({ restart, directory: h.dir }, later)
+  assert.equal(
+    restart.steps.some((x) => x.phase === 'work'),
+    false,
+  )
+})
 
 for (const mode of ['blocked', 'changed', 'harness', 'redispatch', 'amended', 'queued twice']) {
   test('checkpoint dependency recovery: ' + mode, async (t) => {
@@ -6958,16 +7118,34 @@ for (const mode of ['blocked', 'changed', 'harness', 'redispatch', 'amended', 'q
   })
 }
 
-for (const mode of ['review', 'pending', 'confirmed', 'absent']) {
+for (const mode of [
+  'review',
+  'isolated review',
+  'changed during review',
+  'pending',
+  'confirmed',
+  'absent',
+]) {
   test('checkpoint after process restart: ' + mode, async (t) => {
+    const review = mode.includes('review')
+    const resumedInstance = review && mode !== 'review'
     const h = harness(t)
     const directory = join(h.dir, 'project')
     mkdirSync(directory)
+    const file = join(directory, 'input.txt')
+    const published = [
+      {
+        path: 'input.txt',
+        before: null,
+        digest: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      },
+    ]
+    if (resumedInstance) writeFileSync(file, 'abc')
     const [ceo, lead, , , worker] = h.org().roles
     const id = h.enqueue(h.project({ owner: worker.id, write: true, directory, review: 'parent' }))
     h.update((s) => {
       const j = claim(s, id)
-      if (mode === 'review')
+      if (review)
         j.steps.push({
           actor: worker.id,
           branch: '1.1',
@@ -6978,11 +7156,19 @@ for (const mode of ['review', 'pending', 'confirmed', 'absent']) {
           task: j.goal,
           at: Date.now(),
           summary: 'prior success',
+          ...(resumedInstance && {
+            instanceId: 'orig',
+            workerId: 'orig',
+            instanceNumber: 3,
+            workerNumber: 3,
+            isolated: true,
+            published,
+          }),
         })
       j.live = [
         {
-          actor: mode === 'review' ? lead.id : worker.id,
-          phase: mode === 'review' ? 'review' : 'work',
+          actor: review ? lead.id : worker.id,
+          phase: review ? 'review' : 'work',
           turnId: 'old',
           attempt: 1,
           task: j.goal,
@@ -7006,11 +7192,16 @@ for (const mode of ['review', 'pending', 'confirmed', 'absent']) {
           evidence: { verified: 'read ref', source: 'remote', gaps: '' },
         }
       }
+      if (spec.phase === 'review' && resumedInstance) {
+        assert.equal(spec.write, false)
+        assert.match(spec.prompt, /input.txt/)
+        if (mode === 'changed during review') writeFileSync(file, 'changed')
+      }
       if (spec.phase === 'review')
         return { ...done, checks: { mode: 'full', method: 'test', verified: 'passed', gaps: '' } }
       return done
     })
-    if (mode !== 'review') assert.throws(() => h.act({ type: 'resumeWork', id, restart: 'plan' }), /待核对/)
+    if (!review) assert.throws(() => h.act({ type: 'resumeWork', id, restart: 'plan' }), /待核对/)
     h.act({
       type: 'resumeWork',
       id,
@@ -7019,8 +7210,20 @@ for (const mode of ['review', 'pending', 'confirmed', 'absent']) {
     q.tick()
     for (let i = 0; i < 200 && pending(current()); i++) await sleep(5)
     let j = current()
-    assert.equal(j.status, mode === 'pending' ? 'blocked' : 'done', j.message)
-    assert.deepEqual(calls, mode === 'review' ? [] : [mode === 'absent'])
+    assert.equal(
+      j.status,
+      mode === 'pending' ? 'blocked' : mode === 'changed during review' ? 'failed' : 'done',
+      j.message,
+    )
+    assert.deepEqual(calls, review ? [] : [mode === 'absent'])
+    if (resumedInstance) {
+      const r = j.steps.find((x) => x.phase === 'review')
+      assert.equal(r.reviewOf, 'orig')
+      assert.equal(r.workerId, undefined)
+      assert.equal(j.restart.steps.find((x) => x.phase === 'work').instanceNumber, 3)
+      if (mode === 'changed during review') return assert.equal(r.status, 'blocked')
+      assert.deepEqual(r.reviewedFiles, published)
+    }
     if (mode === 'pending') {
       h.act({ type: 'resumeWork', id: j.id })
       q.tick()
@@ -7245,4 +7448,391 @@ test('recovery compares delivery versions across a restart, ignoring unrelated d
   assert.equal(recoveryDecision(j, meta, result).repeated, true)
   j.steps.push({ ...delivery, at: 12 })
   assert.equal(recoveryDecision(j, meta, result).repeated, false)
+})
+
+test('a separate repair waits for the installed build, survives reopen and resumes exactly once', async (t) => {
+  const h = harness(t)
+  const source = h.project({ review: 'parent', write: true })
+  const path = join(h.dir, 'service')
+  mkdirSync(path)
+  const target = h.project({ directory: path, review: 'adaptive', interval: 480, write: true })
+  const m = join(h.dir, 'maintenance')
+  mkdirSync(m)
+  const save = (n, v) => writeFileSync(join(m, n + '.json'), JSON.stringify(v))
+  const org = h.org().id
+  save('repair-route', { org, project: target, directory: path, since: Date.now() })
+  const id = h.enqueue(source)
+  const fault = {
+    part: '证据留存',
+    fault: '无法读取',
+    replay: '无法读取原始失败回执',
+    expected: '缺失的反例可回放',
+  }
+  let schema
+  const active = h.start(async (spec) => {
+    if (spec.phase === 'work')
+      return {
+        status: 'blocked',
+        summary: '无法读取回执',
+        blockedBy: 'environment',
+        reason: '无法读取回执',
+      }
+    if (spec.phase === 'report') {
+      schema = spec.outputSchema.properties.platformFault
+      return { status: 'blocked', summary: '受阻', platformFault: fault }
+    }
+    return done
+  })
+  await h.drain()
+  await active.stop()
+  const get = () => h.state().jobs.find((x) => x.id === id)
+  assert.equal(get().status, 'blocked')
+  assert.ok(schema)
+  assert.ok(get().platformFault?.key, JSON.stringify(get().steps.map((x) => [x.phase, x.status])))
+  const version = '9.0.1',
+    commit = 'b'.repeat(40),
+    digest = 'c'.repeat(64)
+  function command(action, extra = {}, runtime = version) {
+    const ticket = action + Date.now()
+    save('repair-order', {
+      org,
+      ticket,
+      source: id,
+      key: get().platformFault.key,
+      action,
+      pid: process.pid,
+      ...extra,
+    })
+    return h.update((s) =>
+      change(s, { type: 'reconcileRepair', org, rev: h.org().rev, ticket }, models, {
+        home: h.dir,
+        version: runtime,
+      }),
+    )
+  }
+  assert.throws(() => h.act({ type: 'reconcileRepair', ticket: 'fake' }), /有效指令/)
+  command('reserve')
+  assert.throws(() => h.enqueue(target), /独立修复/)
+  assert.throws(() => h.act({ type: 'resumeWork', id }), /修复/)
+  const child = command('start', { goal: '验证回放' })
+  const check = h.state().jobs.find((j) => j.id === child)
+  assert.equal(check.repairFor, id)
+  assert.equal(check.conversationRoot, undefined)
+  assert.equal(check.project, target)
+  assert.throws(() => command('start', { goal: '重复' }))
+  function end(job, status) {
+    h.update((s) => {
+      claim(s, job)
+      const j = s.jobs.find((x) => x.id === job)
+      j.outcome = status
+      finish(s, job, status, 'test')
+    })
+  }
+  end(child, 'blocked')
+  const retry = command('retry', { child, goal: '依据退回反例继续重验' })
+  assert.equal(h.state().jobs[0].conversationRoot, child)
+  end(retry, 'done')
+  const key = { child: retry, version, commit }
+  assert.throws(() => command('installed', key), /未核实/)
+  const base = 'runs/' + retry + '/'
+  mkdirSync(join(m, base), { recursive: true })
+  save(base + 'installed', { version, at: Date.now() / 1000, pid: 123 })
+  save(base + 'signed', { job: retry, digest })
+  const goalHash = createHash('sha256')
+    .update(h.state().jobs.find((x) => x.id === retry).goal)
+    .digest('hex')
+  save(base + 'receipt', { job: retry, version, commit, digest, goalHash })
+  assert.throws(() => command('installed', key), /未核实/)
+  save(base + 'complete', { job: retry, version, commit })
+  h.reset()
+  assert.throws(() => command('installed', key, '9.0.0'), /未核实/)
+  assert.throws(() => command('installed', { ...key, commit: 'c'.repeat(40) }), /未核实/)
+  h.act({ type: 'pause', id: source })
+  assert.throws(() => command('installed', key), /暂停/)
+  h.act({ type: 'pause', id: source })
+  const next = command('installed', key)
+  assert.equal(get().repair.next, next)
+  const resumed = h.state().jobs[0]
+  assert.equal(resumed.resumeOf, id)
+  assert.equal(resumed.goal, get().goal)
+  assert.equal(resumed.conversationRoot, id)
+  assert.equal(resumed.afterRepair.child, retry)
+  assert.equal(resumed.restart.key, 'continue')
+  assert.throws(() => command('installed', key))
+  assert.equal(h.state().jobs.filter((x) => x.resumeOf === id).length, 1)
+})
+test('a signed work artifact goes through the native release worker and survives reopen', async (t) => {
+  const h = harness(t)
+  const id = h.project({ review: 'parent', write: true })
+  const org = h.org()
+  const runtime = { home: h.dir }
+  const act = (a) =>
+    h.update((s) => change(s, { id, org: org.id, rev: h.org().rev, ...a }, models, runtime))
+  const config = {
+    kind: 'website',
+    target: 'local',
+    artifact: 'index.html',
+    condition: '首页版本一致',
+    rollback: true,
+  }
+  act({ type: 'releaseConfig', config })
+  const active = h.start(async (spec) => {
+    if (spec.phase === 'work') writeFileSync(join(spec.cwd, 'index.html'), 'site')
+    return done
+  })
+  h.enqueue(id)
+  await h.drain()
+  await active.stop()
+  const project = () => h.state().projects.find((x) => x.id === id)
+  const r = project().release
+  assert.equal(
+    r?.state,
+    'ready',
+    JSON.stringify([r, h.state().jobs[0].steps.map((x) => [x.phase, x.status, x.artifactDigest])]),
+  )
+  act({ type: 'releaseStart', release: r.id, previous: project().channel.id })
+  const { releaseController } = await import('../plugins/codex-council/lib/releases.mjs')
+  const worker = releaseController({ read: h.state, update: h.update }, h.dir, () => ({}))
+  writeFileSync(join(h.dir, 'index.html'), 'different')
+  await Promise.all(worker.tick())
+  h.reset()
+  for (let i = 0; i < 3; i++) await Promise.all(worker.tick())
+  assert.equal(project().release.state, 'live')
+  assert.equal(
+    readFileSync(join(h.dir, 'delivery', 'local', org.id, id, 'website', r.version), 'utf8'),
+    'site',
+  )
+  assert.throws(() => act({ type: 'releaseStart', release: r.id, previous: project().channel.id }))
+  await worker.stop()
+})
+
+for (const kind of ['service', 'desktop', 'package', 'website']) {
+  test(
+    'project delivery protocol: ' + kind + ' receipts, rollback, restart and exact grants',
+    async (t) => {
+      const h = harness(t)
+      h.update((s) => {
+        s.orgs[0].policy.mode = 'off'
+      })
+      const path = join(h.dir, 'app')
+      mkdirSync(path)
+      const id = h.project({ directory: path, review: 'parent', write: true, network: 'on' })
+      const org = h.org().id
+      const { releaseController } = await import('../plugins/codex-council/lib/releases.mjs')
+      const { permissions } = await import('../plugins/codex-council/lib/settings.mjs')
+      const { createServer } = await import('node:http')
+      const calls = []
+      let behavior = 'normal'
+      const sink = createServer(async (req, res) => {
+        const parts = []
+        for await (const data of req) parts.push(data)
+        const info = JSON.parse(Buffer.concat(parts))
+        calls.push([info, req.headers.authorization])
+        const { operation, version, action, stage, prior } = info
+        if (behavior === 'lost' && action === 'publish') {
+          res.destroy()
+          return
+        }
+        const observed = stage === 'restored' ? prior : version
+        res.end(
+          JSON.stringify({
+            status:
+              (behavior === 'reject' && action === 'verify') || (behavior === 'bad' && action === 'health')
+                ? 'failed'
+                : 'ok',
+            observed,
+            evidence: 'probe',
+            operation,
+            version: behavior === 'mismatch' ? 'a'.repeat(64) : version,
+          }),
+        )
+      })
+      await new Promise((resolve) => sink.listen(0, '127.0.0.1', resolve))
+      t.after(() => sink.close())
+      const target = join(h.dir, 'delivery', 'targets')
+      mkdirSync(target, { recursive: true })
+      const config = {
+        kind,
+        target: 'stage',
+        artifact: 'release.json',
+        condition: 'check installation',
+        auto: true,
+        rollback: true,
+      }
+      const profile = {
+        ...config,
+        url: 'http://127.0.0.1:' + sink.address().port,
+        project: id,
+        org,
+        directory: path,
+        token: 'fixture-secret',
+      }
+      const file = join(target, 'stage.json')
+      const act = (a) =>
+        h.update((s) => change(s, { id, org, rev: h.org().rev, ...a }, models, { home: h.dir }))
+      writeFileSync(file, JSON.stringify({ ...profile, project: 'other' }))
+      assert.throws(() => act({ type: 'releaseConfig', config }))
+      writeFileSync(file, JSON.stringify(profile))
+      act({ type: 'releaseConfig', config })
+      const current = () => h.state().projects.find((p) => p.id === id)
+      const record = () => current().release
+      const control = (type) => act({ type, previous: current().channel.id, release: record().id })
+      const corrections = []
+      const worker = releaseController(
+        { read: h.state, update: h.update },
+        h.dir,
+        permissions,
+        (d, p, j, r) => {
+          corrections.push(r.id)
+          return 'next'
+        },
+      )
+      t.after(() => worker.stop())
+      const step = async () => {
+        const runs = worker.tick()
+        assert.equal(worker.tick().length, 0)
+        await Promise.all(runs)
+      }
+      let data
+      h.start(async (spec) => {
+        if (spec.phase === 'work') writeFileSync(join(spec.cwd, 'release.json'), data)
+        return done
+      })
+      async function start(body) {
+        data = body
+        h.enqueue(id)
+        await h.drain()
+        assert.equal(record()?.state, 'queued', JSON.stringify(record()))
+        assert.equal(record().version, createHash('sha256').update(body).digest('hex'))
+      }
+      await start('v1')
+      await step()
+      assert.equal(record().stage, 'publish')
+      behavior = 'lost'
+      await step()
+      assert.equal(record().state, 'unknown')
+      assert.equal(calls.length, 2)
+      control('releaseCheck')
+      await step()
+      assert.equal(calls[2][0].action, 'status')
+      assert.equal(calls[2][0].operation, calls[1][0].operation)
+      assert.equal(calls[2][0].content, undefined)
+      behavior = 'normal'
+      control('releasePause')
+      await step()
+      assert.equal(calls.length, 3)
+      control('releasePause')
+      await step()
+      assert.equal(record().stage, 'health')
+      assert.notEqual(record().state, 'live')
+      await step()
+      assert.equal(record().state, 'live')
+      assert.equal(calls.filter(([v]) => v.action === 'publish').length, 1)
+      assert.ok(calls.every(([v, token]) => v.kind === kind && token === 'Bearer fixture-secret'))
+      assert.equal(Buffer.from(calls[0][0].content, 'base64').toString(), 'v1')
+      assert.ok(!JSON.stringify(h.state()).includes('fixture-secret'))
+      const v1 = record().version
+      await start('v2')
+      behavior = 'bad'
+      for (let i = 0; i < 6; i++) await step()
+      assert.equal(record().state, 'restored')
+      assert.equal(current().liveRelease.version, v1)
+      assert.equal(calls.at(-1)[0].action, 'restored')
+      await step()
+      assert.equal(corrections.length, 1)
+      await start('v3')
+      behavior = 'mismatch'
+      await step()
+      assert.equal(record().state, 'unknown')
+      control('releaseDiscard')
+      behavior = 'reject'
+      await start('v4')
+      await step()
+      await step()
+      assert.equal(corrections.length, 2)
+      assert.equal(record().state, 'failed')
+      const count = calls.length
+      await start('v5')
+      writeFileSync(file, JSON.stringify({ ...profile, token: 'replacement' }))
+      await step()
+      assert.equal(record().state, 'unknown')
+      assert.equal(calls.length, count)
+    },
+  )
+}
+
+test('an authorized upstream repair stays separate and resumes once after the matching health receipt', async (t) => {
+  const h = harness(t)
+  const { processReleaseLinks } = await import('../plugins/codex-council/lib/domain.mjs')
+  const db = { read: h.state, update: h.update }
+  for (const n of ['source', 'upstream']) mkdirSync(join(h.dir, n))
+  const source = h.project({
+    directory: join(h.dir, 'source'),
+    goal: 'private-source-issue',
+    review: 'parent',
+    write: true,
+  })
+  const target = h.project({
+    directory: join(h.dir, 'upstream'),
+    review: 'parent',
+    write: true,
+    network: 'on',
+  })
+  h.update((s) => {
+    s.orgs[0].policy.mode = 'off'
+    s.projects.find((x) => x.id === target).channel = {
+      id: 'auth1',
+      auto: true,
+      kind: 'website',
+      target: 'stage',
+      artifact: 'release.json',
+      source,
+      condition: '上线可用',
+      grant: 'hash',
+    }
+  })
+  const id = h.enqueue(source)
+  const origin = () => h.state().jobs.find((x) => x.id === id)
+  const worker = h.start(async (spec) => {
+    if (spec.jobId === id) {
+      if (spec.phase === 'work')
+        return {
+          status: 'blocked',
+          summary: 'private error',
+          blockedBy: 'environment',
+          reason: 'private exception',
+        }
+      if (spec.phase === 'report')
+        return { status: 'blocked', summary: '受阻', upstreamIssue: '部署未生效' }
+    } else if (spec.phase === 'work') writeFileSync(join(spec.cwd, 'release.json'), 'sample')
+    return done
+  })
+  await h.drain()
+  assert.equal(origin().upstreamIssue, '部署未生效')
+  const tick = () => processReleaseLinks(db)
+  tick()
+  tick()
+  const sub = h.state().jobs.find((x) => x.id === origin().repair?.child)
+  assert.equal(sub?.project, target)
+  assert.equal(sub.repairFor, id)
+  assert.equal(sub.goal.includes('private'), false)
+  await h.drain()
+  await worker.stop()
+  const release = (s) => s.projects.find((x) => x.id === target).release
+  assert.equal(release(h.state())?.state, 'queued')
+  tick()
+  assert.equal(origin().repair.next, undefined)
+  h.update((s) => {
+    const r = release(s)
+    r.state = 'live'
+    s.projects.find((x) => x.id === target).liveRelease = { version: r.version }
+    r.events = [{ stage: 'health', observed: r.version, status: 'ok' }]
+  })
+  h.reset()
+  tick()
+  tick()
+  const resumes = h.state().jobs.filter((x) => x.resumeOf === id)
+  assert.equal(resumes.length, 1, JSON.stringify(origin().repair))
+  assert.equal(resumes[0].afterRepair.child, sub.id)
+  assert.equal(resumes[0].restart.key, 'continue')
 })

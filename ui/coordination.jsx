@@ -59,19 +59,24 @@ export function decisionState(e, o) {
 export function methodsOnly(e) {
   return !!e?.plan?.methods?.length && !changesOrganization(e.plan)
 }
-export function VoteResult({ e }) {
+export function VoteResult({ e, compact = false }) {
   const facts = decisionFacts(e)
   if (!facts) return null
+  const outcome = facts.organizationChanged
+    ? '组织架构已调整'
+    : e.undone && changesOrganization(e.plan)
+      ? '组织架构已恢复'
+      : '组织架构未变'
+  if (compact)
+    return (
+      <small className="dec-outcome">
+        <span>{voteLabel(facts)}</span> · <span>{outcome}</span>
+      </small>
+    )
   return (
     <div className="inline vote-result">
       <span className={'status ' + (facts.passed ? 'done' : 'blocked')}>{voteLabel(facts)}</span>
-      <strong>
-        {facts.organizationChanged
-          ? '组织架构已调整'
-          : e.undone && changesOrganization(e.plan)
-            ? '组织架构已恢复'
-            : '组织架构未变'}
-      </strong>
+      <strong>{outcome}</strong>
       {!!e.calibrations?.length && (
         <details className="staffing-review">
           <summary>

@@ -1,3 +1,7 @@
+import { bindRoute, repairLinks } from './release-links.mjs'
+import { configureRelease, prepareRelease, releasing } from './releases.mjs'
+import { handleRepair } from './platform-repair.mjs'
+import { topicPolicy, pinTopics, recordTopic } from './topics.mjs'
 import { planCheckpoints } from './checkpoints.mjs'
 import { trialContext } from './delivery-trials.mjs'
 import { economyPlan } from './recurring.mjs'
@@ -136,6 +140,7 @@ function addJob(s, o, fields) {
   return job
 }
 function dispatch(s, o, p, goal, owner, source, opts = {}) {
+  check(!p.repairLease, '此维护目录正用于独立修复。')
   const deadline = opts.deadline || null
   check(
     !deadline || (Number.isSafeInteger(deadline) && deadline > Date.now() && deadline < 8640000000000000),
@@ -147,6 +152,10 @@ function dispatch(s, o, p, goal, owner, source, opts = {}) {
     project: p.id,
     directory: p.directory,
     projectName: p.name,
+    ...(p.channel && {
+      channelId: p.channel.id,
+      releaseInput: { artifact: p.channel.artifact, condition: p.channel.condition },
+    }),
     goal: str(goal, 4000),
     owner,
     source,
@@ -210,6 +219,8 @@ function project(s, o, a) {
   }
   if (old) {
     check(old.org === o.id, '组织不匹配。')
+    check(!releasing(old.release), '请先核对当前发布。')
+    check(!old.repairLease, '独立修复尚未结束，请稍后修改维护项目。')
     check(!s.jobs.some((j) => j.project === old.id && pending(j)), '请等当前任务结束或取消后再修改项目。')
   }
   const input = str(a.directory, 2048)
@@ -238,6 +249,8 @@ function project(s, o, a) {
     paused: !!a.paused,
     next: interval ? Date.now() + interval * 60000 : null,
   }
+  if (a.topics !== undefined || old?.topics)
+    p.topics = topicPolicy(o, p, a.topics === undefined ? old.topics : a.topics)
   if (a.network !== undefined) {
     check(['inherit', 'on', 'off'].includes(a.network), '请核对项目联网权限。')
     if (a.network !== 'inherit') p.network = a.network
@@ -522,7 +535,7 @@ function resumeWork(s, o, old, a) {
 }
 
 // All mutations run against an isolated draft. The store commits only a successful return.
-export function change(s, a, models) {
+export function change(s, a, models, runtime) {
   if (a.type === 'importOrg') return restore(s, a.bundle)
   if (a.type === 'createOrg') {
     check(Object.hasOwn(templates, a.template), '请选择组织模板。')
@@ -561,7 +574,17 @@ export function change(s, a, models) {
     case 'rollbackPrompts':
       log(s, o, officeAction(o, a, models, s.projects))
       return
+    case 'releaseConfig':
+    case 'releaseStart':
+    case 'releasePause':
+    case 'releaseDiscard':
+    case 'releaseCheck':
+    case 'releaseRollback':
+      return configureRelease(s, own(s.projects), a, runtime?.home, permissions)
+    case 'reconcileRepair':
+      return handleRepair(s, o, a, runtime, { dispatch, resumeWork, pending, rootId })
     case 'resumeWork':
+      check(!['active', 'reserved'].includes(own(s.jobs).repair?.state), '请等待独立修复结束。')
       return resumeWork(s, o, own(s.jobs), a)
     case 'organizationRule':
       return updateRule(o, a).id
@@ -1013,6 +1036,13 @@ export function change(s, a, models) {
       log(s, o, (a.id ? '更新' : '接入') + '项目「' + p.name + '」')
       return p.id
     }
+    case 'topicRelease':
+    case 'topicObservation': {
+      const j = own(s.jobs)
+      recordTopic(o, j, a)
+      log(s, o, a.type === 'topicRelease' ? '登记选题发布' : '登记发布后效果', { job: j.id })
+      return
+    }
     case 'stopTrial': {
       const p = own(s.projects)
       const t = o.deliveryTrials?.find((x) => x.project === p.id && x.id === a.trial)
@@ -1038,6 +1068,12 @@ export function change(s, a, models) {
     }
     case 'archive': {
       const p = own(s.projects)
+      check(!releasing(p.release), '请先核对当前发布。')
+      check(
+        !p.repairLease &&
+          !s.jobs.some((j) => j.project === p.id && ['active', 'reserved'].includes(j.repair?.state)),
+        '项目正在等待独立修复。',
+      )
       check(!s.jobs.some((j) => j.project === p.id && pending(j)), '仍有任务，请先取消或等待完成。')
       for (const d of o.retired)
         if (d.procedures) d.procedures = d.procedures.filter((x) => x.project !== p.id)
@@ -1055,6 +1091,28 @@ export function change(s, a, models) {
       const p = own(s.projects)
       check(a.owner !== p.review, '复核人不能同时执行。')
       const job = dispatch(s, o, p, a.goal || p.goal, a.owner || p.owner, '手动', a)
+      if (a.returnOf !== undefined) {
+        // A later acceptance check failed outside this execution. Keep the
+        // original sign-off, but start fresh under today's project policy.
+        const prior = s.jobs.find((x) => x.id === a.returnOf)
+        check(
+          prior &&
+            prior !== job &&
+            sameProject(job, prior) &&
+            prior.status === 'done' &&
+            prior.ended &&
+            !a.after &&
+            !a.owner &&
+            !a.reviewer &&
+            typeof a.goal === 'string' &&
+            a.goal.trim() &&
+            !s.jobs.some((x) => x.org === o.id && (x.returnOf === prior.id || x.resumeOf === prior.id)),
+          '无法验收退回，请核对已完成的原任务、项目与后续执行。',
+        )
+        job.returnOf = prior.id
+        job.conversationRoot = rootId(s.jobs, prior)
+        job.source = '验收退回'
+      }
       if (a.after) {
         const upstream = item(s.jobs, a.after)
         job.addedTo = upstream.id
@@ -1149,8 +1207,15 @@ export function change(s, a, models) {
 export function due(s, now) {
   return s.projects.filter(
     (p) =>
-      p.interval && !p.paused && p.next <= now && !s.jobs.some((j) => j.project === p.id && pending(j)),
+      p.interval &&
+      !p.paused &&
+      !p.repairLease &&
+      p.next <= now &&
+      !s.jobs.some((j) => j.project === p.id && pending(j)),
   )
+}
+export function processReleaseLinks(db) {
+  repairLinks(db, { dispatch, resumeWork, pending, rootId })
 }
 export function schedule(s, now) {
   for (const p of due(s, now)) {
@@ -1174,6 +1239,8 @@ function workConflict(j, busy) {
 }
 export function queueReason(s, j, view) {
   if (j.status !== 'queued') return
+  if (j.channelId && releasing(s.projects.find((p) => p.id === j.project)?.release))
+    return '等待本项目发布核验'
   const dependency = waitingFor(s, j, undefined, view)
   if (dependency) return dependency
   const busy = s.jobs.filter((b) => ['running', 'stopping', 'interrupted'].includes(b.status))
@@ -1187,6 +1254,7 @@ export function nextJob(s, now = Date.now()) {
   const ordered = [...s.jobs].reverse().sort((a, b) => Number(!!b.replaces) - Number(!!a.replaces))
   for (const j of ordered) {
     if (j.status !== 'queued' || barriers.has(j.org) || waitingFor(s, j)) continue
+    if (j.channelId && releasing(s.projects.find((p) => p.id === j.project)?.release)) continue
     if (j.kind === 'audit' && !backgroundReview(j)) {
       barriers.add(j.org)
       if (candidates.some((x) => x.org === j.org)) continue
@@ -1203,6 +1271,7 @@ export function claim(s, id) {
   check(j.status === 'queued', '重复领取。')
   // Validate the parent and pin the consumer to the same read. Null denotes
   // a checked absence, distinct from a queue probe that still needs to read.
+  bindRoute(s, j)
   const harness = j.kind === 'work' ? projectHarness(j.directory, j.goal) : undefined
   check(!waitingFor(s, j, harness ?? null), '上游验收或交付条件不满足。')
   if (j.dependency) j.acceptedInput = releaseEvidence(s, j)
@@ -1248,6 +1317,7 @@ export function claim(s, id) {
     j.revision = o.rev
     assignTiming(o, j)
     const p = item(s.projects, j.project)
+    pinTopics(o, p, j, origin)
     j.manager = p.manager || null
     j.links = structuredClone(o.links.filter((l) => inScope(l, p, j.started)))
     j.contextKey = contextKey(o, p, j)
@@ -1331,7 +1401,7 @@ function continuePreparedWork(s, o, audit) {
   }
 }
 
-export function finish(s, id, status, message) {
+export function finish(s, id, status, message, home) {
   const j = item(s.jobs, id)
   if (!['running', 'stopping'].includes(j.status)) return
   j.status = j.status === 'stopping' ? 'canceled' : status
@@ -1343,6 +1413,7 @@ export function finish(s, id, status, message) {
   delete j.pid
   clearSettled(j)
   recordCollaboration(j)
+  prepareRelease(s, j, permissions, home)
   learn(s, j)
   const o = item(s.orgs, j.org)
   const routine = j.kind === 'work' ? routineWork(s, o, j) : []
@@ -1509,6 +1580,12 @@ export function trim(s) {
       .flatMap((j) => [j.dependency?.id, j.resumeOf])
       .filter(Boolean),
   )
+  for (const p of s.projects) if (p.release) protectedIds.add(p.release.job)
+  for (const j of s.jobs)
+    if (['active', 'reserved'].includes(j.repair?.state)) {
+      protectedIds.add(j.id)
+      if (j.repair.child) protectedIds.add(j.repair.child)
+    }
   for (const e of s.events)
     if (e.deferred) {
       protectedIds.add(e.id)
