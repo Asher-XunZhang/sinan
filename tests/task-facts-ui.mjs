@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { hash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { change, claim, finish } from '../plugins/codex-council/lib/domain.mjs'
 import { requestBroker } from '../plugins/codex-council/lib/requests.mjs'
@@ -525,6 +526,44 @@ async function waits(page, open, sample, expectEqual, transitionOnly) {
   console.log('Wait controls', sample.review, phases)
 }
 
+async function visibleProgress(items, name, expectEqual) {
+  // A sticky control can cover a row even when the row fits the scroll container.
+  expectEqual(
+    name + '/visible',
+    await items.evaluateAll((items) =>
+      items.every((item) => {
+        const root = item.closest('.chat-progress')
+        const bounds = root?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight }
+        const header = root?.querySelector(':scope > button').getBoundingClientRect()
+        const box = item.getBoundingClientRect()
+        return (
+          box.top >= Math.max(bounds.top, header?.bottom ?? 0) &&
+          box.bottom <= bounds.bottom &&
+          item.scrollWidth <= item.clientWidth + 1 &&
+          Array.from(item.children).every((field) => {
+            const rects = Array.from(field.getClientRects()).filter((r) => r.width && r.height)
+            return (
+              field.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+              rects.length > 0 &&
+              rects.every(
+                (r) =>
+                  r.left >= 0 &&
+                  r.right <= innerWidth &&
+                  r.top >= 0 &&
+                  r.bottom <= innerHeight &&
+                  [0.1, 0.5, 0.9].every((f) =>
+                    field.contains(document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2)),
+                  ),
+              )
+            )
+          })
+        )
+      }),
+    ),
+    true,
+  )
+}
+
 // Read only the visible progress summary. The tooltip, blocker panel and
 // timeline already knew the reason before it was visible in the collapsed view.
 async function liveProgress(page, open, { job, state, work, other, waiting, dependency }, expectEqual) {
@@ -578,34 +617,7 @@ async function liveProgress(page, open, { job, state, work, other, waiting, depe
       ...labels.map(normalize),
     ])
     expectEqual(name, actual.sort(), expected.sort())
-    // A sticky control can cover a row even when the row fits the scroll container.
-    expectEqual(
-      name + '/visible',
-      await items.evaluateAll((items) =>
-        items.every((item) => {
-          const root = item.closest('.chat-progress')
-          const bounds = root.getBoundingClientRect()
-          const header = root.querySelector(':scope > button').getBoundingClientRect()
-          const box = item.getBoundingClientRect()
-          return (
-            box.top >= Math.max(bounds.top, header.bottom) &&
-            box.bottom <= bounds.bottom &&
-            item.scrollWidth <= item.clientWidth + 1 &&
-            Array.from(item.children).every((field) => {
-              const rects = Array.from(field.getClientRects()).filter((r) => r.width && r.height)
-              return (
-                field.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-                rects.length > 0 &&
-                rects.every((r) =>
-                  field.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
-                )
-              )
-            })
-          )
-        }),
-      ),
-      true,
-    )
+    await visibleProgress(items, name, expectEqual)
   }
   // The office preview and the opened report must identify the same live branches,
   // even when the scheduler lists the waiting turn first.
@@ -720,19 +732,311 @@ async function liveProgress(page, open, { job, state, work, other, waiting, depe
   }
 }
 
+// Use the existing branch timeline as an independent rendering of a closed
+// instance interval. Changing the wording there and in the summary is fine.
+async function instanceProgress(page, open, { state, job, work, other }, expectEqual) {
+  const chat = page.locator('.chat-progress')
+  const toggle = chat.locator(':scope > button[aria-expanded]')
+  const report = page.locator(`.report-open[data-id="${job.id}"]`)
+  const detail = page.locator('.report-detail .task-facts')
+  const { actor, role } = work
+  const created = job.started - 60000
+  const at = created + 1000
+  job.started = job.created = created
+  job.steps = []
+  const a = { id: 'list', number: 7, branch: work.branch, actor, role, task: '生成清单', created }
+  const b = { ...a, id: 'index', number: 3, branch: other.branch, task: '校对索引' }
+  const turn = (x) => ({
+    ...other,
+    actor,
+    role,
+    key: x.id,
+    instanceId: x.id,
+    instanceNumber: x.number,
+    branch: x.branch,
+    task: x.task,
+    since: at + 5000,
+  })
+  const queued = (x) => ({ ...x, status: 'queued', capacityWaitSince: at })
+  const released = (x) => ({ ...x, status: 'running', capacityWaits: [{ at, end: at + 5000 }] })
+  const normalize = (s) => s.normalize('NFKC').replace(/\s+/gu, '')
+  const owner = (x) => x.branch + ' ' + role + ' #' + x.number
+  const lanes = chat.locator('.lane-row[data-wait=true] > span')
+  const timeline = chat.getByRole('button', { name: '分支时间线' })
+  job.live = [turn(a)]
+  job.instances = [released(a)]
+  await open('chat', state, true)
+  const active = await text(chat.locator('.facts-line [role=status]'))
+  statusChecks(expectEqual)('instance/work', active, 'work')
+  await toggle.click()
+  await timeline.click()
+  const cause = await text(lanes.locator('small'))
+  assert.notEqual(cause, active)
+  console.log('Instance reference', { active, cause })
+
+  async function checkRows(root, key, workers, waiter) {
+    const items = root.locator('.progress-live > span')
+    const rows = await items.evaluateAll((els) =>
+      els.map((el) => Array.from(el.children, (f) => f.innerText)),
+    )
+    const expected = workers.map((worker) => [owner(worker), active, worker.task])
+    if (waiter) expected.push([owner(waiter), cause, waiter.task])
+    const sorted = (list) => list.map((row) => row.map(normalize)).sort()
+    expectEqual(key, sorted(rows), sorted(expected))
+    return items
+  }
+
+  async function check(root, name, worker, waiter) {
+    const key = 'instance/' + name
+    if (root === chat) {
+      await chat.locator('.facts-line').waitFor()
+      expectEqual(key + '/collapsed', await toggle.getAttribute('aria-expanded'), 'false')
+      // Sample the straight edges, clear of the rounded corners at 125%.
+      expectEqual(key + '/toggle', await exposed(toggle, 12), true)
+    } else {
+      await root.waitFor()
+      // The office list follows the composer. Scroll the page, not the fields.
+      await root.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    }
+    const items = await checkRows(root, key, worker ? [worker] : [], waiter)
+    await visibleProgress(items, key, expectEqual)
+    const branches = (await root.locator('.facts-branches > div').allInnerTexts()).map(fields)
+    if (worker && waiter && root !== report) {
+      expectEqual(
+        key + '/branches',
+        branches.map(([id, stage, name]) => [branchIds(id), normalize(stage), normalize(name)]).sort(),
+        [
+          [worker, active],
+          [waiter, cause],
+        ]
+          .map(([x, stage]) => [[x.branch], normalize(stage), normalize(role + '#' + x.number)])
+          .sort(),
+      )
+    }
+    if (!waiter) {
+      const status = await root.locator('.facts-line [role=status], .report-state').allInnerTexts()
+      const labels = [...status, ...branches.map((row) => row[1])].map(normalize)
+      expectEqual(key + '/stale', labels.includes(normalize(cause)), false)
+    }
+  }
+
+  for (const [name, x, y] of [
+    ['initial', a, b],
+    ['reordered', a, { ...b, task: '校对索引并逐项比对不同批次导出记录中的长文件名和修改时间' }],
+    ['swapped', b, a],
+  ]) {
+    const start = () => {
+      job.live = [turn(x)]
+      job.instances = [{ ...x, status: 'running' }, queued(y)]
+      if (name !== 'initial') job.instances.reverse()
+    }
+    const resumed = { ...y, task: y.task + '（续）' }
+    function resume() {
+      job.instances = [released(y), { ...x, status: 'done', ended: at + 5000 }]
+      job.live = [turn(resumed)]
+      state.seq++
+    }
+    start()
+    await open('office', state, name === 'initial')
+    await check(report, name + '/list', x, y)
+    await report.press('Enter')
+    await check(detail, name + '/detail', x, y)
+    if (name === 'initial') {
+      resume()
+      await detail.getByText(resumed.task, { exact: true }).waitFor()
+      await check(detail, 'released/detail', resumed)
+      await page.keyboard.press('Escape')
+      expectEqual('instance/back', await focusOn(report), true)
+      await check(report, 'released/list', resumed)
+    }
+    start()
+    await open('chat', state)
+    await check(chat, name, x, y)
+    await toggle.press('Enter')
+    const waiting = chat.locator('.key-events li[data-state=wait]')
+    await chat.locator('.key-events').waitFor()
+    const events = await waiting.evaluateAll((items) =>
+      items.map((item) => [item.querySelector('span').innerText, item.querySelector('time').innerText]),
+    )
+    expectEqual(
+      name + '/event',
+      events.map(([title, note]) => [branchIds(title), normalize(fields(title)[0]), normalize(note)]),
+      [[[y.branch], normalize(role + '#' + y.number), normalize(cause)]],
+    )
+    await timeline.click()
+    await chat.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    expectEqual(name + '/scrolled', await chat.evaluate((el) => el.scrollTop > 0), true)
+    await toggle.press('Space')
+    expectEqual(name + '/focus', await focusOn(toggle), true)
+    await check(chat, name + '/closed', x, y)
+    resume()
+    await chat.locator('.progress-live').getByText(resumed.task, { exact: true }).waitFor()
+    await check(chat, name + '/released', resumed)
+    await toggle.click()
+    await chat.locator('.key-events').waitFor()
+    expectEqual(name + '/ended', await waiting.count(), 0)
+    await timeline.click()
+    await chat.locator('.lane-list').waitFor()
+    expectEqual(name + '/history', (await lanes.allInnerTexts()).map(normalize), [
+      normalize(y.branch + ' · ' + role + ' #' + y.number + cause),
+    ])
+    await toggle.click()
+    await check(chat, name + '/historyClosed', resumed)
+  }
+
+  // Poll without remounting the branch timeline. Use A's advancing clock
+  // as a witness that a stale B wait had a chance to tick.
+  const list = chat.locator('.lane-list')
+  const execution = chat.locator('.lane-row[data-wait=false] time').first()
+  const readLanes = async () => {
+    const rows = await list.locator('.lane-row').evaluateAll((els) =>
+      els.map((el) => {
+        const title = el.querySelector('span')
+        const note = title.querySelector('small')
+        return [
+          el.dataset.wait,
+          title.innerText.slice(0, -note.innerText.length),
+          note.innerText,
+          el.querySelector('time').innerText,
+        ]
+      }),
+    )
+    return rows.map(([wait, label, note, time]) => [wait, normalize(label), normalize(note), time])
+  }
+  const secondsOf = (row) => {
+    const duration = normalize(row?.[3] ?? '').match(/(\d+)(秒|ms)$/u)
+    return duration ? Number(duration[1]) / (duration[2] === 'ms' ? 1000 : 1) : NaN
+  }
+  const label = (x) => normalize(x.branch + ' · ' + x.role + ' #' + x.number)
+  const elapsed = (rows) => secondsOf(rows.find(([wait, id]) => wait === 'false' && id === label(a)))
+  // End timestamps and rounded durations can change on different frames.
+  // Only the independent worker can decide when to sample, never the wait under test.
+  async function afterTick(before, read) {
+    const deadline = performance.now() + 4500
+    let after
+    do {
+      await delay(100)
+      after = await read()
+    } while (elapsed(after) === elapsed(before) && performance.now() < deadline)
+    return after
+  }
+  const sample = (x, end, seconds) => [
+    'false',
+    label(x),
+    active,
+    '10:00:00 – ' + end + ' · ' + seconds + ' 秒',
+  ]
+  const initial = [sample(a, '10:01:03', 63)]
+  const unchanged = sample(a, '10:01:04', 63)
+  const tick = [sample(a, '10:01:04', 64)]
+  const frames = [[unchanged], [sample(b, '10:01:04', 64), unchanged], tick]
+  expectEqual('instance/clock/rounded', await afterTick(initial, () => frames.shift()), tick)
+  const again = { ...released(b), status: 'queued', capacityWaitSince: at + 10000 }
+  const marker = chat.locator('.progress-live')
+  job.live = [turn(a)]
+  job.instances = []
+  await open('chat', state)
+  await toggle.press('Enter')
+  await timeline.click()
+  await execution.waitFor()
+  const action = (await readLanes())[0][2]
+  const history = [5]
+  for (const [name, instance, past, current, executing] of [
+    ['early', { ...queued(b), capacityWaitSince: created - 1 }, []],
+    ['boundary', { ...queued(b), capacityWaitSince: created }, [], true],
+    ['paused', { ...queued(b), status: 'paused' }, []],
+    ['pausedWithHistory', { ...again, status: 'paused' }, history],
+    ['again', again, history, true],
+    ['canceled', { ...queued(b), status: 'canceled' }, []],
+    ['canceledWithHistory', { ...again, status: 'canceled' }, history],
+    ['overlap', queued(b), [], false, true],
+    ['closed', again, history, false, true],
+    ['ordinary', { ...again, capacityWaitSince: undefined }, history],
+    ['invalid', { ...again, capacityWaitSince: 'unknown' }, history],
+    ['future', { ...again, capacityWaitSince: Date.now() + 600000 }, history],
+    ['released', released(b), history, false, true],
+    ['staleStart', { ...again, capacityWaitSince: at }, history],
+    ['stopping', { ...again, status: 'stopping' }, history],
+    ['ended', { ...again, ended: at + 16000 }, history],
+    [
+      'legacy',
+      { ...b, status: 'done', queuedForCapacity: true, started: created + 5000, ended: created + 9000 },
+      history,
+    ],
+  ]) {
+    const task = '更新清单 ' + name
+    job.live = [{ ...turn(a), task }]
+    if (executing) job.live.unshift(turn(b))
+    job.instances = name === 'boundary' ? [instance, { ...instance }] : [instance]
+    state.seq++
+    await marker.getByText(task, { exact: true }).waitFor()
+    const key = 'instance/clock/' + name
+    await checkRows(chat, key + '/summary', [{ ...a, task }, ...(executing ? [b] : [])], current && b)
+    await list.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await visibleProgress(list.locator('.lane-row'), key, expectEqual)
+    const before = await readLanes()
+    const after = await afterTick(before, readLanes)
+    expectEqual(key + '/execution', elapsed(after) > elapsed(before), true)
+    const clocks = []
+    const expected = [a, ...(executing ? [b] : [])].map((x) => ['false', label(x), action])
+    for (let i = 0; i < past.length + Number(!!current); i++)
+      expected.push(['true', label(b), normalize(cause)])
+    for (const rows of [before, after]) {
+      expectEqual(key + '/rows', rows.map((row) => row.slice(0, 3)).sort(), expected.sort())
+      // Both clocks use the same tick. Their start times differ by whole seconds.
+      const waits = [...past]
+      if (current) waits.push(elapsed(rows) + (turn(a).since - instance.capacityWaitSince) / 1000)
+      const seconds = rows
+        .filter(([wait]) => wait === 'true')
+        .map(secondsOf)
+        .sort((a, b) => a - b)
+      clocks.push(seconds)
+      expectEqual(key + '/seconds', seconds, waits)
+    }
+    if (current) expectEqual(key + '/advancing', clocks[1].at(-1) > clocks[0].at(-1), true)
+    console.log('Instance clock', name, [elapsed(before), elapsed(after)], clocks)
+  }
+
+  job.live = []
+  job.instances = [queued(b)]
+  await open('chat', state)
+  await check(chat, 'queueOnly', null, b)
+  job.live = [turn(a)]
+  for (const [name, instance] of [
+    ['ordinary', { ...queued(b), capacityWaitSince: undefined }],
+    ['invalid', { ...queued(b), capacityWaitSince: 'unknown' }],
+    ['beforeCreation', { ...queued(b), capacityWaitSince: created - 1 }],
+    ['future', { ...queued(b), capacityWaitSince: Date.now() + 600000 }],
+    ['paused', { ...queued(b), status: 'paused' }],
+    ['canceled', { ...queued(b), status: 'canceled' }],
+    ['ended', { ...queued(b), ended: at + 5000 }],
+    ['overlap', queued(a)],
+  ]) {
+    job.instances = [instance]
+    await open('chat', state)
+    await check(chat, name, a)
+  }
+  job.instances = [queued(b)]
+  for (const status of ['canceled', 'done']) {
+    job.status = status
+    await open('chat', state)
+    await check(chat, status + '/job')
+  }
+}
+
 // Measure before Playwright can reveal a button below the sticky header.
-async function exposed(locator) {
-  return locator.evaluate((el) => {
+async function exposed(locator, inset = 5) {
+  return locator.evaluate((el, inset) => {
     const box = el.getBoundingClientRect()
     return (
       el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
       box.width > 0 &&
       box.height > 0 &&
       [box.top + 1, box.bottom - 1].every((y) =>
-        [box.left + 5, box.right - 5].every((x) => el.contains(document.elementFromPoint(x, y))),
+        [box.left + inset, box.right - inset].every((x) => el.contains(document.elementFromPoint(x, y))),
       )
     )
-  })
+  }, inset)
 }
 
 function seedConversation(job, other) {
@@ -802,11 +1106,22 @@ async function taskOriginal(page, open, { state, job, other }, expectEqual) {
   async function verifyOriginal() {
     await original.waitFor()
     assert.equal(await trigger.getAttribute('aria-expanded'), 'true')
-    assert.equal(await trigger.getAttribute('aria-controls'), await dialog.getAttribute('id'))
+    const id = await dialog.getAttribute('id')
+    assert.ok(id)
+    assert.equal(await trigger.getAttribute('aria-controls'), id)
     assert.equal(await original.textContent(), job.goal)
     await fits(original)
     assert.equal(await exposed(close), true)
     assert.equal(await exposed(original), true)
+  }
+  async function waitForClose() {
+    // Native hiding can precede React's toggle handler. Neither signal alone is sufficient.
+    await Promise.all([
+      dialog.waitFor({ state: 'hidden' }),
+      progress.locator('.facts-original').waitFor({ state: 'hidden' }),
+      trigger.and(page.locator('[aria-expanded="false"]')).waitFor(),
+    ])
+    assert.equal(await focusOn(trigger), true)
   }
   async function readEnd() {
     assert.equal(await focusOn(close), true)
@@ -855,16 +1170,14 @@ async function taskOriginal(page, open, { state, job, other }, expectEqual) {
   await verifyOriginal()
   assert.ok(await lastVisible())
   await page.keyboard.press('Escape')
-  await dialog.waitFor({ state: 'hidden' })
-  assert.equal(await focusOn(trigger), true)
+  await waitForClose()
   await collapsed('复核中', false)
   assert.equal(await text(progress.locator('.facts-topic > strong')), job.shortTitle)
   await trigger.press('Space')
   await verifyOriginal()
   assert.equal(await original.evaluate((el) => el.scrollTop), 0)
   await page.keyboard.press('Enter')
-  await dialog.waitFor({ state: 'hidden' })
-  assert.equal(await focusOn(trigger), true)
+  await waitForClose()
   assert.equal(await feed.evaluate((el) => el.scrollTop), position)
 
   state.settings.showTaskUsage = true
@@ -887,14 +1200,37 @@ async function taskOriginal(page, open, { state, job, other }, expectEqual) {
   job.shortTitle = '过长的旧标题'.repeat(100)
   await open('chat', state)
   await collapsed('已完成', false)
-  await trigger.click()
-  await verifyOriginal()
-  await readEnd()
-  assert.ok(await original.evaluate((el) => el.scrollTop > 0))
-  assert.ok(await lastVisible())
-  await close.click()
-  await dialog.waitFor({ state: 'hidden' })
-  await collapsed('已完成', false)
+  for (const deferred of [false, true]) {
+    await trigger.click()
+    await verifyOriginal()
+    await readEnd()
+    assert.ok(await original.evaluate((el) => el.scrollTop > 0))
+    assert.ok(await lastVisible())
+    // Delay only this popover's close notification, never the assertions or native hide.
+    const replay =
+      deferred &&
+      (await dialog.evaluateHandle((panel) => {
+        const result = { sent: false }
+        function capture(event) {
+          if (event.target !== panel || event.newState !== 'closed') return
+          document.removeEventListener('toggle', capture, true)
+          event.stopImmediatePropagation()
+          setTimeout(() => {
+            panel.dispatchEvent(new ToggleEvent('toggle', event))
+            result.sent = true
+          }, 250)
+        }
+        document.addEventListener('toggle', capture, true)
+        return result
+      }))
+    await close.click()
+    await waitForClose()
+    await collapsed('已完成', false)
+    if (replay) {
+      await page.waitForFunction((result) => result.sent, replay)
+      await replay.dispose()
+    }
+  }
 }
 
 async function timelinePages(page, open, { job, state, work, other }, expectEqual) {
@@ -1351,6 +1687,7 @@ export async function taskFactsUI(ctx, url, seed, directory) {
       [timelinePages, fullReview],
       [taskOriginal, fullReview],
       [liveProgress, fullReview],
+      [instanceProgress, fullReview],
     ]
     for (const [test, review, transitionOnly] of [...progress, ...reviews, ...cases]) {
       const page = await ctx.newPage()

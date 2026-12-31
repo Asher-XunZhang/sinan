@@ -4,7 +4,7 @@ import { displayTitle, titleSource } from '../plugins/codex-council/lib/titles.m
 import { decisionFacts, voteLabel } from '../plugins/codex-council/lib/decision.mjs'
 import { IconBtn, fmt, statuses } from './common'
 import { studyConclusion, decisionState } from './coordination'
-import { stageLabel, taskSummary, LiveProgress, hasLiveSummary } from './task-facts'
+import { stageLabel, taskSummary, LiveProgress } from './task-facts'
 import { findRecord } from './history.mjs'
 import { Picker } from './picker'
 import './office-reports.css'
@@ -366,11 +366,11 @@ export function OfficeReports({ groups, events, o, talk, initial, children }) {
                       <span>交付依据 {facts.basis}</span>
                     </span>
                   )}
-                  {facts && !item.preparation && <LiveProgress job={j} summary />}
+                  {facts && !item.preparation && <LiveProgress turns={facts.turns} summary />}
                   {[
                     details,
                     facts &&
-                    ((facts.primary && j.live?.length) || hasLiveSummary(j)) &&
+                    ((facts.primary && j.live?.length) || facts.turns.length) &&
                     !term &&
                     !item.preparation
                       ? ''

@@ -3,7 +3,9 @@ import {
   stageLabel,
   progressRole as who,
   waitReason,
-  hasLiveSummary,
+  instanceQueue,
+  currentInstanceWaits,
+  liveSummary,
   LiveProgress,
 } from './task-facts'
 import { CommandChain } from './trial'
@@ -78,7 +80,13 @@ function Timeline({ job }) {
     return () => clearInterval(timer)
   }, [job.status])
   const [whole, setWhole] = useState(false)
-  const list = intervals(job, now)
+  // Only validated queue entries can run a clock. Keep closed intervals
+  // and legacy history on the original instance, even during a live turn.
+  const waiting = new Set(currentInstanceWaits(job, now).map((w) => w.source))
+  const instances = job.instances?.map((x) =>
+    x.capacityWaitSince == null || waiting.has(x) ? x : { ...x, capacityWaitSince: undefined },
+  )
+  const list = intervals({ ...job, instances }, now)
   const { rows, nav, listRef } = usePage(
     list,
     <button
@@ -190,18 +198,11 @@ function KeyEvents({ job, preparation }) {
     else if (c.status === 'agreed') add(c.ended, 'done', c.target + ' · 已确定派工顺序')
   }
   if (live) {
-    for (const w of job.instances || []) {
-      if (w.ended) continue
-      if (w.status === 'queued')
-        add(
-          w.capacityWaitSince ?? w.created,
-          'wait',
-          who(w) + ' · 等待中',
-          w.capacityWaitSince ? '等同岗名额' : '等待调度',
-          w.branch,
-        )
-      if (w.status === 'paused') add(undefined, 'wait', who(w) + ' · 已暂停', '等待恢复', w.branch)
-    }
+    for (const w of instanceQueue(job))
+      add(w.since, 'wait', who(w) + ' · 等待中', waitReason(w.waitReason) || '等待调度', w.branch)
+    for (const w of job.instances || [])
+      if (!w.ended && w.status === 'paused')
+        add(undefined, 'wait', who(w) + ' · 已暂停', '等待恢复', w.branch)
     for (const w of job.dependencyWaits || [])
       if (!w.end) add(w.at, 'wait', w.role + ' · 等待' + w.upstream?.join('、'), '等上游', w.branch)
     for (const x of job.live || []) {
@@ -341,6 +342,7 @@ function ProgressDetail({ job, path, jobs }) {
 export function TaskProgress({ job, org, pending, path = [job], jobs = [], showUsage = false }) {
   const [open, toggle] = useState(false)
   const prep = preparationFor(jobs, job)
+  const turns = liveSummary(job)
   const live = job.live || [],
     latest = job.steps?.at(-1)
   const active = prep?.waiting || ['running', 'queued'].includes(job.status)
@@ -398,7 +400,7 @@ export function TaskProgress({ job, org, pending, path = [job], jobs = [], showU
           if (open) event.currentTarget.parentElement.scrollTop = 0
           toggle(!open)
         }}
-        title={hasLiveSummary(job) ? undefined : summary}
+        title={turns.length ? undefined : summary}
       >
         <span role={job.kind === 'work' ? undefined : 'status'}>
           {job.kind === 'work'
@@ -413,7 +415,7 @@ export function TaskProgress({ job, org, pending, path = [job], jobs = [], showU
         <span aria-hidden>{open ? '⌃' : '⌄'}</span>
       </button>
       {showUsage && <TaskMeter key={job.id} job={job} jobs={jobs} />}
-      <LiveProgress job={job} />
+      <LiveProgress turns={turns} />
       {job.kind === 'work' && <TaskFacts job={job} org={org} pending={pending} prep={prep} chat />}
       {open && <ProgressDetail job={job} path={path} jobs={jobs} />}
     </div>

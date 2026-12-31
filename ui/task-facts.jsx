@@ -37,26 +37,60 @@ function liveLabel(x) {
   return stageLabel(x) + '（' + (cause || '原因待核实') + '）'
 }
 function liveTask(turn) {
-  if (!['work', 'review'].includes(turn.phase) || typeof turn.task !== 'string') return ''
+  if (typeof turn.task !== 'string') return ''
+  if (!['work', 'review'].includes(turn.phase) && turn.waitReason !== 'instance') return ''
   const task = turn.task.trim().replace(/\s+/gu, ' ')
   const chars = Array.from(task)
   return chars.length > 36 ? chars.slice(0, 36).join('') + '…' : task
 }
 
-export function hasLiveSummary(job) {
-  return (
-    job.kind === 'work' &&
-    job.status === 'running' &&
-    job.live?.some((s) => s.phase === 'waiting' || liveTask(s))
-  )
+// The pool can queue an instance before the runner creates its first live turn.
+// Keep these display records separate from the turns used to verify delivery.
+export function instanceQueue(job, now = Date.now()) {
+  const seen = new Set(job.live?.map((x) => x.instanceId))
+  const queue = []
+  for (const x of job.instances || []) {
+    if (x.ended != null || x.status !== 'queued' || (x.id && seen.has(x.id))) continue
+    if (x.id) seen.add(x.id)
+    const since = x.capacityWaitSince
+    const capacity =
+      job.status === 'running' &&
+      job.ended == null &&
+      Number.isFinite(since) &&
+      since > 0 &&
+      since >= (x.created ?? 0) &&
+      since <= now &&
+      !x.capacityWaits?.some((w) => Number.isFinite(w.end) && w.end > since && w.at <= w.end)
+    queue.push({
+      source: x,
+      instanceId: x.id,
+      instanceNumber: x.number,
+      role: x.role,
+      branch: x.branch,
+      task: x.task,
+      phase: 'waiting',
+      waitingFor: x.reviewOf || x.kind === 'review' ? 'review' : 'work',
+      since: capacity ? since : x.created,
+      waitReason: capacity ? 'instance' : undefined,
+    })
+  }
+  return queue
 }
-export function LiveProgress({ job, summary = false }) {
-  if (!hasLiveSummary(job)) return null
-  const turns = job.live.map((turn) => ({ turn, task: liveTask(turn) }))
+
+export function currentInstanceWaits(job, now) {
+  return job.status === 'running' ? instanceQueue(job, now).filter((x) => x.waitReason) : []
+}
+export function liveSummary(job, waits = currentInstanceWaits(job)) {
+  if (job.kind !== 'work' || job.status !== 'running') return []
+  const turns = [...(job.live || []), ...waits].map((turn) => ({ turn, task: liveTask(turn) }))
+  return turns.some(({ turn, task }) => turn.phase === 'waiting' || task) ? turns : []
+}
+export function LiveProgress({ turns, summary = false }) {
+  if (!turns.length) return null
   return (
     <span className="progress-live" role={summary ? undefined : 'status'}>
       {turns.map(({ turn, task }, i) => (
-        <span key={turn.key ?? i}>
+        <span key={turn.key ?? turn.instanceId ?? i}>
           <span>
             {turn.branch && turn.branch + ' '}
             {progressRole(turn) || '岗位待核实'}
@@ -465,17 +499,26 @@ function blockedInstance(proof, instance) {
   return { ...instance, instanceNumber: instance.number, instanceId: instance.id }
 }
 
-function taskFacts(job, org) {
+function taskFacts(job, org, capacity) {
   const roles = reviewRoles(job, org)
   const running = job.status === 'running'
   const groups = new Map()
   function group(x) {
     const key = x.branch || ''
     if (!groups.has(key))
-      groups.set(key, { branch: key, active: [], steps: [], waits: [], stops: [], instances: [] })
+      groups.set(key, {
+        branch: key,
+        active: [],
+        capacity: [],
+        steps: [],
+        waits: [],
+        stops: [],
+        instances: [],
+      })
     return groups.get(key)
   }
   if (running) for (const x of job.live || []) group(x).active.push(x)
+  for (const x of capacity) group(x).capacity.push(x)
   for (const w of job.dependencyWaits || [])
     if (!w.end && (running || job.status === 'blocked')) group(w).waits.push(w)
   for (const x of job.steps || [])
@@ -538,6 +581,7 @@ function taskFacts(job, org) {
       if (stopped) stage = '已停止'
       else if (job.status === 'stopping') stage = '停止中'
     } else if (active.length) stage = active.map(stageLabel).join('、')
+    else if (row.capacity.length) stage = row.capacity.map(liveLabel).join('、')
     else if (failed) stage = '执行失败'
     else if (blocked) stage = '执行受阻'
     else if (open.length && running) stage = '等待上游'
@@ -558,11 +602,12 @@ function taskFacts(job, org) {
       ...proof,
       stage,
       active,
+      waiting: [...active.filter((x) => x.phase === 'waiting'), ...row.capacity],
       open,
       dependency,
       issue,
       ending,
-      owner: active.map(who).join('、') || unknown,
+      owner: (active.length ? active : row.capacity).map(who).join('、') || unknown,
     })
   }
   return rows
@@ -768,9 +813,10 @@ function Disclosure({ label, Icon, children }) {
 }
 
 export function taskSummary(job, pending, prep, org) {
-  const rows = taskFacts(job, org)
+  const capacity = currentInstanceWaits(job)
+  const rows = taskFacts(job, org, capacity)
   const running = job.status === 'running'
-  const current = rows.filter((r) => r.active.length || r.open.length)
+  const current = rows.filter((r) => r.active.length || r.open.length || r.waiting.length)
   // Waiting on an upstream branch does not add another active participant.
   // Keep the same owner as the sole turn moves from its queue into execution.
   const live = running ? job.live || [] : []
@@ -799,6 +845,7 @@ export function taskSummary(job, pending, prep, org) {
       : ''
   return {
     rows,
+    turns: liveSummary(job, capacity),
     running,
     current,
     primary,
@@ -865,22 +912,19 @@ function TaskTopic({ job }) {
 }
 
 export function TaskFacts({ job, pending, prep, chat, org }) {
-  const { rows, running, current, primary, status, phase, single, owner, dependency, basis } = taskSummary(
-    job,
-    pending,
-    prep,
-    org,
-  )
+  const { rows, turns, running, current, primary, status, phase, single, owner, dependency, basis } =
+    taskSummary(job, pending, prep, org)
   const blocked =
     pending ||
     prep ||
     ['queued', 'failed', 'blocked', 'interrupted', 'stopping'].includes(job.status) ||
-    rows.some((r) => r.issue || r.open.length || r.active.some((x) => x.phase === 'waiting'))
+    rows.some((r) => r.issue || r.open.length || r.waiting.length)
   const time = Math.max(
     job.created || 0,
     job.ended || 0,
     job.steps?.at(-1)?.at || 0,
     ...(job.live || []).map((x) => x.since || 0),
+    ...turns.filter(({ turn }) => turn.waitReason === 'instance').map(({ turn }) => turn.since || 0),
     ...(job.dependencyWaits || []).map((x) => x.end || x.at || 0),
   )
   const receipts = job.steps.filter((x) => ['accept', 'report'].includes(x.phase) && !x.advisory)
@@ -915,7 +959,7 @@ export function TaskFacts({ job, pending, prep, chat, org }) {
         </span>
         <time>更新于 {fmt(time)}</time>
       </div>
-      {!chat && <LiveProgress job={job} />}
+      {!chat && <LiveProgress turns={turns} />}
       {job.status === 'queued' && <div>{job.waitingReason || '等待调度'}</div>}
       {job.acceptedInput?.id && job.acceptedInput.id === job.dependency?.id && (
         <div>
@@ -960,14 +1004,12 @@ export function TaskFacts({ job, pending, prep, chat, org }) {
             ))}
             {rows.map((r) => (
               <React.Fragment key={r.branch}>
-                {r.active
-                  .filter((x) => x.phase === 'waiting')
-                  .map((x, i) => (
-                    <div key={i}>
-                      分支 {r.branch || unknown} · {who(x)} · {stageLabel(x)} ·{' '}
-                      {waitReason(x.waitReason, '等待') || '具体原因待核实'}
-                    </div>
-                  ))}
+                {r.waiting.map((x, i) => (
+                  <div key={i}>
+                    分支 {r.branch || unknown} · {who(x)} · {stageLabel(x)} ·{' '}
+                    {waitReason(x.waitReason, '等待') || '具体原因待核实'}
+                  </div>
+                ))}
                 {r.open.map((w, i) => (
                   <div key={i}>
                     分支 {r.branch || unknown} · {w.role || unknown} · {fmt(w.at)} 起等待{' '}
