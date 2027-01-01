@@ -1549,11 +1549,18 @@ dialog:is(.delete-dialog, .modal.restart)[open] {
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
-.directory-picker {
-  container-type: size;
+.directory-picker > .dialog-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
 }
-.directory-picker .folder-list {
-  height: clamp(96px, calc(100cqh - 305px), 324px);
+.directory-picker .dialog-fields > * {
+  flex: none;
+}
+.directory-picker .dialog-fields > .folder-list {
+  flex: 1 0 96px;
+  min-height: 96px;
+  height: auto;
 }
 .materials > .mat-actions,
 .pref-detail > .actions:last-child {

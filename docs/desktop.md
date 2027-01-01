@@ -2,7 +2,7 @@
 
 从 [GitHub Releases](https://github.com/Asher-XunZhang/sinan/releases/latest) 下载对应系统的压缩包并完整解压。Apple 芯片的 Mac 选 `macOS-arm64`，将「司南.app」放进「应用程序」。Windows 64 位电脑选 `Windows-x64`，保留整个目录，运行「司南.exe」。首次打开后在「司南设置 → Agent 接入」检查本机命令和登录状态。
 
-0.12.1 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名。系统可能限制打开应用。也可以按下文从源码构建。
+0.12.2 的 Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名。系统可能限制打开应用。也可以按下文从源码构建。
 
 Windows 版把最小化、最大化和关闭按钮放在司南顶栏右侧。拖动顶栏空白区域可移动窗口。为保留系统按钮和原生窗口操作，采用 [Windows 标题栏设计](https://learn.microsoft.com/en-us/windows/apps/design/basics/titlebar-design)与 [Electron 自定义标题栏](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar)的做法，给按钮留出系统实际占用的宽度。[Electron 会忽略拖动区内的指针事件](https://www.electronjs.org/docs/latest/tutorial/custom-window-interactions)。因此打开面板时暂时停用顶栏拖动，并让弹窗和菜单避开系统按钮。关闭后恢复拖动。[窗口恢复测试](../desktop/test-window-restore.mjs)检查关闭按钮、托盘恢复、模拟唤醒和草稿保留。
 

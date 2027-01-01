@@ -51,13 +51,20 @@ const maintenance = {
   openIncident: '准备独立修复',
   stopIncident: '保留原断点',
 }
-function NumberRule({ p, act, locked }) {
+function NumberRule({ p, act, locked, back }) {
   const managed = p.managedRelease
   const value = numberingFor(p)
   const baseline = versionBase(p)
-  const [draft, edit] = useState(null)
+  const initial = {
+    previous: p.numbering?.id,
+    baseline,
+    managed: !!managed,
+    rule: { part: value.part, step: value.step, base: baseline },
+  }
+  const [draft, edit] = useState(back ? initial : null)
   const [busy, wait] = useState(false)
-  const v = draft?.rule || { part: value.part, step: value.step, base: baseline }
+  const v = draft?.rule || initial.rule
+  const cancel = () => (back ? back() : edit(null))
   const off = v.part === 'off'
   const set = (k, x) => edit({ ...draft, rule: { ...v, [k]: x } })
   const enabled = !locked && !p.repairLease && (!managed || managed.stage === 'idle')
@@ -74,70 +81,69 @@ function NumberRule({ p, act, locked }) {
     if (busy || error || !enabled) return
     wait(true)
     try {
-      if (await act({ type: 'releaseNumbering', id: p.id, ...draft }, '已保存本项目的版本规则。'))
-        edit(null)
+      if (await act({ type: 'releaseNumbering', id: p.id, ...draft }, '已保存本项目的版本规则。')) cancel()
     } finally {
       wait(false)
     }
   }
   return (
     <section className="number-rule">
-      <div className="between">
-        <b>版本递增</b>
-        {!draft && (
-          <button
-            type="button"
-            className="textlink"
-            disabled={!enabled}
-            onClick={() => edit({ previous: p.numbering?.id, baseline, managed: !!managed, rule: v })}
-          >
-            修改规则
-          </button>
-        )}
-      </div>
+      {!back && (
+        <div className="between">
+          <b>版本递增</b>
+          {!draft && (
+            <button type="button" className="textlink" disabled={!enabled} onClick={() => edit(initial)}>
+              修改规则
+            </button>
+          )}
+        </div>
+      )}
       {draft ? (
         <form onSubmit={save}>
-          <label>
-            递增位置
-            <select aria-label="递增位置" value={v.part} onChange={(e) => set('part', e.target.value)}>
-              {!managed && <option value="off">仅使用文件指纹</option>}
-              {parts.map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {!off && (
-            <div className="number-inputs">
-              <label>
-                基准版本
-                <input
-                  value={v.base}
-                  readOnly={!!managed}
-                  onChange={(e) => set('base', e.target.value.trim())}
-                />
-              </label>
-              <label>
-                步长
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={v.step || ''}
-                  onChange={(e) => set('step', Number(e.target.value))}
-                />
-              </label>
-            </div>
-          )}
-          <small>
-            {managed
-              ? '从已安装版本递增，适用于后续自主发布。'
-              : '编号随交付物发送，不修改源文件。外部目标须回传编号。'}
-          </small>
-          {error ? <small role="alert">{error}</small> : preview && <output>下一版 v{preview}</output>}
-          <div className="group">
-            <button className="btn" type="button" onClick={() => edit(null)}>
+          <div className={back ? 'dialog-fields' : 'release-fields'}>
+            <label>
+              递增位置
+              <select aria-label="递增位置" value={v.part} onChange={(e) => set('part', e.target.value)}>
+                {!managed && <option value="off">仅使用文件指纹</option>}
+                {parts.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {!off && (
+              <div className="number-inputs">
+                <label>
+                  基准版本
+                  <input
+                    value={v.base}
+                    readOnly={!!managed}
+                    onChange={(e) => set('base', e.target.value.trim())}
+                  />
+                </label>
+                <label>
+                  步长
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={v.step || ''}
+                    onChange={(e) => set('step', Number(e.target.value))}
+                  />
+                </label>
+              </div>
+            )}
+            <small>
+              {managed
+                ? '从已安装版本递增，适用于后续自主发布。'
+                : '编号随交付物发送，不修改源文件。外部目标须回传编号。'}
+            </small>
+            {error ? <small role="alert">{error}</small> : preview && <output>下一版 v{preview}</output>}
+            {!enabled && <small>项目或发布正在进行，空闲后可修改版本规则。</small>}
+          </div>
+          <div className={back ? 'actions' : 'group'}>
+            <button className="btn" type="button" disabled={busy} onClick={cancel}>
               取消
             </button>
             <button className="btn primary" disabled={busy || !!error || !enabled}>
@@ -160,7 +166,7 @@ function NumberRule({ p, act, locked }) {
   )
 }
 
-function ChannelForm({ project: p, act, close, projects }) {
+function ChannelForm({ project: p, act, close, projects, settings = false, blocked }) {
   const [v, edit] = useState(
     p.channel || {
       kind: 'website',
@@ -182,7 +188,7 @@ function ChannelForm({ project: p, act, close, projects }) {
           {
             type: 'releaseConfig',
             id: p.id,
-            previous: p.channel?.id,
+            previous: v.id,
             config: config && {
               ...config,
               source: config.auto && config.target !== 'local' ? config.source : undefined,
@@ -200,112 +206,215 @@ function ChannelForm({ project: p, act, close, projects }) {
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        save(v)
+        if (!blocked) save(v)
       }}
     >
-      <label>
-        交付类型
-        <Picker label="交付类型" value={v.kind} options={kinds} onChange={(value) => set('kind', value)} />
-      </label>
-      <label>
-        交付文件
-        <input
-          required
-          placeholder="如 release/manifest.json"
-          value={v.artifact}
-          onChange={(e) => set('artifact', e.target.value)}
-        />
-      </label>
-      <small>填写项目内相对路径。单文件最大 16 MB，大型构建请用包含版本、地址和指纹的清单。</small>
-      <label>
-        发布目标
-        <input required value={v.target} onChange={(e) => set('target', e.target.value)} />
-      </label>
-      <small>
-        {v.target === 'local'
-          ? 'local 仅保存到本机交付目录并核对文件，不会安装或上线。'
-          : '填写本机已授权的 CI/CD 目标名。验收和发布时将向该目标发送交付文件和验收条件。'}
-      </small>
-      {v.target !== 'local' && (
-        <details>
-          <summary>如何连接 CI/CD</summary>
-          <small>
-            在司南数据目录的 delivery/targets 下登记目标名对应的 JSON
-            文件。先替换服务地址，按需授权。凭据仅放在本机。
-          </small>
-          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            {JSON.stringify(
-              {
-                url: 'https://ci.example.org/delivery',
-                org: p.org,
-                project: p.id,
-                directory: p.directory,
-                kind: v.kind,
-                artifact: v.artifact,
-                auto: v.auto,
-                rollback: v.rollback,
-                source: v.auto ? v.source : undefined,
-              },
-              null,
-              2,
-            )}
-          </pre>
-        </details>
-      )}
-      <label>
-        验收条件
-        <textarea
-          value={v.condition}
-          required
-          rows="2"
-          maxLength={500}
-          placeholder="例如，正式地址的首页显示本次版本"
-          onChange={(e) => set('condition', e.target.value)}
-        />
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={v.auto} onChange={(e) => set('auto', e.target.checked)} />
-        独立复核并签收后自动发布
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={v.rollback} onChange={(e) => set('rollback', e.target.checked)} />
-        允许回退，生效检查失败时恢复上一版
-      </label>
-      {v.target !== 'local' && v.auto && (
+      <div className={settings ? 'dialog-fields' : 'release-fields'}>
+        {settings && (
+          <p className="release-note">{blocked || '保存后仅对新任务生效。每个页面的设置需单独保存。'}</p>
+        )}
         <label>
-          允许申请修复的项目
+          交付类型
           <Picker
-            label="允许申请修复的项目"
-            value={v.source || ''}
-            options={[['', '不联动'], ...projects.filter((x) => x.id !== p.id).map((x) => [x.id, x.name])]}
-            onChange={(value) => set('source', value)}
+            label="交付类型"
+            value={v.kind}
+            options={kinds}
+            onChange={(value) => set('kind', value)}
           />
-          <small>仅转交问题类别。上游版本生效后，从受阻任务的断点继续。</small>
         </label>
-      )}
-      <div className="group">
-        <button className="btn primary" type="submit" disabled={busy}>
-          保存发布设置
-        </button>
-        <button className="btn" type="button" onClick={close}>
-          取消
-        </button>
+        <label>
+          交付文件
+          <input
+            required
+            placeholder="如 release/manifest.json"
+            value={v.artifact}
+            onChange={(e) => set('artifact', e.target.value)}
+          />
+        </label>
+        <small>填写项目内相对路径。单文件最大 16 MB，大型构建请用包含版本、地址和指纹的清单。</small>
+        <label>
+          发布目标
+          <input required value={v.target} onChange={(e) => set('target', e.target.value)} />
+        </label>
+        <small>
+          {v.target === 'local'
+            ? 'local 仅保存到本机交付目录并核对文件，不会安装或上线。'
+            : '填写本机已授权的 CI/CD 目标名。验收和发布时将向该目标发送交付文件和验收条件。'}
+        </small>
+        {v.target !== 'local' && (
+          <details>
+            <summary>如何连接 CI/CD</summary>
+            <small>
+              在司南数据目录的 delivery/targets 下登记目标名对应的 JSON
+              文件。先替换服务地址，按需授权。凭据仅放在本机。
+            </small>
+            <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {JSON.stringify(
+                {
+                  url: 'https://ci.example.org/delivery',
+                  org: p.org,
+                  project: p.id,
+                  directory: p.directory,
+                  kind: v.kind,
+                  artifact: v.artifact,
+                  auto: v.auto,
+                  rollback: v.rollback,
+                  source: v.auto ? v.source : undefined,
+                },
+                null,
+                2,
+              )}
+            </pre>
+          </details>
+        )}
+        <label>
+          验收条件
+          <textarea
+            value={v.condition}
+            required
+            rows="2"
+            maxLength={500}
+            placeholder="例如，正式地址的首页显示本次版本"
+            onChange={(e) => set('condition', e.target.value)}
+          />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={v.auto} onChange={(e) => set('auto', e.target.checked)} />
+          独立复核并签收后自动发布
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={v.rollback} onChange={(e) => set('rollback', e.target.checked)} />
+          允许回退，生效检查失败时恢复上一版
+        </label>
+        {v.target !== 'local' && v.auto && (
+          <label>
+            允许申请修复的项目
+            <Picker
+              label="允许申请修复的项目"
+              value={v.source || ''}
+              options={[
+                ['', '不联动'],
+                ...projects.filter((x) => x.id !== p.id).map((x) => [x.id, x.name]),
+              ]}
+              onChange={(value) => set('source', value)}
+            />
+            <small>仅转交问题类别。上游版本生效后，从受阻任务的断点继续。</small>
+          </label>
+        )}
+      </div>
+      <div className={settings ? 'actions' : 'group'}>
         {p.channel && (
           <button className="textlink" type="button" disabled={busy} onClick={() => save(null)}>
             关闭发布
           </button>
         )}
+        <button className="btn" type="button" disabled={busy} onClick={close}>
+          取消
+        </button>
+        <button className="btn primary" type="submit" disabled={busy || !!blocked}>
+          保存发布设置
+        </button>
       </div>
     </form>
   )
 }
+function releaseState(p) {
+  const r = p.channel && p.release?.channel === p.channel.id ? p.release : null
+  return { r, locked: ['sending', 'queued', 'waiting', 'unknown', 'paused'].includes(r?.state) }
+}
+
+export function ProjectPreferences({ project: p, projects, jobs, act, busy, children }) {
+  const [page, show] = useState('general')
+  const [mounted, mount] = useState({})
+  const [pending, wait] = useState(false)
+  const { r, locked } = releaseState(p)
+  const working = jobs.some(
+    (j) => j.project === p.id && ['queued', 'running', 'interrupted', 'stopping'].includes(j.status),
+  )
+  const blocked = working
+    ? '项目正在执行任务，空闲后可保存发布设置。'
+    : !p.write || p.review === 'none'
+      ? '请先在「基本设置」开启文件写入，选择独立复核方式并保存。'
+      : ''
+  const unavailable = p.managedRelease
+    ? '本机维护程序已接管此项目的发布。'
+    : p.repairLease
+      ? '请等待独立修复结束。'
+      : locked
+        ? '当前发布尚未结束，请在项目详情中查看进度或核对结果。'
+        : ''
+  const select = (key) => {
+    mount((prev) => ({ ...prev, [key]: true }))
+    show(key)
+  }
+  const back = (key) => {
+    mount((prev) => ({ ...prev, [key]: false }))
+    show('general')
+  }
+  async function submit(...args) {
+    wait(true)
+    try {
+      return await act(...args)
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <div className="project-preferences">
+      <div className="project-sections" role="group" aria-label="项目设置分类">
+        {Object.entries({ general: '基本设置', release: '发布设置', version: '版本递增' }).map(
+          ([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={page === key}
+              disabled={busy || pending}
+              onClick={() => select(key)}
+            >
+              {label}
+            </button>
+          ),
+        )}
+      </div>
+      <div className="project-panel" hidden={page !== 'general'}>
+        {children}
+      </div>
+      {mounted.release && (
+        <div className="project-panel project-release" hidden={page !== 'release'}>
+          {unavailable ? (
+            <p role="status">{unavailable}</p>
+          ) : (
+            <ChannelForm
+              settings
+              project={p}
+              projects={projects}
+              act={submit}
+              blocked={blocked}
+              close={() => back('release')}
+            />
+          )}
+        </div>
+      )}
+      {mounted.version && (
+        <div className="project-panel project-release" hidden={page !== 'version'}>
+          <NumberRule
+            p={p}
+            act={submit}
+            locked={working || locked || r?.state === 'ready'}
+            back={() => back('version')}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ProjectRelease({ project: p, act, projects }) {
   const [editing, edit] = useState(false)
   const [busy, wait] = useState(false)
   const m = p.managedRelease,
-    c = p.channel,
-    r = c && p.release?.channel === c.id ? p.release : null
-  const locked = ['sending', 'queued', 'waiting', 'unknown', 'paused'].includes(r?.state)
+    c = p.channel
+  const { r, locked } = releaseState(p)
   const action = (type, label) => (
     <button
       type="button"

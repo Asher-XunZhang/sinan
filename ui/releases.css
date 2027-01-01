@@ -83,3 +83,74 @@
 .number-rule button:disabled {
   opacity: 0.6;
 }
+
+.release-fields {
+  display: contents;
+}
+.modal-body:has(> .project-preferences) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.project-preferences {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+}
+.project-sections {
+  display: flex;
+  align-items: stretch;
+  border-radius: 11px;
+  padding: 4px;
+  background: var(--well);
+}
+.project-sections button {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 8px 2px;
+  border-radius: 8px;
+}
+.project-sections button[aria-pressed='true'] {
+  color: var(--accent);
+  font-weight: 650;
+  background: var(--paper);
+  box-shadow: 0 1px 4px #12304a16;
+}
+.project-panel[hidden] {
+  display: none;
+}
+.project-panel,
+.project-panel .number-rule,
+.project-panel form {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.project-panel form {
+  display: flex;
+  flex-direction: column;
+}
+.project-panel .dialog-fields {
+  scroll-padding-block: 8px;
+}
+.project-panel .actions .textlink {
+  margin-right: auto;
+  color: light-dark(#b04745, #ffa79b);
+}
+.project-panel form small,
+.project-panel .release-note {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.project-panel .release-note {
+  background: var(--well);
+  padding: 10px 12px;
+  border-radius: 9px;
+}

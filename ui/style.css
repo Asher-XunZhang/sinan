@@ -1797,7 +1797,8 @@ summary {
 .locations,
 .folder-path,
 .folder-path > div,
-.folder-selected,
+.folder-address,
+.drive-list,
 .folder-search {
   display: flex;
   align-items: center;
@@ -1878,20 +1879,37 @@ summary {
 .folder-list button svg:last-child {
   margin-left: auto;
 }
-.folder-selected {
-  color: var(--fg);
-  background: var(--canvas);
-  padding: 10px 12px;
-  border-radius: 8px;
-  gap: 9px;
-  font-size: 12px;
-  overflow-wrap: anywhere;
+.folder-address input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 11px;
 }
-.folder-selected svg {
-  width: 16px;
-  height: 16px;
-  flex: none;
+.drive-list {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.drive-list b {
+  margin-right: 4px;
+}
+.drive-list button:not(.icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+}
+.drive-list button[aria-pressed='true'] {
+  background: var(--well);
+  border-color: var(--accent);
   color: var(--accent);
+}
+.drive-list button:not(.icon) svg {
+  width: 15px;
+}
+.drive-list .icon {
+  margin-left: auto;
 }
 
 .learning {

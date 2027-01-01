@@ -4,10 +4,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 const url = 'http://127.0.0.1:' + (process.env.COUNCIL_PORT || 47831)
-const uri = 'ui://sinan/council-0.12.1.html'
+const uri = 'ui://sinan/council-0.12.2.html'
 const mimeType = 'text/html;profile=mcp-app'
 const headers = { 'x-council': '1' }
-const version = '0.12.1'
+const version = '0.12.2'
 const resource = { uri, name: '司南 · 组织控制台', mimeType }
 const ro = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const tools = [
@@ -131,7 +131,10 @@ const tools = [
   {
     name: 'council_directories',
     description: 'List folders at one level of the local project picker.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' }, hidden: { type: 'boolean' } } },
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string' }, hidden: { type: 'boolean' }, drivesOnly: { type: 'boolean' } },
+    },
     annotations: ro,
     _meta: { ui: { visibility: ['app'] } },
   },

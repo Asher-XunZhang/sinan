@@ -1,3 +1,4 @@
+import { ProjectPreferences } from './releases'
 import { TopicSettings } from './topics'
 import { wouldCycle } from '../plugins/codex-council/lib/relations.mjs'
 import { departmentName } from '../plugins/codex-council/lib/relations.mjs'
@@ -492,8 +493,7 @@ export function Forms({
       setBusy(false)
     }
   }
-  return (
-    <Modal size={type === 'rename' ? 'small' : 'regular'} name={titles[type]} close={close}>
+  const form = (
       <ActionForm onSave={save}>
         <div className="dialog-fields">
           {type === 'rename' &&
@@ -608,6 +608,7 @@ export function Forms({
                   </button>
                 )}
               </div>
+              {!d.id && <small>接入后，可在「项目设置」中配置发布和版本递增。</small>}
               {area('goal', '长期维护目标', '每轮都应检查什么，哪些变更允许自动执行')}
               {d.manager || d.owner !== 'auto' ? (
                 <div className="learning">
@@ -819,6 +820,15 @@ export function Forms({
           </button>
         </div>
       </ActionForm>
+  )
+  const current = type === 'project' && d.id && projects.find((p) => p.id === d.id)
+  return (
+    <Modal size={type === 'rename' ? 'small' : 'regular'} name={titles[type]} close={close}>
+      {current ? (
+        <ProjectPreferences project={current} {...{ act, projects, jobs, busy }}>
+          {form}
+        </ProjectPreferences>
+      ) : form}
     </Modal>
   )
 }

@@ -1,7 +1,26 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { ArrowUp, ChevronRight, Folder, FolderOpen, Search, House } from 'lucide-react'
+import {
+  ArrowUp,
+  ChevronRight,
+  Folder,
+  HardDrive,
+  ArrowRight,
+  RefreshCw,
+  Search,
+  House,
+} from 'lucide-react'
 import { Modal, IconBtn } from './common'
-import { request, headers } from './request'
+import { readJSON, headers } from './request'
+
+async function readDirectory(options) {
+  const { ok, body } = await readJSON('/api/directories', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  })
+  if (!ok) throw Error(body.error)
+  return body
+}
 
 export function DirectoryPicker({ initial, close, select, exporting = false }) {
   const [view, show] = useState(null),
@@ -12,30 +31,48 @@ export function DirectoryPicker({ initial, close, select, exporting = false }) {
   const [count, more] = useState(100)
   const list = useRef(),
     trail = useRef()
-  async function open(path, includeHidden = hidden) {
+  const [address, changeAddress] = useState(initial || '')
+  const [drives, setDrives] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const navigation = useRef(0)
+  const path = /^[a-z]:$/i.test(address.trim()) ? address.trim() + '\\' : address.trim()
+  const changed = path !== view?.path
+  async function refresh() {
+    setRefreshing(true)
+    try {
+      const { drives } = await readDirectory({ drivesOnly: true })
+      setDrives(drives)
+    } catch {
+      setDrives([])
+    } finally {
+      setRefreshing(false)
+    }
+  }
+  async function open(path, includeHidden = hidden, confirm = false) {
+    const token = ++navigation.current
     load(true)
     toggle(includeHidden)
     alert('')
     try {
-      const res = await request('/api/directories', {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path, hidden: includeHidden }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw Error(data.error)
+      const data = await readDirectory({ path, hidden: includeHidden })
+      if (token !== navigation.current) return
       show(data)
+      changeAddress(data.path)
       filter('')
       more(100)
+      if (confirm && (exporting || data.parent)) select(data)
     } catch (err) {
+      if (token !== navigation.current) return
+      if (path) changeAddress(path)
       toggle(hidden)
       alert(err.message || '读取目录失败，请重试。')
     } finally {
-      load(false)
+      if (token === navigation.current) load(false)
     }
   }
   useEffect(() => {
-    open(initial || '')
+    refresh()
+    open(path)
     function escape(e) {
       if (e.key === 'Escape') {
         e.stopPropagation()
@@ -43,7 +80,10 @@ export function DirectoryPicker({ initial, close, select, exporting = false }) {
       }
     }
     document.addEventListener('keydown', escape, true)
-    return () => document.removeEventListener('keydown', escape, true)
+    return () => {
+      navigation.current++
+      document.removeEventListener('keydown', escape, true)
+    }
   }, [])
   useEffect(() => {
     if (trail.current) trail.current.scrollLeft = trail.current.scrollWidth
@@ -56,6 +96,51 @@ export function DirectoryPicker({ initial, close, select, exporting = false }) {
     <Modal name={exporting ? '选择导出目录' : '选择项目目录'} close={close}>
       <div className="directory-picker" aria-busy={busy}>
         <div className="dialog-fields">
+          <div className="folder-address">
+            <input
+              aria-label="目录路径"
+              placeholder="输入或粘贴完整路径"
+              spellCheck={false}
+              value={address}
+              readOnly={busy}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => {
+                changeAddress(e.target.value)
+                alert('')
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  if (path && !busy) open(path)
+                }
+              }}
+            />
+            <IconBtn title="前往目录" disabled={!path || busy} onClick={() => open(path)}>
+              <ArrowRight />
+            </IconBtn>
+          </div>
+          {drives && (
+            <div className="drive-list" role="group" aria-label="此电脑">
+              <b>此电脑</b>
+              {drives.map((drive) => (
+                <button
+                  type="button"
+                  key={drive}
+                  title={drive}
+                  disabled={busy}
+                  aria-pressed={view?.crumbs[0].path.toLowerCase() === drive.toLowerCase()}
+                  onClick={() => open(drive)}
+                >
+                  <HardDrive />
+                  {drive.slice(0, 2)}
+                </button>
+              ))}
+              {!drives.length && <small>未读到盘符，可输入路径</small>}
+              <IconBtn title="刷新盘符" disabled={refreshing} onClick={refresh}>
+                <RefreshCw />
+              </IconBtn>
+            </div>
+          )}
           {view && (
             <>
               <div className="locations">
@@ -147,18 +232,15 @@ export function DirectoryPicker({ initial, close, select, exporting = false }) {
             <label className="check">
               <input
                 type="checkbox"
-                disabled={busy}
+                disabled={busy || changed}
                 checked={hidden}
                 onChange={(e) => open(view.path, e.target.checked)}
               />
               显示隐藏目录
             </label>
           )}
-          {view && (
-            <p className="folder-selected">
-              <FolderOpen />
-              {view.path}
-            </p>
+          {view && !changed && !exporting && !view.parent && (
+            <small>请选择盘内的项目文件夹，不能直接使用根目录。</small>
           )}
         </div>
         <div className="actions">
@@ -168,8 +250,8 @@ export function DirectoryPicker({ initial, close, select, exporting = false }) {
           <button
             type="button"
             className="btn primary"
-            disabled={!view || (!exporting && !view.parent) || busy || !!error}
-            onClick={() => select(view)}
+            disabled={!path || busy || (!changed && !exporting && !view?.parent)}
+            onClick={() => open(path, hidden, true)}
           >
             选择此目录
           </button>

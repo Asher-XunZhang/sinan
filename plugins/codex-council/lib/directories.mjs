@@ -1,4 +1,6 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse } from 'node:path'
 
@@ -10,8 +12,26 @@ async function isFolder(path) {
   }
 }
 
+// Ask Windows for the drive letters, without opening every mapped share or
+// removable disk. Folder browsing and typed paths work even without PowerShell.
+async function listDrives() {
+  if (process.platform !== 'win32') return null
+  try {
+    const exe = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const { stdout } = await promisify(execFile)(
+      exe,
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '[Environment]::GetLogicalDrives()'],
+      { windowsHide: true, timeout: 4000, maxBuffer: 8192 },
+    )
+    return stdout.split(/\r?\n/).filter((drive) => /^[A-Z]:\\$/i.test(drive))
+  } catch {
+    return []
+  }
+}
+
 // A single level at a time. No file contents or recursive scans.
-export async function directories({ path, hidden = false } = {}) {
+export async function directories({ path, hidden = false, drivesOnly = false } = {}) {
+  if (drivesOnly === true) return { drives: await listDrives() }
   const home = homedir()
   const shortcuts = [{ name: '个人目录', path: home }]
   for (const [key, name] of [
@@ -46,7 +66,7 @@ export async function directories({ path, hidden = false } = {}) {
   const crumbs = []
   for (let dir = current; dir !== root; dir = dirname(dir))
     crumbs.unshift({ path: dir, name: basename(dir) })
-  crumbs.unshift({ path: root, name: '本机' })
+  crumbs.unshift({ path: root, name: process.platform === 'win32' ? root.slice(0, -1) : '本机' })
   return {
     path: current,
     name: basename(current),
