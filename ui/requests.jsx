@@ -86,246 +86,248 @@ function Card({ roles, entry: x, next, act, projects, close, inline, count, draf
         if (inline && e.key === 'Escape' && !e.nativeEvent.isComposing) close?.()
       }}
     >
-      {inline && !office ? (
-        <div className="ask-heading">
+      <div className="dialog-fields">
+        {inline && !office ? (
+          <div className="ask-heading">
+            <small>
+              {x.role} · {titles[x.kind]}
+              {queue}
+            </small>
+            <button
+              ref={toggleRef}
+              className="icon"
+              aria-label="收起问题"
+              aria-expanded="true"
+              onClick={close}
+            >
+              <ChevronDown />
+            </button>
+          </div>
+        ) : (
           <small>
-            {x.role} · {titles[x.kind]}
+            {x.orgName} · {x.role} {x.project && ' · ' + x.project}
+            {office && ' · ' + titles[x.kind]}
             {queue}
           </small>
-          <button
-            ref={toggleRef}
-            className="icon"
-            aria-label="收起问题"
-            aria-expanded="true"
-            onClick={close}
-          >
-            <ChevronDown />
-          </button>
-        </div>
-      ) : (
-        <small>
-          {x.orgName} · {x.role} {x.project && ' · ' + x.project}
-          {office && ' · ' + titles[x.kind]}
-          {queue}
-        </small>
-      )}
-      {(!inline || business || office) && <p>{x.goal}</p>}
-      {x.reason && <strong>{x.reason}</strong>}
-      {business && !x.active && (
-        <p>
-          拟由「{x.assignment?.toTitle || x.role}」{x.assignment?.team ? '安排团队执行' : '执行'}。
-          {x.assignment?.reason}
-        </p>
-      )}
-      {x.network && (
-        <pre>
-          {x.network.protocol}://{x.network.host}
-        </pre>
-      )}
-      {x.command && <pre>{x.command}</pre>}
-      {x.cwd && <p>工作目录　{x.cwd}</p>}
-      {x.root && <p>请求写入的目录　{x.root}</p>}
-      {x.changes?.map((c, i) => (
-        <pre key={i}>
-          {c.path}
-          {'\n'}
-          {c.diff}
-        </pre>
-      ))}
-      {x.permissions && <pre>{JSON.stringify(x.permissions, null, 2)}</pre>}
-      {x.questions?.map((q, i) => {
-        const update = (v) =>
-          set((old) => {
-            const next = [...old]
-            next[i] = v
-            return next
-          })
-        return (
-          <fieldset key={i}>
-            <legend>{q.question}</legend>
-            {q.options?.map((option, k) => (
-              <button
-                className="ask-option"
-                disabled={busy}
-                key={option.label}
-                aria-pressed={values[i] === option.label}
-                onClick={() => update(option.label)}
-              >
-                {inline && (
-                  <span className="ask-marker" aria-hidden="true">
-                    {values[i] === option.label ? <Check /> : k + 1}
+        )}
+        {(!inline || business || office) && <p>{x.goal}</p>}
+        {x.reason && <strong>{x.reason}</strong>}
+        {business && !x.active && (
+          <p>
+            拟由「{x.assignment?.toTitle || x.role}」{x.assignment?.team ? '安排团队执行' : '执行'}。
+            {x.assignment?.reason}
+          </p>
+        )}
+        {x.network && (
+          <pre>
+            {x.network.protocol}://{x.network.host}
+          </pre>
+        )}
+        {x.command && <pre>{x.command}</pre>}
+        {x.cwd && <p>工作目录　{x.cwd}</p>}
+        {x.root && <p>请求写入的目录　{x.root}</p>}
+        {x.changes?.map((c, i) => (
+          <pre key={i}>
+            {c.path}
+            {'\n'}
+            {c.diff}
+          </pre>
+        ))}
+        {x.permissions && <pre>{JSON.stringify(x.permissions, null, 2)}</pre>}
+        {x.questions?.map((q, i) => {
+          const update = (v) =>
+            set((old) => {
+              const next = [...old]
+              next[i] = v
+              return next
+            })
+          return (
+            <fieldset key={i}>
+              <legend>{q.question}</legend>
+              {q.options?.map((option, k) => (
+                <button
+                  className="ask-option"
+                  disabled={busy}
+                  key={option.label}
+                  aria-pressed={values[i] === option.label}
+                  onClick={() => update(option.label)}
+                >
+                  {inline && (
+                    <span className="ask-marker" aria-hidden="true">
+                      {values[i] === option.label ? <Check /> : k + 1}
+                    </span>
+                  )}
+                  <span>
+                    {option.label}
+                    {option.description && <small>{option.description}</small>}
                   </span>
-                )}
-                <span>
-                  {option.label}
-                  {option.description && <small>{option.description}</small>}
-                </span>
-              </button>
-            ))}
-            {x.suggestion ? (
-              <textarea
-                readOnly={busy}
-                aria-label={q.question}
-                rows={3}
-                maxLength={1000}
-                value={values[i] || ''}
-                onChange={(e) => update(e.target.value)}
-              />
-            ) : (
-              <input
-                readOnly={busy}
-                aria-label={q.question}
-                maxLength={business || clarification ? 1000 : 4000}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat && !busy && ok)
-                    submit(true)
-                }}
-                value={values[i] || ''}
-                placeholder={q.options?.length ? '选择或填写答案' : '填写答案'}
-                onChange={(e) => update(e.target.value)}
+                </button>
+              ))}
+              {x.suggestion ? (
+                <textarea
+                  readOnly={busy}
+                  aria-label={q.question}
+                  rows={3}
+                  maxLength={1000}
+                  value={values[i] || ''}
+                  onChange={(e) => update(e.target.value)}
+                />
+              ) : (
+                <input
+                  readOnly={busy}
+                  aria-label={q.question}
+                  maxLength={business || clarification ? 1000 : 4000}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat && !busy && ok)
+                      submit(true)
+                  }}
+                  value={values[i] || ''}
+                  placeholder={q.options?.length ? '选择或填写答案' : '填写答案'}
+                  onChange={(e) => update(e.target.value)}
+                />
+              )}
+            </fieldset>
+          )
+        })}
+        {business && x.supplement && <p className="confirmation-extra">已补充 · {x.supplement}</p>}
+        {combine && (
+          <div className="confirmation-merge">
+            <small>同一对话还有一条待确认</small>
+            <p>{next.goal}</p>
+            <button
+              type="button"
+              className="textlink"
+              disabled={busy}
+              onClick={async () => {
+                wait(true)
+                await act(
+                  {
+                    type: 'confirmMessage',
+                    org: x.org,
+                    rev: x.rev,
+                    id: x.id,
+                    allow: true,
+                    editVersion: x.editVersion,
+                    merge: next.id,
+                    mergeVersion: next.editVersion,
+                  },
+                  '已合并，请核对后确认',
+                )
+                wait(false)
+              }}
+            >
+              作为补充合并到本任务
+            </button>
+          </div>
+        )}
+        {business && !x.active && (
+          <div className="confirmation-picker">
+            {(!x.canCreate && !projects.length) ||
+            (x.projectId && !projects.some((p) => p.id === x.projectId))
+              ? '暂无获授权的项目，请核对分工或取消。'
+              : '执行项目'}
+            {x.canCreate && (
+              <div className="destination" role="group" aria-label="项目来源">
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={!fresh}
+                  onClick={() => {
+                    if (fresh) pick(prior)
+                  }}
+                >
+                  已有项目
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={fresh}
+                  onClick={() => {
+                    if (!fresh) {
+                      remember(project)
+                      pick('new')
+                    }
+                  }}
+                >
+                  新建空白项目
+                </button>
+              </div>
+            )}
+            {!fresh && (
+              <Picker
+                label="执行项目"
+                value={project}
+                onChange={pick}
+                disabled={busy || !!x.projectId}
+                options={[
+                  ['', '选择项目'],
+                  ...projects.map((p) => [p.id, p.name, p.write ? '可写' : '只读']),
+                ]}
               />
             )}
-          </fieldset>
-        )
-      })}
-      {business && x.supplement && <p className="confirmation-extra">已补充 · {x.supplement}</p>}
-      {combine && (
-        <div className="confirmation-merge">
-          <small>同一对话还有一条待确认</small>
-          <p>{next.goal}</p>
-          <button
-            type="button"
-            className="textlink"
-            disabled={busy}
-            onClick={async () => {
-              wait(true)
-              await act(
-                {
-                  type: 'confirmMessage',
-                  org: x.org,
-                  rev: x.rev,
-                  id: x.id,
-                  allow: true,
-                  editVersion: x.editVersion,
-                  merge: next.id,
-                  mergeVersion: next.editVersion,
-                },
-                '已合并，请核对后确认',
-              )
-              wait(false)
-            }}
-          >
-            作为补充合并到本任务
-          </button>
-        </div>
-      )}
-      {business && !x.active && (
-        <div className="confirmation-picker">
-          {(!x.canCreate && !projects.length) ||
-          (x.projectId && !projects.some((p) => p.id === x.projectId))
-            ? '暂无获授权的项目，请核对分工或取消。'
-            : '执行项目'}
-          {x.canCreate && (
-            <div className="destination" role="group" aria-label="项目来源">
-              <button
-                type="button"
-                disabled={busy}
-                aria-pressed={!fresh}
-                onClick={() => {
-                  if (fresh) pick(prior)
-                }}
-              >
-                已有项目
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                aria-pressed={fresh}
-                onClick={() => {
-                  if (!fresh) {
-                    remember(project)
-                    pick('new')
-                  }
-                }}
-              >
-                新建空白项目
-              </button>
-            </div>
-          )}
-          {!fresh && (
-            <Picker
-              label="执行项目"
-              value={project}
-              onChange={pick}
-              disabled={busy || !!x.projectId}
-              options={[
-                ['', '选择项目'],
-                ...projects.map((p) => [p.id, p.name, p.write ? '可写' : '只读']),
-              ]}
+            {selected && (
+              <small>
+                {selected.directory} · {selected.write ? '可写' : '只读'} · 复核由
+                {selected.review === 'adaptive'
+                  ? '组织按任务安排'
+                  : selected.review === 'parent'
+                    ? '执行人的直属上级负责'
+                    : selected.review === 'none'
+                      ? '协作关系决定'
+                      : (roles.find((r) => r.id === selected.review)?.title || '项目配置') + '负责'}
+              </small>
+            )}
+          </div>
+        )}
+        {fresh && (
+          <label>
+            新项目名称
+            <input
+              aria-label="新项目名称"
+              readOnly={busy}
+              value={name}
+              maxLength={80}
+              onChange={(e) => rename(e.target.value)}
+              placeholder="自定义项目名称"
             />
-          )}
-          {selected && (
             <small>
-              {selected.directory} · {selected.write ? '可写' : '只读'} · 复核由
-              {selected.review === 'adaptive'
-                ? '组织按任务安排'
-                : selected.review === 'parent'
-                  ? '执行人的直属上级负责'
-                  : selected.review === 'none'
-                    ? '协作关系决定'
-                    : (roles.find((r) => r.id === selected.review)?.title || '项目配置') + '负责'}
+              确认后在 ~/Sinan Projects/ 下新建独立可写目录，目录名自动生成，由组织按任务安排复核。
             </small>
-          )}
-        </div>
-      )}
-      {fresh && (
-        <label>
-          新项目名称
-          <input
-            aria-label="新项目名称"
-            readOnly={busy}
-            value={name}
-            maxLength={80}
-            onChange={(e) => rename(e.target.value)}
-            placeholder="自定义项目名称"
-          />
-          <small>
-            确认后在 ~/Sinan Projects/ 下新建独立可写目录，目录名自动生成，由组织按任务安排复核。
-          </small>
-        </label>
-      )}
-      {business && (
-        <label>
-          补充要求（选填）
-          <textarea
-            rows={2}
-            maxLength={Math.max(0, 2000 - (x.supplement?.length || 0) - (x.supplement ? 1 : 0))}
-            aria-label="补充要求"
-            readOnly={busy}
-            value={note}
-            onChange={(e) => changeNote(e.target.value)}
-            placeholder="例如，由团队自选题目，交付可运行的示例"
-          />
-        </label>
-      )}
-      {business && !x.active && !project && x.canCreate && (
-        <small>还差一步，选择已有项目或新建空白项目，再确认执行。</small>
-      )}
-      {!input && (
-        <p>
-          这可能超出原有沙箱权限。
-          {x.rememberScope ? (
-            <>
-              选择「此项目始终允许」后，项目「{x.project}」内已获授权的岗位使用 Codex 时可复用此许可。仅匹配
-              {x.rememberScope}。可在「设置 → 权限」按编号 {x.ruleCode} 撤销。
-            </>
-          ) : x.kind === 'permissions' ? (
-            '授权持续至本轮结束。'
-          ) : (
-            '仅批准本次请求。'
-          )}
-        </p>
-      )}
+          </label>
+        )}
+        {business && (
+          <label>
+            补充要求（选填）
+            <textarea
+              rows={2}
+              maxLength={Math.max(0, 2000 - (x.supplement?.length || 0) - (x.supplement ? 1 : 0))}
+              aria-label="补充要求"
+              readOnly={busy}
+              value={note}
+              onChange={(e) => changeNote(e.target.value)}
+              placeholder="例如，由团队自选题目，交付可运行的示例"
+            />
+          </label>
+        )}
+        {business && !x.active && !project && x.canCreate && (
+          <small>还差一步，选择已有项目或新建空白项目，再确认执行。</small>
+        )}
+        {!input && (
+          <p>
+            这可能超出原有沙箱权限。
+            {x.rememberScope ? (
+              <>
+                选择「此项目始终允许」后，项目「{x.project}」内已获授权的岗位使用 Codex 时可复用此许可。仅匹配
+                {x.rememberScope}。可在「设置 → 权限」按编号 {x.ruleCode} 撤销。
+              </>
+            ) : x.kind === 'permissions' ? (
+              '授权持续至本轮结束。'
+            ) : (
+              '仅批准本次请求。'
+            )}
+          </p>
+        )}
+      </div>
       <div className="actions">
         <button type="button" className="btn" disabled={busy} onClick={() => submit(false)}>
           {business ? '取消执行' : clarification ? '取消' : '拒绝'}

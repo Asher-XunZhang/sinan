@@ -171,17 +171,19 @@ export function DeleteRecord({ row, org, act, done, compact }) {
             onCancel={() => set(false)}
           >
             <h2>{name}？</h2>
-            <strong>{title}</strong>
-            <p>
-              {grouped
-                ? '将删除这段会话、其中的 ' + executions.length + ' 次执行记录和所有关联的角色消息。'
-                : job
-                  ? '此任务、执行记录和关联的角色对话将从司南中删除。'
-                  : id === 'legacy'
-                    ? '将删除早期未分组的全部独立对话。'
-                    : '将删除本次独立对话中所有角色的消息，保留已创建的任务。'}
-              此操作无法撤销。组织规则、岗位手册、决议、项目文件和各 Agent 的原始会话保留。
-            </p>
+            <div className="dialog-fields">
+              <strong>{title}</strong>
+              <p>
+                {grouped
+                  ? '将删除这段会话、其中的 ' + executions.length + ' 次执行记录和所有关联的角色消息。'
+                  : job
+                    ? '此任务、执行记录和关联的角色对话将从司南中删除。'
+                    : id === 'legacy'
+                      ? '将删除早期未分组的全部独立对话。'
+                      : '将删除本次独立对话中所有角色的消息，保留已创建的任务。'}
+                此操作无法撤销。组织规则、岗位手册、决议、项目文件和各 Agent 的原始会话保留。
+              </p>
+            </div>
             <div className="actions">
               <button className="btn" onClick={() => set(false)} disabled={busy}>
                 取消

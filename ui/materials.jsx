@@ -360,7 +360,7 @@ function Transfer({ frame, list, back, run, busy, save, notify, revision }) {
           onChange={(e) => setDirectory(e.target.value)}
         />
       </label>
-      <div className="mat-flex">
+      <div className="mat-flex mat-actions">
         <button className="textlink" onClick={() => pick(true)}>
           <FolderOpen size={16} /> 选择目录
         </button>

@@ -2054,7 +2054,7 @@ summary {
   line-height: 1.6;
 }
 .session-row .between,
-.study > .between {
+.study > .dialog-fields > .between {
   flex-wrap: wrap;
   row-gap: 4px;
 }

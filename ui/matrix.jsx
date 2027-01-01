@@ -82,63 +82,65 @@ export function RelationshipForm({ o, projects, act, close, data }) {
   return (
     <Modal name={v.id ? '编辑关系' : '新增关系'} close={close}>
       <ActionForm onSave={() => save(false)}>
-        <div className="twocol">
-          {select('source', '发起角色', roles)}
-          {select('target', '关联角色', [['', '选择角色'], ...roles.filter(([id]) => id !== v.source)])}
+        <div className="dialog-fields">
+          <div className="twocol">
+            {select('source', '发起角色', roles)}
+            {select('target', '关联角色', [['', '选择角色'], ...roles.filter(([id]) => id !== v.source)])}
+          </div>
+          <div className="relation-options">
+            {choices.map(([k, t]) => (
+              <button
+                key={k}
+                type="button"
+                className={v.kind === k ? 'selected' : ''}
+                style={{ '--line-color': t.color }}
+                onClick={() => field('kind', k)}
+              >
+                <i />
+                {t.name}
+              </button>
+            ))}
+          </div>
+          {data.suspended && (
+            <p className="danger">原关系已暂停。{data.suspended}保存后将改为当前选择的关系。</p>
+          )}
+          <p className="relationhint">
+            {!kind
+              ? '当前两位角色不能建立此方向的关系，可更换角色或解除原关系。'
+              : admin
+                ? target
+                  ? '「' +
+                    target.title +
+                    '」的直属上级将由「' +
+                    previous?.title +
+                    '」改为「' +
+                    source.title +
+                    '」。'
+                  : '每个角色只能有一位直属上级，由发起角色管理关联角色。'
+                : (target
+                    ? (kind === 'peer'
+                        ? source.title + ' ↔ ' + target.title
+                        : source.title + ' → ' + target.title) + '。'
+                    : '') +
+                  types[kind].hint +
+                  ' 保留现有直属上级。'}
+          </p>
+          {target && source.rank === target.rank && <p>两位角色同层。项目授权不改变直属层级。</p>}
+          {!admin && (
+            <>
+              {select('project', '生效范围', [['', '通用关系'], ...projects.map((p) => [p.id, p.name])])}
+              {mismatch && <p className="issue">这个旧项目限定了负责人。请先在项目设置中切换为逐级派工。</p>}
+              <label>
+                有效期至（留空表示长期）
+                <input
+                  type="datetime-local"
+                  value={localDate(v.until)}
+                  onChange={(e) => field('until', stamp(e.target.value))}
+                />
+              </label>
+            </>
+          )}
         </div>
-        <div className="relation-options">
-          {choices.map(([k, t]) => (
-            <button
-              key={k}
-              type="button"
-              className={v.kind === k ? 'selected' : ''}
-              style={{ '--line-color': t.color }}
-              onClick={() => field('kind', k)}
-            >
-              <i />
-              {t.name}
-            </button>
-          ))}
-        </div>
-        {data.suspended && (
-          <p className="danger">原关系已暂停。{data.suspended}保存后将改为当前选择的关系。</p>
-        )}
-        <p className="relationhint">
-          {!kind
-            ? '当前两位角色不能建立此方向的关系，可更换角色或解除原关系。'
-            : admin
-              ? target
-                ? '「' +
-                  target.title +
-                  '」的直属上级将由「' +
-                  previous?.title +
-                  '」改为「' +
-                  source.title +
-                  '」。'
-                : '每个角色只能有一位直属上级，由发起角色管理关联角色。'
-              : (target
-                  ? (kind === 'peer'
-                      ? source.title + ' ↔ ' + target.title
-                      : source.title + ' → ' + target.title) + '。'
-                  : '') +
-                types[kind].hint +
-                ' 保留现有直属上级。'}
-        </p>
-        {target && source.rank === target.rank && <p>两位角色同层。项目授权不改变直属层级。</p>}
-        {!admin && (
-          <>
-            {select('project', '生效范围', [['', '通用关系'], ...projects.map((p) => [p.id, p.name])])}
-            {mismatch && <p className="issue">这个旧项目限定了负责人。请先在项目设置中切换为逐级派工。</p>}
-            <label>
-              有效期至（留空表示长期）
-              <input
-                type="datetime-local"
-                value={localDate(v.until)}
-                onChange={(e) => field('until', stamp(e.target.value))}
-              />
-            </label>
-          </>
-        )}
         <div className="actions">
           {v.id && (
             <button disabled={busy} type="button" className="danger" onClick={() => save(true)}>

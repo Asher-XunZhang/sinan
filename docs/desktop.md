@@ -81,6 +81,12 @@ Windows 上按住折叠罗盘时，指针不动，图标就留在原位。移动
 
 折叠悬浮窗松手时以透明窗口的外沿判断是否贴边。默认缩放下窗口宽 128 点，磁针圆盘宽 60 点。这样窗口被菜单栏挡住时，剩余的透明留白也能触发吸附。采用 [Apple 窗口指南](https://developer.apple.com/design/human-interface-guidelines/windows)的窗口操作习惯，拖动时保留自由移动，释放时才贴边。位置测试覆盖多种缩放和屏幕原点，桌面测试模拟拖到上沿再移开。
 
+### 小窗口下的弹窗操作
+
+[Apple 的 Sheets 指南](https://developer.apple.com/design/human-interface-guidelines/sheets)建议保留用户熟悉的确认和取消操作。[MUI 的长对话框示例](https://mui.com/material-ui/react-dialog/#scrolling-long-content)把滚动限制在正文，[操作区实现](https://github.com/mui/material-ui/blob/master/packages/mui-material/src/DialogActions/DialogActions.js)单独保留按钮所需空间。司南沿用桌面版原有的底部按钮顺序，让内容区随可用高度缩小。内嵌在对话里的问题仍随对话显示。
+
+在 Windows 桌面包中打开「保存的资料」的导出目录选择器，缩小窗口并放大到 125%。手动滚动之前，检查按钮上下边缘都在窗口内且可点击。再核对长表单滚动前后的按钮位置、取消和实际导出结果，防止自动化工具先把按钮滚入视口而漏掉问题。
+
 ## 在 Windows 上检查折叠罗盘
 
 在仓库根目录安装开发依赖后，运行 `node desktop/test-mini-windows.mjs "解压目录\司南.exe"`。测试使用独立的临时组织和窗口配置，在应用内模拟指针事件，核对真实窗口的位置、大小、贴边和展开状态。另可用鼠标按住罗盘再拖动，中途停住，松手后检查是否仍在原位。

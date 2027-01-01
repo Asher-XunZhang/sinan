@@ -163,133 +163,135 @@ export function YamlEditor({
   return (
     <Modal name={label || '组织 YAML 与导出'} close={close}>
       <div className="yaml-editor">
-        {!onUse && (
-          <div className="yaml-tabs">
-            {formats.map(([id, title]) => (
-              <button
-                type="button"
-                key={id}
-                aria-pressed={id === output}
-                disabled={busy}
-                onClick={() => {
-                  format(id)
-                  fail('')
-                }}
-              >
-                {title}
-              </button>
-            ))}
-          </div>
-        )}
-        {targets ? (
-          <p>每个组织单独保存一份文件。已选 {targets.map((x) => x.name).join('、')}。</p>
-        ) : json ? (
-          <p>
-            导出「{o.name}」的组织和岗位手册，供旧版司南使用。包含项目分工，不含项目路径、会话或任务历史。
-          </p>
-        ) : (
-          <>
-            <div className="yaml-meta">
-              <Code />
-              <b>
-                {info.data
-                  ? info.data.roles.length + ' 个角色'
-                  : source === undefined
-                    ? '读取中…'
-                    : '请检查内容'}
-              </b>
-              {info.data && <span>· {info.data.links?.length || 0} 条关系</span>}
-              {template || backup !== undefined ? (
+        <div className="dialog-fields">
+          {!onUse && (
+            <div className="yaml-tabs">
+              {formats.map(([id, title]) => (
                 <button
                   type="button"
-                  className="textlink"
-                  disabled={
-                    busy || example === undefined || (source === example && beforeReset === undefined)
-                  }
-                  onClick={restoreExample}
+                  key={id}
+                  aria-pressed={id === output}
+                  disabled={busy}
+                  onClick={() => {
+                    format(id)
+                    fail('')
+                  }}
                 >
-                  <RotateCcw />
-                  {beforeReset === undefined ? '恢复默认示例' : '撤销恢复'}
+                  {title}
                 </button>
-              ) : (
-                dirty && (
+              ))}
+            </div>
+          )}
+          {targets ? (
+            <p>每个组织单独保存一份文件。已选 {targets.map((x) => x.name).join('、')}。</p>
+          ) : json ? (
+            <p>
+              导出「{o.name}」的组织和岗位手册，供旧版司南使用。包含项目分工，不含项目路径、会话或任务历史。
+            </p>
+          ) : (
+            <>
+              <div className="yaml-meta">
+                <Code />
+                <b>
+                  {info.data
+                    ? info.data.roles.length + ' 个角色'
+                    : source === undefined
+                      ? '读取中…'
+                      : '请检查内容'}
+                </b>
+                {info.data && <span>· {info.data.links?.length || 0} 条关系</span>}
+                {template || backup !== undefined ? (
                   <button
                     type="button"
-                    disabled={busy}
                     className="textlink"
-                    onClick={() => update(original)}
+                    disabled={
+                      busy || example === undefined || (source === example && beforeReset === undefined)
+                    }
+                    onClick={restoreExample}
                   >
                     <RotateCcw />
-                    还原
+                    {beforeReset === undefined ? '恢复默认示例' : '撤销恢复'}
                   </button>
-                )
+                ) : (
+                  dirty && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="textlink"
+                      onClick={() => update(original)}
+                    >
+                      <RotateCcw />
+                      还原
+                    </button>
+                  )
+                )}
+              </div>
+              <div className="yaml-code" key={output}>
+                {lines && (
+                  <pre aria-hidden="true" ref={gutter}>
+                    {lines}
+                  </pre>
+                )}
+                <textarea
+                  aria-label="YAML 内容"
+                  wrap="off"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  value={source ?? ''}
+                  ref={editor}
+                  disabled={source === undefined || busy}
+                  onScroll={(e) => {
+                    if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop
+                  }}
+                  onChange={(e) => update(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.metaKey) return
+                    e.preventDefault()
+                    const el = editor.current
+                    el.setRangeText('  ', el.selectionStart, el.selectionEnd, 'end')
+                    update(el.value)
+                  }}
+                />
+              </div>
+              {info.error ? (
+                <p className="issue" role="alert">
+                  {info.error}
+                </p>
+              ) : (
+                <p>
+                  {onUse
+                    ? '可直接修改。应用后回到角色表单，保存时创建组织。'
+                    : full
+                      ? '包含岗位手册和项目分工。编辑后可导出或导入为独立副本。'
+                      : '仅包含长期通用关系。修改职责会启用新手册。当前组织的角色改名和删除请用角色菜单。'}
+                </p>
               )}
-            </div>
-            <div className="yaml-code" key={output}>
-              {lines && (
-                <pre aria-hidden="true" ref={gutter}>
-                  {lines}
-                </pre>
-              )}
-              <textarea
-                aria-label="YAML 内容"
-                wrap="off"
-                spellCheck={false}
-                autoCapitalize="off"
-                autoCorrect="off"
-                value={source ?? ''}
-                ref={editor}
-                disabled={source === undefined || busy}
-                onScroll={(e) => {
-                  if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop
-                }}
-                onChange={(e) => update(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.metaKey) return
-                  e.preventDefault()
-                  const el = editor.current
-                  el.setRangeText('  ', el.selectionStart, el.selectionEnd, 'end')
-                  update(el.value)
+            </>
+          )}
+          <div className="directory-field">
+            <label>
+              导出目录
+              <input
+                placeholder="默认保存到下载文件夹"
+                value={directory}
+                onChange={(e) => {
+                  setDirectory(e.target.value)
+                  fail('')
                 }}
               />
-            </div>
-            {info.error ? (
-              <p className="issue" role="alert">
-                {info.error}
-              </p>
-            ) : (
-              <p>
-                {onUse
-                  ? '可直接修改。应用后回到角色表单，保存时创建组织。'
-                  : full
-                    ? '包含岗位手册和项目分工。编辑后可导出或导入为独立副本。'
-                    : '仅包含长期通用关系。修改职责会启用新手册。当前组织的角色改名和删除请用角色菜单。'}
-              </p>
-            )}
-          </>
-        )}
-        <div className="directory-field">
-          <label>
-            导出目录
-            <input
-              placeholder="默认保存到下载文件夹"
-              value={directory}
-              onChange={(e) => {
-                setDirectory(e.target.value)
-                fail('')
-              }}
-            />
-          </label>
-          <button type="button" className="btn" disabled={busy} onClick={() => pick(true)}>
-            <FolderOpen />
-            选择目录
-          </button>
+            </label>
+            <button type="button" className="btn" disabled={busy} onClick={() => pick(true)}>
+              <FolderOpen />
+              选择目录
+            </button>
+          </div>
+          {error && (
+            <p className="issue" role="alert">
+              {error}
+            </p>
+          )}
         </div>
-        {error && (
-          <p className="issue" role="alert">
-            {error}
-          </p>
-        )}
         <div className="actions">
           <button type="button" className="btn" disabled={busy} onClick={close}>
             {onUse ? '返回表单' : '关闭'}

@@ -1501,3 +1501,66 @@ dialog.usage-peek {
 .note-editor .note-save {
   color: var(--paper);
 }
+
+/* A dialog owns the title and actions. Only its fields scroll. */
+.modal-body:has(> * > .dialog-fields, > .prompt-office > form > .dialog-fields) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.modal-body > :has(> .dialog-fields),
+.modal-body > .prompt-office:has(> form > .dialog-fields),
+.modal-body > .prompt-office > form:has(> .dialog-fields) {
+  height: 100%;
+}
+.modal-body > :has(> .dialog-fields),
+.modal-body > .prompt-office:has(> form > .dialog-fields),
+.modal-body > .prompt-office > form:has(> .dialog-fields),
+dialog:is(.delete-dialog, .modal.restart)[open] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.dialog-fields {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px 5px;
+  margin: -3px -5px;
+}
+:is(form, .directory-picker, .study, .batch, .yaml-editor) > .dialog-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: inherit;
+}
+.ask-panel:not(.modal-body > *) > .dialog-fields {
+  display: contents;
+}
+:is(.modal, .delete-dialog) .dialog-fields + .actions {
+  flex: none;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.directory-picker {
+  container-type: size;
+}
+.directory-picker .folder-list {
+  height: clamp(96px, calc(100cqh - 305px), 324px);
+}
+.materials > .mat-actions,
+.pref-detail > .actions:last-child {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--paper);
+  padding-block: 8px;
+  flex-wrap: wrap;
+}

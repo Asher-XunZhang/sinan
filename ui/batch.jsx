@@ -109,18 +109,20 @@ export function DeleteOrganizations({ state, o, targets, act, selectOrg, close }
   return (
     <Modal size="small" name={'删除 ' + ids.length + ' 个组织'} close={close}>
       <div className="journal">
-        <strong>
-          {targets.map((t) => '「' + t.name + '」' + (t.id === o.id ? '（当前）' : '')).join('、')}
-        </strong>
-        {blocked ? (
-          <p role="alert">{blocked}</p>
-        ) : (
-          <p>
-            将永久删除 {targets.reduce((n, t) => n + t.roles.length, 0)} 个角色及手册、
-            {affected(state.projects).length} 个项目配置、{jobs.length} 条任务、
-            {affected(state.events).length} 条事件和组织对话。项目文件和导出文件保留，删除后无法撤销。
-          </p>
-        )}
+        <div className="dialog-fields">
+          <strong>
+            {targets.map((t) => '「' + t.name + '」' + (t.id === o.id ? '（当前）' : '')).join('、')}
+          </strong>
+          {blocked ? (
+            <p role="alert">{blocked}</p>
+          ) : (
+            <p>
+              将永久删除 {targets.reduce((n, t) => n + t.roles.length, 0)} 个角色及手册、
+              {affected(state.projects).length} 个项目配置、{jobs.length} 条任务、
+              {affected(state.events).length} 条事件和组织对话。项目文件和导出文件保留，删除后无法撤销。
+            </p>
+          )}
+        </div>
         <div className="actions">
           <button className="btn" autoFocus onClick={close}>
             {blocked ? '知道了' : '取消'}
@@ -229,65 +231,67 @@ export function Batch({ o, projects, jobs, events, act, close, data }) {
   return (
     <Modal name="批量操作" close={close}>
       <div className="batch">
-        <label>
-          操作
-          <Picker
-            label="操作"
-            value={op || ''}
-            onChange={(v) => {
-              choose(v)
-              update({})
-              set([])
-            }}
-            options={options.map(([key, title]) => [key, title])}
-          />
-        </label>
-        {access && (
-          <RoleOptions
-            onlyPermissions
-            role={permissions}
-            update={(field, value) => update({ ...permissions, [field]: value })}
-          />
-        )}
-        {op === 'move' && (
+        <div className="dialog-fields">
           <label>
-            新直属上级
+            操作
             <Picker
-              label="新直属上级"
-              value={parent}
-              onChange={(id) => {
-                to(id)
+              label="操作"
+              value={op || ''}
+              onChange={(v) => {
+                choose(v)
+                update({})
                 set([])
               }}
-              options={[['', '选择上级'], ...o.roles.map((r) => [r.id, r.title])]}
+              options={options.map(([key, title]) => [key, title])}
             />
           </label>
-        )}
-        {list.length ? (
-          <>
-            <label className="check">
-              <input type="checkbox" checked={all} onChange={() => set(all ? [] : list.map((r) => r.id))} />
-              全选 · 已选 {selected.length} / {list.length}
+          {access && (
+            <RoleOptions
+              onlyPermissions
+              role={permissions}
+              update={(field, value) => update({ ...permissions, [field]: value })}
+            />
+          )}
+          {op === 'move' && (
+            <label>
+              新直属上级
+              <Picker
+                label="新直属上级"
+                value={parent}
+                onChange={(id) => {
+                  to(id)
+                  set([])
+                }}
+                options={[['', '选择上级'], ...o.roles.map((r) => [r.id, r.title])]}
+              />
             </label>
-            <div className="batch-list">
-              {list.map((r) => (
-                <label key={r.id} className="check">
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(r.id)}
-                    onChange={() => set(toggle(selected, r.id))}
-                  />
-                  {r.title || r.name || r.message || r.when}
-                  {r.parent ? ' · 上级 ' + name(r.parent) : ''}
-                </label>
-              ))}
-            </div>
-          </>
-        ) : (
-          <p>{op === 'move' && !parent ? '先选择新上级。' : '当前没有符合条件的对象。'}</p>
-        )}
-        {hint && <p>{hint}</p>}
-        {stale && <p role="alert">列表已更新，请重新选择。</p>}
+          )}
+          {list.length ? (
+            <>
+              <label className="check">
+                <input type="checkbox" checked={all} onChange={() => set(all ? [] : list.map((r) => r.id))} />
+                全选 · 已选 {selected.length} / {list.length}
+              </label>
+              <div className="batch-list">
+                {list.map((r) => (
+                  <label key={r.id} className="check">
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(r.id)}
+                      onChange={() => set(toggle(selected, r.id))}
+                    />
+                    {r.title || r.name || r.message || r.when}
+                    {r.parent ? ' · 上级 ' + name(r.parent) : ''}
+                  </label>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p>{op === 'move' && !parent ? '先选择新上级。' : '当前没有符合条件的对象。'}</p>
+          )}
+          {hint && <p>{hint}</p>}
+          {stale && <p role="alert">列表已更新，请重新选择。</p>}
+        </div>
         <div className="actions">
           <button className="btn" onClick={close}>
             取消

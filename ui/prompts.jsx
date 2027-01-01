@@ -119,76 +119,78 @@ function Editor({ o, p, models, save, busy, cancel }) {
         save({ type: 'assignEditor', agent, editor, auto, delegable, title, model, effort })
       }}
     >
-      <label>
-        授权岗位
-        <Picker
-          label="授权岗位"
-          value={editor}
-          onChange={select}
-          options={[
-            ['specialist', '独立岗位 · ' + (who?.title || editorNames[o.template])],
-            ...o.roles.map((r) => [r.id, r.title]),
-          ]}
-        />
-      </label>
-      {editor === 'specialist' ? (
-        <>
-          <label>
-            岗位名称
-            <input required maxLength={32} value={title} onChange={(e) => rename(e.target.value)} />
-          </label>
-          <AgentPicker
-            agent={agent}
-            onChange={(patch) => {
-              setAgent(patch.agent)
-              choose('')
-              setLevel('')
-            }}
+      <div className="dialog-fields">
+        <label>
+          授权岗位
+          <Picker
+            label="授权岗位"
+            value={editor}
+            onChange={select}
+            options={[
+              ['specialist', '独立岗位 · ' + (who?.title || editorNames[o.template])],
+              ...o.roles.map((r) => [r.id, r.title]),
+            ]}
           />
-          {supports({ agent }, 'model') && (
-            <div className="twocol">
-              <label>
-                模型 ID
-                <ModelInput
-                  placeholder={agentName(agent) + ' 默认'}
-                  models={models}
-                  value={model}
-                  onChange={(v) => {
-                    choose(v)
-                    setLevel('')
-                  }}
-                />
-              </label>
-              <label>
-                推理档位
-                <Picker
-                  label="推理档位"
-                  value={effort}
-                  onChange={setLevel}
-                  options={['', ...levels].map((v) => [v, level[v] || v])}
-                />
-              </label>
-            </div>
-          )}
-          <p>独立岗位不参与派工、对话和表决。{editorDuty}</p>
-        </>
-      ) : (
-        <p>使用该角色的模型，单独运行优化。原有业务职责和授权保持不变。</p>
-      )}
-      <label className="check">
-        <input type="checkbox" checked={auto} onChange={(e) => toggle(e.target.checked)} />每 {interval}{' '}
-        次项目执行后自动检查
-      </label>
-      {auto && o.roles.some((r) => !r.parent && r.id === editor) && (
-        <label className="check">
-          <input type="checkbox" checked={delegable} onChange={(e) => delegate(e.target.checked)} />
-          允许最高负责人在交付后转交或收回提示词维护权
         </label>
-      )}
-      <p>
-        自动检查使用匿名阶段记录和验收结果，不发送任务原文。发现重复问题、漏检或大量重复目标时才调用模型。每轮最多
-        8 次，含分开计量的对照评测。通过后用于新任务，可回滚。
-      </p>
+        {editor === 'specialist' ? (
+          <>
+            <label>
+              岗位名称
+              <input required maxLength={32} value={title} onChange={(e) => rename(e.target.value)} />
+            </label>
+            <AgentPicker
+              agent={agent}
+              onChange={(patch) => {
+                setAgent(patch.agent)
+                choose('')
+                setLevel('')
+              }}
+            />
+            {supports({ agent }, 'model') && (
+              <div className="twocol">
+                <label>
+                  模型 ID
+                  <ModelInput
+                    placeholder={agentName(agent) + ' 默认'}
+                    models={models}
+                    value={model}
+                    onChange={(v) => {
+                      choose(v)
+                      setLevel('')
+                    }}
+                  />
+                </label>
+                <label>
+                  推理档位
+                  <Picker
+                    label="推理档位"
+                    value={effort}
+                    onChange={setLevel}
+                    options={['', ...levels].map((v) => [v, level[v] || v])}
+                  />
+                </label>
+              </div>
+            )}
+            <p>独立岗位不参与派工、对话和表决。{editorDuty}</p>
+          </>
+        ) : (
+          <p>使用该角色的模型，单独运行优化。原有业务职责和授权保持不变。</p>
+        )}
+        <label className="check">
+          <input type="checkbox" checked={auto} onChange={(e) => toggle(e.target.checked)} />每 {interval}{' '}
+          次项目执行后自动检查
+        </label>
+        {auto && o.roles.some((r) => !r.parent && r.id === editor) && (
+          <label className="check">
+            <input type="checkbox" checked={delegable} onChange={(e) => delegate(e.target.checked)} />
+            允许最高负责人在交付后转交或收回提示词维护权
+          </label>
+        )}
+        <p>
+          自动检查使用匿名阶段记录和验收结果，不发送任务原文。发现重复问题、漏检或大量重复目标时才调用模型。每轮最多
+          8 次，含分开计量的对照评测。通过后用于新任务，可回滚。
+        </p>
+      </div>
       <div className="actions">
         <button className="btn" type="button" onClick={cancel}>
           取消

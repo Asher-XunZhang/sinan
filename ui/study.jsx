@@ -98,230 +98,232 @@ export function Study({ projects, act, close, navigate, o, initial, authorize, s
   return (
     <Modal name={authorize ? '添加会话' : '从对话复盘'} close={close}>
       <div className="study">
-        {authorize ? (
-          <p>
-            选中的会话将供「{o.name}」各岗位检索。只读取已完成的问答，跳过附件和工具输出。本次不会调用模型。
-          </p>
-        ) : (
-          <>
+        <div className="dialog-fields">
+          {authorize ? (
             <p>
-              全员学习 · {o.roles.length}{' '}
-              个岗位各自调用模型，依据所选会话改进本人方法。新方法直接试用，验证通过前保留旧版。扫描所选会话已结束轮次的文字，包含进度和中断记录。首轮最多节选
-              48 轮，每轮 1,100 字符。岗位可查目录，按需展开全文。不读图片、附件和工具日志。
+              选中的会话将供「{o.name}」各岗位检索。只读取已完成的问答，跳过附件和工具输出。本次不会调用模型。
             </p>
-            <div className="study-tabs">
-              <button aria-pressed={!reviewed} onClick={() => showReviewed(false)}>
-                选择会话
-              </button>
-              <button
-                aria-pressed={reviewed}
-                onClick={() => {
-                  showReviewed(true)
-                  setShare(false)
-                }}
-              >
-                已复盘会话（{history.length}）
-              </button>
-            </div>
-          </>
-        )}
-        {reviewed ? (
-          <>
-            <input
-              placeholder="搜索已复盘会话"
-              aria-label="搜索已复盘会话"
-              value={query}
-              onChange={(e) => find(e.target.value)}
-            />
-            <div className="thread-list">
-              <table className="study-history" aria-label="已复盘会话">
-                <thead>
-                  <tr>
-                    <th>会话</th>
-                    <th>最近复盘</th>
-                    <th>次数</th>
-                    <th>结果</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {matches.map((t) => (
-                    <tr key={t.id}>
-                      <td>
-                        <label className="check">
-                          <input type="checkbox" checked={picked.has(t.id)} onChange={() => toggle(t)} />
-                          <span>
-                            {t.title}
-                            <small>
-                              {sourceLabel(t.id)} · {t.id.slice(-8)}
-                            </small>
-                          </span>
-                        </label>
-                      </td>
-                      <td>{fmt(t.at)}</td>
-                      <td>{t.count}</td>
-                      <td>{t.result}</td>
-                      <td>
-                        <button
-                          className="textlink"
-                          aria-describedby="replay-instructions"
-                          title="仅选择这条会话，核对后点开始复盘"
-                          onClick={() => {
-                            select([t])
-                            setShare(false)
-                          }}
-                        >
-                          重新复盘
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!matches.length && <p>{history.length ? '没有匹配的会话' : '还没有复盘记录'}</p>}
-            </div>
-            <small id="replay-instructions">
-              可勾选多条，也可点「重新复盘」只选该行。点「开始复盘」后再调用模型。已有记录保留，相同方法只收录一次。
-            </small>
-          </>
-        ) : (
-          <>
-            <SourcePicker
-              value={agent}
-              disabled={submitting}
-              change={(id) => {
-                if (id !== agent) {
-                  revision.current++
-                  choose(id)
-                  filter('')
-                  set([])
-                  warn('')
-                  page(null)
-                  skip(0)
-                }
-              }}
-            />
-            <div className="group">
+          ) : (
+            <>
+              <p>
+                全员学习 · {o.roles.length}{' '}
+                个岗位各自调用模型，依据所选会话改进本人方法。新方法直接试用，验证通过前保留旧版。扫描所选会话已结束轮次的文字，包含进度和中断记录。首轮最多节选
+                48 轮，每轮 1,100 字符。岗位可查目录，按需展开全文。不读图片、附件和工具日志。
+              </p>
+              <div className="study-tabs">
+                <button aria-pressed={!reviewed} onClick={() => showReviewed(false)}>
+                  选择会话
+                </button>
+                <button
+                  aria-pressed={reviewed}
+                  onClick={() => {
+                    showReviewed(true)
+                    setShare(false)
+                  }}
+                >
+                  已复盘会话（{history.length}）
+                </button>
+              </div>
+            </>
+          )}
+          {reviewed ? (
+            <>
               <input
-                placeholder={'搜索 ' + current.title + ' 对话'}
-                aria-label={'搜索 ' + current.title + ' 对话'}
-                value={search}
-                onChange={(e) => {
-                  filter(e.target.value)
-                  page(null)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && !busy) list()
+                placeholder="搜索已复盘会话"
+                aria-label="搜索已复盘会话"
+                value={query}
+                onChange={(e) => find(e.target.value)}
+              />
+              <div className="thread-list">
+                <table className="study-history" aria-label="已复盘会话">
+                  <thead>
+                    <tr>
+                      <th>会话</th>
+                      <th>最近复盘</th>
+                      <th>次数</th>
+                      <th>结果</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matches.map((t) => (
+                      <tr key={t.id}>
+                        <td>
+                          <label className="check">
+                            <input type="checkbox" checked={picked.has(t.id)} onChange={() => toggle(t)} />
+                            <span>
+                              {t.title}
+                              <small>
+                                {sourceLabel(t.id)} · {t.id.slice(-8)}
+                              </small>
+                            </span>
+                          </label>
+                        </td>
+                        <td>{fmt(t.at)}</td>
+                        <td>{t.count}</td>
+                        <td>{t.result}</td>
+                        <td>
+                          <button
+                            className="textlink"
+                            aria-describedby="replay-instructions"
+                            title="仅选择这条会话，核对后点开始复盘"
+                            onClick={() => {
+                              select([t])
+                              setShare(false)
+                            }}
+                          >
+                            重新复盘
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!matches.length && <p>{history.length ? '没有匹配的会话' : '还没有复盘记录'}</p>}
+              </div>
+              <small id="replay-instructions">
+                可勾选多条，也可点「重新复盘」只选该行。点「开始复盘」后再调用模型。已有记录保留，相同方法只收录一次。
+              </small>
+            </>
+          ) : (
+            <>
+              <SourcePicker
+                value={agent}
+                disabled={submitting}
+                change={(id) => {
+                  if (id !== agent) {
+                    revision.current++
+                    choose(id)
+                    filter('')
+                    set([])
+                    warn('')
+                    page(null)
+                    skip(0)
+                  }
                 }}
               />
-              <button type="button" className="btn" disabled={busy} onClick={() => list()}>
-                <Search />
-                搜索
-              </button>
-            </div>
-            {skipped > 0 && <small role="status">跳过 {skipped} 条无法读取的本地会话。</small>}
-            {error && (
-              <p role="alert" className="issue">
-                {error}
-              </p>
-            )}
-            <div className="thread-list">
-              {!threads.length && !error && <p>{busy ? '正在读取对话列表…' : '没有匹配的对话'}</p>}
-              {threads.map((t) => {
-                const on = picked.has(t.id)
-                return (
-                  <label key={t.id} className={'check ' + (on ? 'picked' : '')}>
-                    <input type="checkbox" checked={on} onChange={() => toggle(t)} />
-                    <span>
-                      {t.title}
-                      <small>
-                        {sourceLabel(t.id)} · {fmt(t.updated)} · {t.id.slice(-8)}
-                      </small>
-                    </span>
-                  </label>
-                )
-              })}
-              {cursor && (
-                <button type="button" className="textlink" disabled={busy} onClick={() => list(cursor)}>
-                  载入更多
+              <div className="group">
+                <input
+                  placeholder={'搜索 ' + current.title + ' 对话'}
+                  aria-label={'搜索 ' + current.title + ' 对话'}
+                  value={search}
+                  onChange={(e) => {
+                    filter(e.target.value)
+                    page(null)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !busy) list()
+                  }}
+                />
+                <button type="button" className="btn" disabled={busy} onClick={() => list()}>
+                  <Search />
+                  搜索
                 </button>
+              </div>
+              {skipped > 0 && <small role="status">跳过 {skipped} 条无法读取的本地会话。</small>}
+              {error && (
+                <p role="alert" className="issue">
+                  {error}
+                </p>
               )}
-            </div>
-          </>
-        )}
-        <div className="between">
-          <small role="status">已选 {chosen.length} 条</small>
-          <button
-            className="textlink"
-            disabled={busy || !visible.length}
-            onClick={() => select([...new Map([...chosen, ...visible].map((t) => [t.id, t])).values()])}
-          >
-            全选已加载
-          </button>
-          {!!chosen.length && (
-            <button type="button" className="textlink" onClick={() => select([])}>
-              清空所选
+              <div className="thread-list">
+                {!threads.length && !error && <p>{busy ? '正在读取对话列表…' : '没有匹配的对话'}</p>}
+                {threads.map((t) => {
+                  const on = picked.has(t.id)
+                  return (
+                    <label key={t.id} className={'check ' + (on ? 'picked' : '')}>
+                      <input type="checkbox" checked={on} onChange={() => toggle(t)} />
+                      <span>
+                        {t.title}
+                        <small>
+                          {sourceLabel(t.id)} · {fmt(t.updated)} · {t.id.slice(-8)}
+                        </small>
+                      </span>
+                    </label>
+                  )
+                })}
+                {cursor && (
+                  <button type="button" className="textlink" disabled={busy} onClick={() => list(cursor)}>
+                    载入更多
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+          <div className="between">
+            <small role="status">已选 {chosen.length} 条</small>
+            <button
+              className="textlink"
+              disabled={busy || !visible.length}
+              onClick={() => select([...new Map([...chosen, ...visible].map((t) => [t.id, t])).values()])}
+            >
+              全选已加载
             </button>
+            {!!chosen.length && (
+              <button type="button" className="textlink" onClick={() => select([])}>
+                清空所选
+              </button>
+            )}
+          </div>
+          {chosen
+            .filter((c) => !visibleIds.has(c.id))
+            .map((c) => (
+              <button
+                key={c.id}
+                className="picked-other"
+                type="button"
+                onClick={() => select(chosen.filter((x) => x.id !== c.id))}
+              >
+                <MessageSquareText />
+                {sourceLabel(c.id)} · {c.title.slice(0, 25)} ×
+              </button>
+            ))}
+          {!authorize && (
+            <>
+              <label>
+                候选方法在哪个项目试用（可选）
+                <Picker
+                  label="候选方法优先在哪个项目试用（可选）"
+                  value={project}
+                  onChange={scope}
+                  options={[['', '暂不绑定，仅保存候选'], ...projects.map((p) => [p.id, p.name])]}
+                />
+              </label>
+              <label>
+                重点关注（可选）
+                <textarea
+                  maxLength={4000}
+                  rows={2}
+                  value={goal}
+                  onChange={(e) => describe(e.target.value)}
+                  placeholder="例如，哪些返工可以通过调整分工或复核步骤避免？"
+                />
+              </label>
+              <small>
+                分页检索已完成的用户消息和最终答复，节选相关内容供复盘。跳过工具输出和附件。可在司南设置中移除授权。
+              </small>
+              <label className="check">
+                <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+                允许本组织所有角色日后检索所选会话
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={structure}
+                  disabled={!enough}
+                  onChange={(e) => setStructure(e.target.checked)}
+                />
+                同时审议组织调整（
+                {!enough
+                  ? '需要两位决策者'
+                  : o.autoStructure !== false && o.policy.mode === 'auto'
+                    ? '表决通过后自动执行'
+                    : '通过后由你确认'}
+                ）
+              </label>
+            </>
           )}
         </div>
-        {chosen
-          .filter((c) => !visibleIds.has(c.id))
-          .map((c) => (
-            <button
-              key={c.id}
-              className="picked-other"
-              type="button"
-              onClick={() => select(chosen.filter((x) => x.id !== c.id))}
-            >
-              <MessageSquareText />
-              {sourceLabel(c.id)} · {c.title.slice(0, 25)} ×
-            </button>
-          ))}
-        {!authorize && (
-          <>
-            <label>
-              候选方法在哪个项目试用（可选）
-              <Picker
-                label="候选方法优先在哪个项目试用（可选）"
-                value={project}
-                onChange={scope}
-                options={[['', '暂不绑定，仅保存候选'], ...projects.map((p) => [p.id, p.name])]}
-              />
-            </label>
-            <label>
-              重点关注（可选）
-              <textarea
-                maxLength={4000}
-                rows={2}
-                value={goal}
-                onChange={(e) => describe(e.target.value)}
-                placeholder="例如，哪些返工可以通过调整分工或复核步骤避免？"
-              />
-            </label>
-            <small>
-              分页检索已完成的用户消息和最终答复，节选相关内容供复盘。跳过工具输出和附件。可在司南设置中移除授权。
-            </small>
-            <label className="check">
-              <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
-              允许本组织所有角色日后检索所选会话
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={structure}
-                disabled={!enough}
-                onChange={(e) => setStructure(e.target.checked)}
-              />
-              同时审议组织调整（
-              {!enough
-                ? '需要两位决策者'
-                : o.autoStructure !== false && o.policy.mode === 'auto'
-                  ? '表决通过后自动执行'
-                  : '通过后由你确认'}
-              ）
-            </label>
-          </>
-        )}
         <div className="actions">
           <button type="button" className="btn" onClick={close}>
             取消

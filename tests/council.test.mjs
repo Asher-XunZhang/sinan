@@ -43,6 +43,82 @@ const models = [
   { name: 'model-b', levels: ['medium'] },
 ]
 const done = { status: 'done', summary: 'checked' }
+test('project sources reach review independently and enter the role book only as a trial', async (t) => {
+  const h = harness(t)
+  const url = 'https://example.org/spec'
+  const note = { url, scope: 'v2 §3', finding: '按新字段核对结果' }
+  const p = h.project({ network: 'on', review: 'parent', write: true })
+  let reviewer, reflection
+  h.start(
+    async (spec) => {
+      if (spec.phase === 'work')
+        return {
+          ...done,
+          research: [note, { ...note, url: url + '?utm_source=repeat' }],
+          evidence: { source: 'fixture', verified: '两次本地对照', gaps: '' },
+        }
+      if (spec.phase === 'review') reviewer = spec.prompt
+      return done
+    },
+    undefined,
+    async (spec, steps) => ({
+      entries: steps.map((x) => {
+        if (x.phase === 'work') reflection = spec.prompt
+        return {
+          step: x.step,
+          lesson: 'checked',
+          next: 'repeat',
+          ...(x.参考资料 ? { when: '校验版本', how: '先核对字段定义', verify: '重放正反例' } : {}),
+        }
+      }),
+    }),
+  )
+  h.enqueue(p)
+  await h.drain()
+  const j = h.state().jobs[0]
+  assert.equal(j.status, 'done', j.message)
+  const worker = j.steps.find((x) => x.phase === 'work')
+  assert.deepEqual(worker.research, [note])
+  assert.ok(reviewer.includes(url))
+  assert.ok(!reviewer.includes(note.finding))
+  assert.ok(reflection.includes(note.finding) && reflection.includes('两次本地对照'))
+  const [candidate] = h.org().books[worker.actor].methods
+  assert.equal(candidate.good, 0)
+  assert.equal(candidate.candidate, true)
+  assert.equal(candidate.project, p)
+  assert.deepEqual(candidate.origin.evidence.references, [{ url, scope: note.scope }])
+})
+
+test('unverified external findings cannot become skills through the ordinary reflection fallback', async (t) => {
+  const h = harness(t)
+  const p = h.project({ network: 'on', review: 'parent', write: true })
+  h.start(
+    async ({ phase }) =>
+      phase === 'work'
+        ? {
+            ...done,
+            research: [{ url: 'https://example.org/v3', scope: 'v3', finding: '建议迁移' }],
+            evidence: { source: 'v3', verified: '只核对了说明', gaps: '没有实际迁移' },
+          }
+        : done,
+    undefined,
+    async (spec, steps) => ({
+      entries: steps.map((x) => ({
+        step: x.step,
+        lesson: '文档有待核实',
+        next: '复查',
+        ...(x.phase === 'work' ? { when: '升级', how: '按新版迁移', verify: '比较数据' } : {}),
+      })),
+    }),
+  )
+  h.enqueue(p)
+  await h.drain()
+  const j = h.state().jobs[0]
+  const step = j.steps.find((x) => x.phase === 'work')
+  assert.ok(step.research?.length)
+  assert.equal(h.org().books[step.actor].methods.length, 0)
+})
+
 for (const mode of ['omitted', 'included']) {
   test('verified literal crosses the feed boundary: ' + mode, async (t) => {
     const h = harness(t)
@@ -4209,7 +4285,7 @@ for (const restart of ['continue', 'revise', 'plan'])
     assert.equal(h.org().count, 1)
   })
 
-test('only the assigned work turn gets proactive research guidance within its actual network grant', async (t) => {
+test('project study follows the live network grant without a separate research turn', async (t) => {
   for (const enabled of [false, true]) {
     const h = harness(t)
     const specs = []
@@ -4224,7 +4300,13 @@ test('only the assigned work turn gets proactive research guidance within its ac
     assert.equal(work[0].networkAccess, enabled)
     assert.match(work[0].prompt, enabled ? /按需查权威原文/ : /仅用本地授权资料/)
     assert.doesNotMatch(work[0].prompt, enabled ? /仅用本地授权资料/ : /按需查权威原文/)
-    assert.ok(specs.filter((s) => s.phase !== 'work').every((s) => !s.prompt.includes('按需查权威原文')))
+    for (const spec of specs) {
+      const assigned = ['work', 'inspect', 'dispatch', 'delegate', 'review'].includes(spec.phase)
+      assert.equal(spec.prompt.includes('开工前按本岗位职责'), assigned)
+      assert.equal(spec.prompt.includes('按需查权威原文'), assigned && enabled)
+      assert.equal(!!spec.outputSchema.properties.research, assigned && enabled)
+    }
+    assert.equal(specs.some((s) => s.phase === 'research'), false)
   }
 })
 

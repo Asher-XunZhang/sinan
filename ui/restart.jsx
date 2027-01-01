@@ -63,104 +63,106 @@ function RestartDialog({ job, o, act, online, close, initial, recheck }) {
           <X />
         </IconBtn>
       </div>
-      <p className="restart-topic">
-        {job.projectName} · {job.shortTitle || job.goal}
-      </p>
-      <div className="restart-choices">
-        {options
-          .filter((x) => (!needsCheck && !recheck) || x.key === 'continue')
-          .map(({ key: id, points, deliveredBy }) => {
-            const person = role(points[0].actor)
-            const phase = points[0].phase
-            const details =
-              id === 'plan'
-                ? '重新安排团队，可能再次交办已有工作。'
-                : id === 'revise'
-                  ? '回到执行环节修正交付，之后按原要求复核。'
-                  : points.length > 1
-                    ? '继续并行处理尚未完成的分工。'
-                    : phase === 'review' && deliveredBy
-                      ? (role(deliveredBy)?.title || '原执行人') +
-                        '已交付，继续只读复核。需要返工时再交回执行人。'
-                      : !job.started
-                        ? '从原分工开始，保留上游等待条件。'
-                        : '保留仍有效的成果，重做失败和受影响的分支。'
-            return (
-              <label key={id} className="restart-choice">
-                <input
-                  type="radio"
-                  name="restart"
-                  value={id}
-                  checked={key === id}
-                  onChange={() => setKey(id)}
-                />
-                {person && <Face r={person} size={32} />}
-                <span>
-                  <strong>
-                    {recheck ? '重新验收上游' : needsCheck ? '只读核对' : labels[id]} ·{' '}
-                    {points
-                      .map(
-                        (p) =>
-                          (role(p.actor)?.title || '岗位已移除') +
-                          ' · ' +
-                          (phases[p.phase] || '核对原分工'),
-                      )
-                      .join('，')}
-                  </strong>
-                  <small>
-                    {recheck
-                      ? '项目验收条件已改变。按新条件复验原任务，通过后下游才可领取新交付。'
-                      : needsCheck
-                        ? '先核对结果，不重试中断的操作。'
-                        : details}
-                  </small>
-                </span>
-                {id === 'continue' && <b>推荐</b>}
-              </label>
-            )
-          })}
-      </div>
-      {!!pending.length && (
-        <div className="restart-effects">
-          <strong>待核对的操作</strong>
-          <p>
-            {pending
-              .map((x) => (role(x.actor)?.title || '原岗位') + ' · ' + (x.branch || '本次交付'))
-              .join('，')}
-            。默认只读核对文件、进程和外部回执。无法确认时暂停该分支，其他独立工作可继续。
-          </p>
-          <label>
-            <input
-              type="checkbox"
-              checked={verify}
-              onChange={(e) => {
-                setVerify(e.target.checked)
-                setKey('continue')
-              }}
-            />{' '}
-            已逐项核实以上操作均未生效，允许按原权限重试
-          </label>
-          {verify && (
-            <textarea
-              maxLength={600}
-              value={note}
-              onChange={(e) => edit(e.target.value)}
-              aria-label="未生效的核对依据"
-              placeholder="填写核对过的目标、版本及查验结果，勿填密钥"
-            />
-          )}
+      <div className="dialog-fields">
+        <p className="restart-topic">
+          {job.projectName} · {job.shortTitle || job.goal}
+        </p>
+        <div className="restart-choices">
+          {options
+            .filter((x) => (!needsCheck && !recheck) || x.key === 'continue')
+            .map(({ key: id, points, deliveredBy }) => {
+              const person = role(points[0].actor)
+              const phase = points[0].phase
+              const details =
+                id === 'plan'
+                  ? '重新安排团队，可能再次交办已有工作。'
+                  : id === 'revise'
+                    ? '回到执行环节修正交付，之后按原要求复核。'
+                    : points.length > 1
+                      ? '继续并行处理尚未完成的分工。'
+                      : phase === 'review' && deliveredBy
+                        ? (role(deliveredBy)?.title || '原执行人') +
+                          '已交付，继续只读复核。需要返工时再交回执行人。'
+                        : !job.started
+                          ? '从原分工开始，保留上游等待条件。'
+                          : '保留仍有效的成果，重做失败和受影响的分支。'
+              return (
+                <label key={id} className="restart-choice">
+                  <input
+                    type="radio"
+                    name="restart"
+                    value={id}
+                    checked={key === id}
+                    onChange={() => setKey(id)}
+                  />
+                  {person && <Face r={person} size={32} />}
+                  <span>
+                    <strong>
+                      {recheck ? '重新验收上游' : needsCheck ? '只读核对' : labels[id]} ·{' '}
+                      {points
+                        .map(
+                          (p) =>
+                            (role(p.actor)?.title || '岗位已移除') +
+                            ' · ' +
+                            (phases[p.phase] || '核对原分工'),
+                        )
+                        .join('，')}
+                    </strong>
+                    <small>
+                      {recheck
+                        ? '项目验收条件已改变。按新条件复验原任务，通过后下游才可领取新交付。'
+                        : needsCheck
+                          ? '先核对结果，不重试中断的操作。'
+                          : details}
+                    </small>
+                  </span>
+                  {id === 'continue' && <b>推荐</b>}
+                </label>
+              )
+            })}
         </div>
-      )}
-      <p>
-        {missing
-          ? '原岗位已移除，请改选「重新分工」或在项目页从头运行。'
-          : '在原对话下新增一次执行，保留已有文件。只计算新增用量，按当前权限执行。'}
-      </p>
-      {op ? (
-        <PendingNotice op={op} onSuccess={close} />
-      ) : (
-        unconfirmed && <p role="alert">未能确认续接，已保留填写的内容。请核对当前任务状态。</p>
-      )}
+        {!!pending.length && (
+          <div className="restart-effects">
+            <strong>待核对的操作</strong>
+            <p>
+              {pending
+                .map((x) => (role(x.actor)?.title || '原岗位') + ' · ' + (x.branch || '本次交付'))
+                .join('，')}
+              。默认只读核对文件、进程和外部回执。无法确认时暂停该分支，其他独立工作可继续。
+            </p>
+            <label>
+              <input
+                type="checkbox"
+                checked={verify}
+                onChange={(e) => {
+                  setVerify(e.target.checked)
+                  setKey('continue')
+                }}
+              />{' '}
+              已逐项核实以上操作均未生效，允许按原权限重试
+            </label>
+            {verify && (
+              <textarea
+                maxLength={600}
+                value={note}
+                onChange={(e) => edit(e.target.value)}
+                aria-label="未生效的核对依据"
+                placeholder="填写核对过的目标、版本及查验结果，勿填密钥"
+              />
+            )}
+          </div>
+        )}
+        <p>
+          {missing
+            ? '原岗位已移除，请改选「重新分工」或在项目页从头运行。'
+            : '在原对话下新增一次执行，保留已有文件。只计算新增用量，按当前权限执行。'}
+        </p>
+        {op ? (
+          <PendingNotice op={op} onSuccess={close} />
+        ) : (
+          unconfirmed && <p role="alert">未能确认续接，已保留填写的内容。请核对当前任务状态。</p>
+        )}
+      </div>
       <div className="actions">
         <button type="button" className="btn" onClick={close}>
           取消

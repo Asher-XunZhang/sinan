@@ -1510,7 +1510,12 @@ async function archives(page, open, sample, expectEqual) {
   async function exercise(kind, expected, modify, mixed) {
     const r = structuredClone(check)
     delete job.restart
-    job.steps = [...before, r]
+    job.steps = [...structuredClone(before), r]
+    if (kind === 'valid') {
+      job.steps.find((x) => x.phase === 'work').research = [
+        { url: 'https://example.org/format', scope: 'v2', finding: '核对导出格式的版本差异' },
+      ]
+    }
     modify(r)
     const target = [...(job.restart?.steps || []), ...job.steps].findLast((x) => x.phase === 'work')
     // Keep the original two-branch positives and vary sibling order on mixed cases.
@@ -1538,6 +1543,12 @@ async function archives(page, open, sample, expectEqual) {
       const key = [job.review, kind, mixed ? 'mixed' : 'single', status].join('/')
       checkStatus(key + '/failure', fields(failure)[1], failed.status)
       const evidence = await disclosure(facts, 1)
+      const citation = evidence.getByRole('link', { name: 'https://example.org/format' })
+      assert.equal(await citation.count(), kind === 'valid' ? 1 : 0)
+      if (kind === 'valid') {
+        assert.equal(await citation.getAttribute('href'), 'https://example.org/format')
+        assert.match(await evidence.innerText(), /核对导出格式的版本差异/)
+      }
       await verify(target, check, expected)
       if (mixed) await verify(control[1], control[2], 'valid')
 

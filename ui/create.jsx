@@ -156,201 +156,203 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
   return (
     <Modal name="新建组织" close={close}>
       <ActionForm onSave={save}>
-        <label>
-          组织名称
-          <input
-            required
-            maxLength={80}
-            autoFocus
-            placeholder="输入名称"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <h4>初始架构</h4>
-        <div className="templates">
-          {options.map(([id, title, Icon, desc]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={template === id}
-              className={template === id ? 'selected' : ''}
-              onClick={() => {
-                choose(id)
-                fail('')
-              }}
-            >
-              <Icon />
-              {title}
-              <small>{desc}</small>
-            </button>
-          ))}
-        </div>
-        <div className="yaml-options">
-          <input
-            type="file"
-            hidden
-            aria-label="选择 YAML 模板"
-            ref={picker}
-            accept=".yaml,.yml"
-            onChange={(e) => {
-              load(e.target.files[0])
-              e.target.value = ''
-            }}
-          />
-          <button type="button" className="btn" disabled={busy} onClick={() => picker.current.click()}>
-            <Upload />
-            导入 YAML
-          </button>
-          {template === 'blank' && (
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              onClick={() =>
-                show({
-                  label: '编辑模板 YAML',
-                  backup: saved?.backup,
-                  initial:
-                    (saved?.data === data && saved?.name === name && saved?.source) ||
-                    stringify(documentFor(data, name), { lineWidth: 0 }),
-                })
-              }
-            >
-              <Code />
-              编辑 YAML
-            </button>
-          )}
-          <span>查看示例</span>
-          {options.slice(0, -1).map(([id, title]) => (
-            <button
-              type="button"
-              key={id}
-              aria-label={'查看' + title + ' YAML'}
-              disabled={busy}
-              onClick={() => show({ label: title + ' · YAML 示例', template: id })}
-            >
-              {title}
-            </button>
-          ))}
-        </div>
-        {template === 'blank' ? (
-          <div className="roster">
-            <div className="between">
-              <b>角色配置 · {roles.length} 人</b>
-              <button type="button" className="btn" disabled={roles.length >= 200} onClick={add}>
-                <Plus />
-                添加角色
-              </button>
-            </div>
-            <label>
-              编辑角色
-              <Picker
-                label="编辑角色"
-                value={index}
-                onChange={(v) => {
-                  pick(+v)
+        <div className="dialog-fields">
+          <label>
+            组织名称
+            <input
+              required
+              maxLength={80}
+              autoFocus
+              placeholder="输入名称"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <h4>初始架构</h4>
+          <div className="templates">
+            {options.map(([id, title, Icon, desc]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={template === id}
+                className={template === id ? 'selected' : ''}
+                onClick={() => {
+                  choose(id)
                   fail('')
                 }}
-                options={roles.map((r, i) => [
-                  i,
-                  label(r, i),
-                  r.parent === null ? '最高负责人' : '上级 ' + label(roles[r.parent], r.parent),
-                ])}
-              />
-            </label>
-            <div className={role.parent === null ? '' : 'twocol'}>
-              <label>
-                角色名称
-                <input
-                  required
-                  maxLength={36}
-                  value={role.title}
-                  onChange={(e) => edit({ title: e.target.value })}
-                />
-              </label>
-              {role.parent !== null && (
-                <label>
-                  直属上级
-                  <Picker
-                    label="直属上级"
-                    value={role.parent}
-                    onChange={(v) => edit({ parent: +v })}
-                    options={roles.map((r, i) => [i, label(r, i)]).filter(([i]) => i !== index)}
-                  />
-                </label>
-              )}
-            </div>
-            <label>
-              职责
-              <textarea
-                required
-                rows={2}
-                maxLength={2000}
-                value={role.duty}
-                onChange={(e) => edit({ duty: e.target.value })}
-              />
-            </label>
-            <RoleOptions role={role} update={(field, value) => edit({ [field]: value })} />
-            {role.parent !== null && (
-              <button type="button" className="danger" onClick={remove}>
-                <Trash2 />
-                移除角色
+              >
+                <Icon />
+                {title}
+                <small>{desc}</small>
+              </button>
+            ))}
+          </div>
+          <div className="yaml-options">
+            <input
+              type="file"
+              hidden
+              aria-label="选择 YAML 模板"
+              ref={picker}
+              accept=".yaml,.yml"
+              onChange={(e) => {
+                load(e.target.files[0])
+                e.target.value = ''
+              }}
+            />
+            <button type="button" className="btn" disabled={busy} onClick={() => picker.current.click()}>
+              <Upload />
+              导入 YAML
+            </button>
+            {template === 'blank' && (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  show({
+                    label: '编辑模板 YAML',
+                    backup: saved?.backup,
+                    initial:
+                      (saved?.data === data && saved?.name === name && saved?.source) ||
+                      stringify(documentFor(data, name), { lineWidth: 0 }),
+                  })
+                }
+              >
+                <Code />
+                编辑 YAML
               </button>
             )}
-            <details>
-              <summary>模型和推理档位</summary>
-              <AgentPicker agent={role.agent} onChange={edit} />
-              {supports(role, 'model') && (
-                <div className="twocol">
-                  <label>
-                    模型 ID
-                    <ModelInput
-                      models={models}
-                      maxLength={100}
-                      placeholder="自动选择"
-                      value={role.model ?? ''}
-                      onChange={(model) => edit({ model: model || undefined, effort: undefined })}
-                    />
-                  </label>
-                  <label>
-                    推理档位
-                    <Picker
-                      label="推理档位"
-                      value={role.effort ?? 'auto'}
-                      onChange={(v) => edit({ effort: v === 'auto' ? undefined : v })}
-                      options={[['auto', '自动选择'], ...['', ...levels].map((v) => [v, level[v] || v])]}
-                    />
-                  </label>
-                </div>
-              )}
-            </details>
-            <p>
-              定期复盘{modeName[policy.mode]}
-              {policy.mode === 'off'
-                ? ''
-                : policy.timing
-                  ? '，' + timingNames[policy.timing]
-                  : '，每完成 ' + policy.every + ' 个任务复盘一次'}
-              。{links.length ? '另有 ' + links.length + ' 条协作关系。' : ''}创建后可在组织架构中调整。
-            </p>
+            <span>查看示例</span>
+            {options.slice(0, -1).map(([id, title]) => (
+              <button
+                type="button"
+                key={id}
+                aria-label={'查看' + title + ' YAML'}
+                disabled={busy}
+                onClick={() => show({ label: title + ' · YAML 示例', template: id })}
+              >
+                {title}
+              </button>
+            ))}
           </div>
-        ) : (
-          <p>最高负责人履行 CEO 职责，统一接收目标并向你汇报。岗位和部门可继续调整。</p>
-        )}
-        <label className="check">
-          <input type="checkbox" checked={specialist} onChange={(e) => enable(e.target.checked)} />
-          添加独立岗位「{editorNames[template]}」并授权优化系统提示词
-        </label>
-        <p>
-          {specialist ? '由独立岗位负责。' : '默认由最高负责人维护，可委派给其他岗位。'}每 {interval}{' '}
-          次项目执行后在本地检查。发现问题才调用模型，每轮最多 8 次。可在「系统提示词」中回滚或撤权。
-        </p>
-        {error && (
-          <p role="alert" className="danger">
-            {error}
+          {template === 'blank' ? (
+            <div className="roster">
+              <div className="between">
+                <b>角色配置 · {roles.length} 人</b>
+                <button type="button" className="btn" disabled={roles.length >= 200} onClick={add}>
+                  <Plus />
+                  添加角色
+                </button>
+              </div>
+              <label>
+                编辑角色
+                <Picker
+                  label="编辑角色"
+                  value={index}
+                  onChange={(v) => {
+                    pick(+v)
+                    fail('')
+                  }}
+                  options={roles.map((r, i) => [
+                    i,
+                    label(r, i),
+                    r.parent === null ? '最高负责人' : '上级 ' + label(roles[r.parent], r.parent),
+                  ])}
+                />
+              </label>
+              <div className={role.parent === null ? '' : 'twocol'}>
+                <label>
+                  角色名称
+                  <input
+                    required
+                    maxLength={36}
+                    value={role.title}
+                    onChange={(e) => edit({ title: e.target.value })}
+                  />
+                </label>
+                {role.parent !== null && (
+                  <label>
+                    直属上级
+                    <Picker
+                      label="直属上级"
+                      value={role.parent}
+                      onChange={(v) => edit({ parent: +v })}
+                      options={roles.map((r, i) => [i, label(r, i)]).filter(([i]) => i !== index)}
+                    />
+                  </label>
+                )}
+              </div>
+              <label>
+                职责
+                <textarea
+                  required
+                  rows={2}
+                  maxLength={2000}
+                  value={role.duty}
+                  onChange={(e) => edit({ duty: e.target.value })}
+                />
+              </label>
+              <RoleOptions role={role} update={(field, value) => edit({ [field]: value })} />
+              {role.parent !== null && (
+                <button type="button" className="danger" onClick={remove}>
+                  <Trash2 />
+                  移除角色
+                </button>
+              )}
+              <details>
+                <summary>模型和推理档位</summary>
+                <AgentPicker agent={role.agent} onChange={edit} />
+                {supports(role, 'model') && (
+                  <div className="twocol">
+                    <label>
+                      模型 ID
+                      <ModelInput
+                        models={models}
+                        maxLength={100}
+                        placeholder="自动选择"
+                        value={role.model ?? ''}
+                        onChange={(model) => edit({ model: model || undefined, effort: undefined })}
+                      />
+                    </label>
+                    <label>
+                      推理档位
+                      <Picker
+                        label="推理档位"
+                        value={role.effort ?? 'auto'}
+                        onChange={(v) => edit({ effort: v === 'auto' ? undefined : v })}
+                        options={[['auto', '自动选择'], ...['', ...levels].map((v) => [v, level[v] || v])]}
+                      />
+                    </label>
+                  </div>
+                )}
+              </details>
+              <p>
+                定期复盘{modeName[policy.mode]}
+                {policy.mode === 'off'
+                  ? ''
+                  : policy.timing
+                    ? '，' + timingNames[policy.timing]
+                    : '，每完成 ' + policy.every + ' 个任务复盘一次'}
+                。{links.length ? '另有 ' + links.length + ' 条协作关系。' : ''}创建后可在组织架构中调整。
+              </p>
+            </div>
+          ) : (
+            <p>最高负责人履行 CEO 职责，统一接收目标并向你汇报。岗位和部门可继续调整。</p>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={specialist} onChange={(e) => enable(e.target.checked)} />
+            添加独立岗位「{editorNames[template]}」并授权优化系统提示词
+          </label>
+          <p>
+            {specialist ? '由独立岗位负责。' : '默认由最高负责人维护，可委派给其他岗位。'}每 {interval}{' '}
+            次项目执行后在本地检查。发现问题才调用模型，每轮最多 8 次。可在「系统提示词」中回滚或撤权。
           </p>
-        )}
+          {error && (
+            <p role="alert" className="danger">
+              {error}
+            </p>
+          )}
+        </div>
         <div className="actions">
           <button type="button" className="btn" onClick={close}>
             取消

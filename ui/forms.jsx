@@ -192,19 +192,21 @@ export function Forms({
     return (
       <Modal size="small" name={'删除角色「' + data.title + '」？'} close={close}>
         <div className="journal">
-          {blocked ? (
-            <p>{blocked}</p>
-          ) : (
-            <>
-              {children.length > 0 && (
-                <p>
-                  {children.map((r) => r.title).join('、')} 将直接向「{parent.title}」汇报。
-                </p>
-              )}
-              {affected > 0 && <p>同时解除与该角色有关的 {affected} 条关联关系。</p>}
-              <p>任务历史会保留。下次更改组织配置前，可在「组织决议」撤销删除。</p>
-            </>
-          )}
+          <div className="dialog-fields">
+            {blocked ? (
+              <p>{blocked}</p>
+            ) : (
+              <>
+                {children.length > 0 && (
+                  <p>
+                    {children.map((r) => r.title).join('、')} 将直接向「{parent.title}」汇报。
+                  </p>
+                )}
+                {affected > 0 && <p>同时解除与该角色有关的 {affected} 条关联关系。</p>}
+                <p>任务历史会保留。下次更改组织配置前，可在「组织决议」撤销删除。</p>
+              </>
+            )}
+          </div>
           <div className="actions">
             <button className="btn" autoFocus onClick={close}>
               {blocked ? '知道了' : '取消'}
@@ -493,296 +495,298 @@ export function Forms({
   return (
     <Modal size={type === 'rename' ? 'small' : 'regular'} name={titles[type]} close={close}>
       <ActionForm onSave={save}>
-        {type === 'rename' &&
-          field('name', '组织名称', { autoFocus: true, placeholder: '输入名称', maxLength: 80 })}
-        {(edit || type === 'add') && (
-          <>
-            {field('title', '角色名称', {
-              maxLength: 36,
-              placeholder: chief ? '例如总负责人' : '例如数据工程师 02',
-            })}
-            {chief ? (
-              <p>改名会保留岗位手册和汇报关系。新模型和推理档位用于后续任务。</p>
-            ) : (
-              area('duty', '职责', '角色负责什么，如何验收')
-            )}
-            {edit &&
-              !chief &&
-              (d.department || o.roles.some((r) => r.parent === d.id)) &&
-              field('department', '部门名称（选填）', {
-                required: false,
+        <div className="dialog-fields">
+          {type === 'rename' &&
+            field('name', '组织名称', { autoFocus: true, placeholder: '输入名称', maxLength: 80 })}
+          {(edit || type === 'add') && (
+            <>
+              {field('title', '角色名称', {
                 maxLength: 36,
-                placeholder: departmentName({ title: d.title }),
+                placeholder: chief ? '例如总负责人' : '例如数据工程师 02',
               })}
-            {edit && d.duty !== data.duty && (
-              <p>职责变更后启用新的岗位手册。仅更换上级、模型或名称会保留当前手册。</p>
-            )}
-            {d.parent &&
-              select(
-                'parent',
-                '直属上级',
-                roles.filter(([id]) => id !== d.id && (!edit || !wouldCycle(o.roles, id, d.id))),
+              {chief ? (
+                <p>改名会保留岗位手册和汇报关系。新模型和推理档位用于后续任务。</p>
+              ) : (
+                area('duty', '职责', '角色负责什么，如何验收')
               )}
-            {!chief && (
-              <label>
-                每个项目的同岗并发上限
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  step="1"
-                  placeholder="不限"
-                  value={d.instanceLimit || ''}
-                  onChange={(e) =>
-                    set({ ...d, instanceLimit: e.target.value === '' ? 0 : e.target.valueAsNumber })
-                  }
-                />
-                <small>留空不限。填写 1 时，每个项目内该岗位串行，项目之间仍可并行。</small>
-              </label>
-            )}
-            <AgentPicker agent={d.agent} onChange={(patch) => set({ ...d, ...patch })} />
-            {supports(d, 'model') && (
-              <div className="twocol">
+              {edit &&
+                !chief &&
+                (d.department || o.roles.some((r) => r.parent === d.id)) &&
+                field('department', '部门名称（选填）', {
+                  required: false,
+                  maxLength: 36,
+                  placeholder: departmentName({ title: d.title }),
+                })}
+              {edit && d.duty !== data.duty && (
+                <p>职责变更后启用新的岗位手册。仅更换上级、模型或名称会保留当前手册。</p>
+              )}
+              {d.parent &&
+                select(
+                  'parent',
+                  '直属上级',
+                  roles.filter(([id]) => id !== d.id && (!edit || !wouldCycle(o.roles, id, d.id))),
+                )}
+              {!chief && (
                 <label>
-                  模型 ID
-                  <ModelInput
-                    models={models}
-                    placeholder={agentName(d.agent) + ' 默认'}
-                    value={d.model}
-                    onChange={(model) => {
-                      const info = models.find((x) => x.name === model)
-                      set({ ...d, model, effort: info && !info.levels.includes(d.effort) ? '' : d.effort })
+                  每个项目的同岗并发上限
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    step="1"
+                    placeholder="不限"
+                    value={d.instanceLimit || ''}
+                    onChange={(e) =>
+                      set({ ...d, instanceLimit: e.target.value === '' ? 0 : e.target.valueAsNumber })
+                    }
+                  />
+                  <small>留空不限。填写 1 时，每个项目内该岗位串行，项目之间仍可并行。</small>
+                </label>
+              )}
+              <AgentPicker agent={d.agent} onChange={(patch) => set({ ...d, ...patch })} />
+              {supports(d, 'model') && (
+                <div className="twocol">
+                  <label>
+                    模型 ID
+                    <ModelInput
+                      models={models}
+                      placeholder={agentName(d.agent) + ' 默认'}
+                      value={d.model}
+                      onChange={(model) => {
+                        const info = models.find((x) => x.name === model)
+                        set({ ...d, model, effort: info && !info.levels.includes(d.effort) ? '' : d.effort })
+                      }}
+                    />
+                  </label>
+                  {select(
+                    'effort',
+                    '推理档位',
+                    ['', ...levels].map((x) => [x, level[x] || x]),
+                  )}
+                </div>
+              )}
+              <RoleOptions role={d} update={setOne} />
+            </>
+          )}
+          {type === 'project' && (
+            <>
+              {!d.id && o.bindings?.length > 0 && (
+                <label>
+                  沿用导入的项目分工
+                  <Picker
+                    label="沿用导入的项目分工"
+                    value={d.binding || ''}
+                    options={[['', '新项目'], ...o.bindings.map((p) => [p.id, p.name])]}
+                    onChange={(id) => {
+                      const binding = o.bindings.find((x) => x.id === id)
+                      set({
+                        ...d,
+                        binding: binding?.id,
+                        name: binding?.name || '',
+                        manager: binding?.manager || null,
+                        priority: binding?.priority ?? 1,
+                        owner: binding?.owner || 'auto',
+                        review: binding?.review || 'adaptive',
+                        shared: binding?.shared ?? true,
+                        members: undefined,
+                      })
                     }}
                   />
+                  <small>绑定后才会使用该项目的专属方法。请重新确认目标和权限。</small>
                 </label>
-                {select(
-                  'effort',
-                  '推理档位',
-                  ['', ...levels].map((x) => [x, level[x] || x]),
+              )}
+              {field('name', '项目名称', { placeholder: '项目名' })}
+              <div className="directory-field">
+                {field('directory', '项目目录', {
+                  placeholder: '选择目录或输入本机绝对路径',
+                  readOnly: !!d.id,
+                })}
+                {!d.id && (
+                  <button type="button" className="btn" onClick={() => browse(true)}>
+                    <FolderOpen />
+                    选择目录
+                  </button>
                 )}
               </div>
-            )}
-            <RoleOptions role={d} update={setOne} />
-          </>
-        )}
-        {type === 'project' && (
-          <>
-            {!d.id && o.bindings?.length > 0 && (
-              <label>
-                沿用导入的项目分工
-                <Picker
-                  label="沿用导入的项目分工"
-                  value={d.binding || ''}
-                  options={[['', '新项目'], ...o.bindings.map((p) => [p.id, p.name])]}
-                  onChange={(id) => {
-                    const binding = o.bindings.find((x) => x.id === id)
-                    set({
-                      ...d,
-                      binding: binding?.id,
-                      name: binding?.name || '',
-                      manager: binding?.manager || null,
-                      priority: binding?.priority ?? 1,
-                      owner: binding?.owner || 'auto',
-                      review: binding?.review || 'adaptive',
-                      shared: binding?.shared ?? true,
-                      members: undefined,
-                    })
-                  }}
-                />
-                <small>绑定后才会使用该项目的专属方法。请重新确认目标和权限。</small>
-              </label>
-            )}
-            {field('name', '项目名称', { placeholder: '项目名' })}
-            <div className="directory-field">
-              {field('directory', '项目目录', {
-                placeholder: '选择目录或输入本机绝对路径',
-                readOnly: !!d.id,
-              })}
-              {!d.id && (
-                <button type="button" className="btn" onClick={() => browse(true)}>
-                  <FolderOpen />
-                  选择目录
-                </button>
-              )}
-            </div>
-            {area('goal', '长期维护目标', '每轮都应检查什么，哪些变更允许自动执行')}
-            {d.manager || d.owner !== 'auto' ? (
-              <div className="learning">
-                <b>沿用旧项目的指定分工</b>
-                <p>切换后由 CEO 接收目标，各部门逐级派工，保留已有协作线。</p>
-                <button
-                  type="button"
-                  className="textlink"
-                  onClick={() => set({ ...d, owner: 'auto', manager: null, shared: true })}
-                >
-                  切换为逐级派工
-                </button>
-              </div>
-            ) : (
-              <div className="learning">
-                <b>CEO 逐级派工</b>
-                <p>
-                  各级负责人自行拆分，独立分支并行执行，依赖项等待上游交付。各部门逐级验收，由 CEO 汇报。
-                </p>
-              </div>
-            )}
-            <div className="twocol">
-              {select(
-                'priority',
-                '项目优先级',
-                [
-                  [0, '低'],
-                  [1, '普通'],
-                  [2, '高'],
-                ],
-                Number,
-              )}
-              {select('review', '技术复核', [
-                ['adaptive', '由组织按任务安排'],
-                ['parent', '执行人的直属上级'],
-                ['none', '仅按关系复核'],
-                ...roles.filter(([id]) => id !== d.manager && id !== d.owner),
-              ])}
-            </div>
-            {d.review === 'adaptive' && (
-              <p>
-                负责人选择独立复核人，保留必审和审计。直接指派时可能增加一次只读选人。返工不设固定次数，有新证据可继续修正。重复失败时由负责人判断是否换方法。持续缺人会纳入组织复盘。
-              </p>
-            )}
-            <TopicSettings project={d} roles={o.roles} onChange={(v) => setOne('topics', v)} />
-            <MaintenanceInterval value={d.interval} change={(v) => setOne('interval', v)} />
-            {select('network', '项目联网', [
-              ['inherit', '跟随司南默认 · ' + (state.settings?.network ? '开启' : '关闭')],
-              ['on', '开启'],
-              ['off', '关闭'],
-            ])}
-            {checkbox('write', '允许执行角色修改项目文件')}
-            <p>
-              {d.write ? '执行阶段使用 workspace-write，复核和汇报阶段只读。' : '当前仅允许检查和汇报。'}
-              {d.interval > 0 &&
-                (d.paused ? '周期已暂停，恢复后开始计时。' : '保存后按新间隔计时，服务需保持运行。')}
-            </p>
-          </>
-        )}
-        {type === 'policy' && (
-          <>
-            {select('mode', '定期复盘后的处理方式', Object.entries(modeName))}
-            {d.mode !== 'off' && select('timing', '复盘时机', Object.entries(timingNames))}
-            {d.mode !== 'off' &&
-              d.timing === 'named' &&
-              select(
-                'decider',
-                '指定决策者',
-                o.roles.filter((r) => r.voter).map((r) => [r.id, r.title]),
-              )}
-            {d.mode !== 'off' && d.timing !== 'fixed' && (
-              <p>
-                {
-                  {
-                    chief: '最高负责人在任务汇报时判断，无需额外调用。',
-                    rotation: '决策者轮流判断。轮值成员没有岗位复盘轮次时，会额外调用一次模型。',
-                    named: '指定成员在岗位复盘时判断。没有参与时，由最高负责人在汇报时代判。',
-                  }[d.timing]
-                }
-                根据任务内容、交接与返工情况决定本轮累计多少项后复盘，可提前或延后，最多 100 项。
-              </p>
-            )}
-            {d.mode !== 'off' && (
-              <label>
-                {d.timing === 'fixed' ? '每完成多少项任务复盘一次' : '无法判断时，每多少项任务复盘一次'}
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  required
-                  value={d.every}
-                  onChange={(e) => setOne('every', Number(e.target.value))}
-                />
-              </label>
-            )}
-            {d.mode === 'off' && <p>已关闭定期组织复盘。仍可手动复盘，岗位学习不受影响。</p>}
-            <p>
-              当前决策者为{' '}
-              {o.roles
-                .filter((r) => r.voter)
-                .map((x) => x.title)
-                .join('、') || '无'}
-              。编辑角色可增减席位。
-            </p>
-            {d.mode !== 'off' && (
-              <p>
-                组织调整须至少两人赞成且超过半数。
-                {o.autoStructure === false
-                  ? '已关闭自动调整架构。即使选择自动执行，方案也会保留到你手动采纳。'
-                  : d.mode === 'auto'
-                    ? '通过后自动调整岗位、人数、模型、上下级和协作关系，也可按项目限次试验分工。CEO 和锁定角色保留原配置。'
-                    : '通过后由你确认是否执行。'}
-                岗位学习无需表决。
-              </p>
-            )}
-          </>
-        )}
-        {type === 'send' && (
-          <>
-            {d.kind === 'work' ? (
-              projects.length ? (
-                <>
-                  {select(
-                    'id',
-                    '项目',
-                    projects.map((p) => [p.id, p.name]),
-                  )}
-                  <p className="muted">
-                    按本轮目标新建任务，保留项目文件。要沿用上次有效的交付，请回原任务选择「从断点继续」。
-                  </p>
-                  {area('goal', '本轮目标', '你希望 CEO 交付什么结果？')}
-                  <div className="twocol">
-                    {select(
-                      'priority',
-                      '任务优先级',
-                      [
-                        ['', '沿用项目设置'],
-                        ['2', '高'],
-                        ['1', '普通'],
-                        ['0', '低'],
-                      ],
-                      (v) => (v === '' ? undefined : Number(v)),
-                    )}
-                    <label>
-                      截止时间（可选）
-                      <input
-                        type="datetime-local"
-                        value={localDate(d.deadline)}
-                        onChange={(e) => setOne('deadline', stamp(e.target.value))}
-                      />
-                    </label>
-                  </div>
-                  {checkbox('blocking', '有其他工作在等这项结果')}
-                  <small>勾选后排队加 25 分，不会暂停其他工作。</small>
+              {area('goal', '长期维护目标', '每轮都应检查什么，哪些变更允许自动执行')}
+              {d.manager || d.owner !== 'auto' ? (
+                <div className="learning">
+                  <b>沿用旧项目的指定分工</b>
+                  <p>切换后由 CEO 接收目标，各部门逐级派工，保留已有协作线。</p>
+                  <button
+                    type="button"
+                    className="textlink"
+                    onClick={() => set({ ...d, owner: 'auto', manager: null, shared: true })}
+                  >
+                    切换为逐级派工
+                  </button>
+                </div>
+              ) : (
+                <div className="learning">
+                  <b>CEO 逐级派工</b>
                   <p>
-                    项目当前
-                    {projects.find((x) => x.id === d.id)?.write ? '允许修改文件' : '只读'}。
+                    各级负责人自行拆分，独立分支并行执行，依赖项等待上游交付。各部门逐级验收，由 CEO 汇报。
+                  </p>
+                </div>
+              )}
+              <div className="twocol">
+                {select(
+                  'priority',
+                  '项目优先级',
+                  [
+                    [0, '低'],
+                    [1, '普通'],
+                    [2, '高'],
+                  ],
+                  Number,
+                )}
+                {select('review', '技术复核', [
+                  ['adaptive', '由组织按任务安排'],
+                  ['parent', '执行人的直属上级'],
+                  ['none', '仅按关系复核'],
+                  ...roles.filter(([id]) => id !== d.manager && id !== d.owner),
+                ])}
+              </div>
+              {d.review === 'adaptive' && (
+                <p>
+                  负责人选择独立复核人，保留必审和审计。直接指派时可能增加一次只读选人。返工不设固定次数，有新证据可继续修正。重复失败时由负责人判断是否换方法。持续缺人会纳入组织复盘。
+                </p>
+              )}
+              <TopicSettings project={d} roles={o.roles} onChange={(v) => setOne('topics', v)} />
+              <MaintenanceInterval value={d.interval} change={(v) => setOne('interval', v)} />
+              {select('network', '项目联网', [
+                ['inherit', '跟随司南默认 · ' + (state.settings?.network ? '开启' : '关闭')],
+                ['on', '开启'],
+                ['off', '关闭'],
+              ])}
+              {checkbox('write', '允许执行角色修改项目文件')}
+              <p>
+                {d.write ? '执行阶段使用 workspace-write，复核和汇报阶段只读。' : '当前仅允许检查和汇报。'}
+                {d.interval > 0 &&
+                  (d.paused ? '周期已暂停，恢复后开始计时。' : '保存后按新间隔计时，服务需保持运行。')}
+              </p>
+            </>
+          )}
+          {type === 'policy' && (
+            <>
+              {select('mode', '定期复盘后的处理方式', Object.entries(modeName))}
+              {d.mode !== 'off' && select('timing', '复盘时机', Object.entries(timingNames))}
+              {d.mode !== 'off' &&
+                d.timing === 'named' &&
+                select(
+                  'decider',
+                  '指定决策者',
+                  o.roles.filter((r) => r.voter).map((r) => [r.id, r.title]),
+                )}
+              {d.mode !== 'off' && d.timing !== 'fixed' && (
+                <p>
+                  {
+                    {
+                      chief: '最高负责人在任务汇报时判断，无需额外调用。',
+                      rotation: '决策者轮流判断。轮值成员没有岗位复盘轮次时，会额外调用一次模型。',
+                      named: '指定成员在岗位复盘时判断。没有参与时，由最高负责人在汇报时代判。',
+                    }[d.timing]
+                  }
+                  根据任务内容、交接与返工情况决定本轮累计多少项后复盘，可提前或延后，最多 100 项。
+                </p>
+              )}
+              {d.mode !== 'off' && (
+                <label>
+                  {d.timing === 'fixed' ? '每完成多少项任务复盘一次' : '无法判断时，每多少项任务复盘一次'}
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    required
+                    value={d.every}
+                    onChange={(e) => setOne('every', Number(e.target.value))}
+                  />
+                </label>
+              )}
+              {d.mode === 'off' && <p>已关闭定期组织复盘。仍可手动复盘，岗位学习不受影响。</p>}
+              <p>
+                当前决策者为{' '}
+                {o.roles
+                  .filter((r) => r.voter)
+                  .map((x) => x.title)
+                  .join('、') || '无'}
+                。编辑角色可增减席位。
+              </p>
+              {d.mode !== 'off' && (
+                <p>
+                  组织调整须至少两人赞成且超过半数。
+                  {o.autoStructure === false
+                    ? '已关闭自动调整架构。即使选择自动执行，方案也会保留到你手动采纳。'
+                    : d.mode === 'auto'
+                      ? '通过后自动调整岗位、人数、模型、上下级和协作关系，也可按项目限次试验分工。CEO 和锁定角色保留原配置。'
+                      : '通过后由你确认是否执行。'}
+                  岗位学习无需表决。
+                </p>
+              )}
+            </>
+          )}
+          {type === 'send' && (
+            <>
+              {d.kind === 'work' ? (
+                projects.length ? (
+                  <>
+                    {select(
+                      'id',
+                      '项目',
+                      projects.map((p) => [p.id, p.name]),
+                    )}
+                    <p className="muted">
+                      按本轮目标新建任务，保留项目文件。要沿用上次有效的交付，请回原任务选择「从断点继续」。
+                    </p>
+                    {area('goal', '本轮目标', '你希望 CEO 交付什么结果？')}
+                    <div className="twocol">
+                      {select(
+                        'priority',
+                        '任务优先级',
+                        [
+                          ['', '沿用项目设置'],
+                          ['2', '高'],
+                          ['1', '普通'],
+                          ['0', '低'],
+                        ],
+                        (v) => (v === '' ? undefined : Number(v)),
+                      )}
+                      <label>
+                        截止时间（可选）
+                        <input
+                          type="datetime-local"
+                          value={localDate(d.deadline)}
+                          onChange={(e) => setOne('deadline', stamp(e.target.value))}
+                        />
+                      </label>
+                    </div>
+                    {checkbox('blocking', '有其他工作在等这项结果')}
+                    <small>勾选后排队加 25 分，不会暂停其他工作。</small>
+                    <p>
+                      项目当前
+                      {projects.find((x) => x.id === d.id)?.write ? '允许修改文件' : '只读'}。
+                    </p>
+                  </>
+                ) : (
+                  <button type="button" className="btn" onClick={() => open('project')}>
+                    <Plus />
+                    先接入项目
+                  </button>
+                )
+              ) : (
+                <>
+                  {area('goal', '讨论目标', '例如，评估项目进度和现有分工，决定是否需要增设部门或调整人手。')}
+                  <p>
+                    决策成员共同审议，由 CEO 汇报。
+                    {o.autoStructure !== false && o.policy.mode === 'auto'
+                      ? '通过的方案会自动执行。'
+                      : '通过的方案将作为建议保留。'}
                   </p>
                 </>
-              ) : (
-                <button type="button" className="btn" onClick={() => open('project')}>
-                  <Plus />
-                  先接入项目
-                </button>
-              )
-            ) : (
-              <>
-                {area('goal', '讨论目标', '例如，评估项目进度和现有分工，决定是否需要增设部门或调整人手。')}
-                <p>
-                  决策成员共同审议，由 CEO 汇报。
-                  {o.autoStructure !== false && o.policy.mode === 'auto'
-                    ? '通过的方案会自动执行。'
-                    : '通过的方案将作为建议保留。'}
-                </p>
-              </>
-            )}
-          </>
-        )}
+              )}
+            </>
+          )}
+        </div>
         <div className="actions">
           {edit && d.parent && (
             <button type="button" className="danger" onClick={() => open('removeRole', data)}>

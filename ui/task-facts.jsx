@@ -1051,6 +1051,14 @@ export function TaskFacts({ job, pending, prep, chat, org }) {
             执行轮次 · {job.id}
             {job.resumeOf && ' · 续接自 ' + job.resumeOf}
           </div>
+          {job.steps?.map((step, i) =>
+            step.research?.map(({ url, scope, finding }) => (
+              <div key={i + url}>
+                岗位参考 · {who(step)} · {scope} · <Source text={url} />
+                <div>{finding}</div>
+              </div>
+            )),
+          )}
           {!rows.length && <div>交付依据待核实</div>}
           {job.acceptedInput?.id &&
             job.acceptedInput.id === job.dependency?.id &&
