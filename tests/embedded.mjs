@@ -114,6 +114,7 @@ export async function embedded(page, home, port, state) {
     await btn('选择目录').click()
     await btn('研发 01').click()
     await btn('选择此目录').click()
+    await frame.getByRole('dialog', { name: '选择项目目录' }).waitFor({ state: 'detached' })
     assert.equal(await frame.getByLabel('项目名称').inputValue(), '研发 01')
     assert.equal(await frame.getByLabel('项目目录').inputValue(), join(home, 'Projects', '研发 01'))
     await btn('取消').click()

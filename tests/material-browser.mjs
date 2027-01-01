@@ -178,6 +178,7 @@ export async function materialBrowser({ page, home, output, resize }) {
     })
   assert(await fullyVisible(choose), '「选择此目录」按钮应完整可见，无需自动滚动')
   await choose.click()
+  await picker.waitFor({ state: 'detached' })
   assert(await fullyVisible(button('导出 JSON')), '返回后应能直接导出')
   if (resize) await resize(1260)
   else await page.setViewportSize({ width: 1440, height: 900 })

@@ -584,6 +584,7 @@ async function run() {
   await btn('示例项目').click()
   await page.getByText('没有可见的子目录').waitFor()
   await btn('选择此目录').click()
+  await pickerProject.waitFor({ state: 'detached' })
   assert.equal(await page.getByLabel('项目目录').inputValue(), projectPath)
   assert.equal(await page.getByLabel('项目名称').inputValue(), '验证目录')
   await btn('选择目录').click()
