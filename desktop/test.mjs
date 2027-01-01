@@ -100,12 +100,12 @@ try {
       await shot('organization')
     }
   }
-  const resize = async (width) => {
-    const gap = await app.evaluate(({ BaseWindow }, width) => {
+  const resize = async (width, height = 805) => {
+    const gap = await app.evaluate(({ BaseWindow }, [width, height]) => {
       const w = BaseWindow.getAllWindows().find((w) => w.isVisible())
-      w.setSize(width, 805)
+      w.setSize(width, height)
       return w.getContentBounds().y - w.getBounds().y
-    }, width)
+    }, [width, height])
     assert.equal(gap, 0)
     await page.waitForFunction((w) => innerWidth === w, width)
     assert.ok(

@@ -168,8 +168,8 @@ export async function materialBrowser({ page, home, output, resize }) {
   const target = join(home, 'Desktop')
   await picker.getByText(target, { exact: true }).waitFor()
   const choose = picker.getByRole('button', { name: '选择此目录' })
-  const viewport = page.viewportSize()
-  await page.setViewportSize({ width: 620, height: 450 })
+  if (resize) await resize(620, 450)
+  else await page.setViewportSize({ width: 620, height: 450 })
   const fullyVisible = (button) =>
     button.evaluate((el) => {
       const { x, width, top, bottom } = el.getBoundingClientRect()
@@ -178,7 +178,8 @@ export async function materialBrowser({ page, home, output, resize }) {
   assert(await fullyVisible(choose), '「选择此目录」按钮应完整可见，无需自动滚动')
   await choose.click()
   assert(await fullyVisible(button('导出 JSON')), '返回后应能直接导出')
-  await page.setViewportSize(viewport)
+  if (resize) await resize(1260)
+  else await page.setViewportSize({ width: 1440, height: 900 })
   assert.equal(await view.getByLabel('保存目录').inputValue(), target)
   const sent = page.waitForResponse((r) => r.url().endsWith('/api/export'))
   await button('导出 JSON').click()
