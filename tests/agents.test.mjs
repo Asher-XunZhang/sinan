@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, realpathSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { zstdCompressSync } from 'node:zlib'
+import { readHistory } from '../plugins/codex-council/lib/history.mjs'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { agentOf } from '../plugins/codex-council/lib/agents.mjs'
@@ -32,6 +34,46 @@ function setup(t) {
   }
   return { spec, role, cwd, signal: AbortSignal.timeout(10000) }
 }
+
+test('dsh full review keeps visible replies to attachments, interleaved corrections and interrupted turns', async (t) => {
+  const { signal } = setup(t)
+  const id = 'abcdef01-2222-3333-4444-555555555555'
+  const path = join(process.env.DSH_HOME, 'sessions', 'local', id)
+  mkdirSync(path, { recursive: true })
+  const events = [{ type: 'session', version: 4, id }]
+  const add = (type, data) => events.push({ type, data, time: Date.now() })
+  const user = (text) => add('user/message', { content: [text ? { type: 'text', text } : { type: 'image' }] })
+  const reply = (turn, text) => add('assistant/message', {
+    turn, message: { role: 'assistant', content: [{ type: 'text', text }] },
+  })
+  add('turn/start', { turn: 1 })
+  user()
+  reply(1, '图中底栏被遮挡')
+  add('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  add('turn/start', { turn: 2 })
+  user('替换布局')
+  reply(2, '检查布局')
+  user('保留原布局')
+  reply(2, '只修底栏')
+  add('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  const read = () => {
+    writeFileSync(join(path, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(
+      events.map((e) => JSON.stringify(e)).join('\n'),
+    )))
+    return readHistory({ threads: [{ id: 'dsh:' + id }], complete: true, studyText: true }, signal)
+  }
+  const rows = await read()
+  assert.deepEqual(rows.full.map((r) => r.text), [
+    '回复 图中底栏被遮挡',
+    '用户 替换布局\n进度 检查布局\n用户 保留原布局\n回复 只修底栏',
+  ])
+  add('turn/start', { turn: 3 })
+  user('暂停开发')
+  add('turn/start', { turn: 4 })
+  user('先看问题')
+  add('turn/end', { turn: 4, reason: { kind: 'completed' } })
+  await assert.rejects(read, /未结束/)
+})
 
 test('legacy roles stay on Codex; tool choices round trip; importing an arbitrary executable fails', () => {
   const s = seed([]),

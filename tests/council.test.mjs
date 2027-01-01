@@ -2126,6 +2126,104 @@ test('workspace writes are exclusive and accepted prerequisites reach their depe
   assert.ok(waiting.since >= job.started)
   assert.deepEqual(job.live, [])
 })
+
+const sourceHistory = { id: '00000000-0000-0000-0000-000000000019', title: '项目交接测试' }
+const oldTurn = { thread: sourceHistory.id, turn: 'old', key: 'T1', text: '已完成导航，偏好键盘操作。' }
+const pastSummary = {
+  progress: '导航改动待核实', next: '完成搜索框', preferences: '优先键盘操作', constraints: '不改变导航',
+  verification: '未验收', goal: '改进搜索体验', decision: 'continue',
+}
+
+test('conversation handover passes project context to current and future work without broad history access', async (t) => {
+  const h = harness(t)
+  const project = h.project({write: true})
+  const action = { type: 'takeover', project, directory: h.dir, thread: sourceHistory, write:true }
+  const calls = []
+  h.start(async (spec) => {
+    calls.push(spec)
+    if (spec.phase === 'handover') return {...pastSummary, tokens: 331}
+    return done
+  }, async ({threads,complete}) => {
+    assert.equal(complete, true)
+    assert.deepEqual(threads, [sourceHistory])
+    return [oldTurn]
+  })
+  assert.throws(() => h.act({...action,write:false}), /权限/)
+  const id = h.act(action)
+  assert.throws(() => h.act(action), /未结束/)
+  await h.drain()
+  const brief = h.state().projects[0].handover
+  assert.equal(brief.id, id)
+  assert.equal(brief.brief.preferences, pastSummary.preferences)
+  assert.equal(h.org().sources?.length || 0,0)
+  assert.equal(calls[0].phase,'handover')
+  assert.equal(calls[0].write,false)
+  assert.equal(calls[0].networkAccess,false)
+  assert.notEqual(calls[0].cwd,h.dir)
+  assert.match(calls[0].prompt,/已完成导航/)
+  assert.match(calls.find(c=>c.phase==='work').prompt,/优先键盘操作/)
+  assert.equal(h.state().jobs[0].steps[0].tokens,331)
+  calls.length=0
+  h.enqueue(project)
+  await h.drain()
+  assert.equal(calls.some(c=>c.phase==='handover'),false)
+  assert.match(calls.find(c=>c.phase==='work').prompt,/优先键盘操作/)
+  h.act({type:'forgetHandover',id:project})
+  assert.equal(h.state().projects[0].handover,undefined)
+})
+
+test('conversation handover honours a late pause and never runs development from an incomplete import', async (t)=>{
+  const h=harness(t)
+  const calls=[]
+  h.start(async spec=>{
+    calls.push(spec)
+    return {...pastSummary,decision:spec.prompt.includes('先暂停')?'pause':'continue'}
+  },async()=>[{...oldTurn,text:'甲'.repeat(38000)+'先暂停'}])
+  const id=h.act({type:'takeover',directory:h.dir,thread:sourceHistory})
+  await h.drain()
+  assert.deepEqual(calls.map(x=>x.phase),['handover','handover'])
+  assert.match(calls[1].prompt,/优先键盘操作/)
+  const j=h.state().jobs.find(j=>j.id===id)
+  assert.equal(j.status,'blocked')
+  assert.equal(j.write,false)
+  assert.equal(j.sessionImport.decision,'pause')
+  assert.equal(h.state().projects[0].handover.brief.decision,'pause')
+})
+
+test('full conversation review delivers ordered supplements and visible replies to each role before adopting methods', async (t)=>{
+  const h=harness(t)
+  const worker=h.org().roles.at(-1), other=h.org().roles[2]
+  const prompts=new Map()
+  h.start(async spec=>{
+    const id=spec.role.id
+    const list=prompts.get(id)||[]
+    list.push(spec.prompt)
+    prompts.set(id,list)
+    if(id===other.id && list.length===2)throw Error('测试中断')
+    const m={phase:'work',when:'校验导航',how:'逐项核对键盘操作',verify:'确认焦点可见',source:'T60'}
+    return {summary:'键盘优先',methods:id===worker.id||id===other.id?[m]:[{...m,source:'D1'}]}
+  },async()=>{
+    const rows=[oldTurn]
+    rows.full=Array.from({length:60},(_,i)=>({...oldTurn,key:'T'+(i+1),turn:'source-'+(i+1),
+      text:'x'.repeat(1100)+(i===59?'用户 中途改用键盘\n进度 已调整焦点\n回复 已完成':'')}))
+    rows.scanned=60
+    return rows
+  })
+  h.act({type:'study',threads:[sourceHistory],share:false})
+  await h.drain()
+  assert.equal(prompts.size,h.org().roles.length)
+  for(const list of prompts.values()){
+    assert.equal(list.length,2)
+    assert.match(list[1],/中途改用键盘.*已调整焦点.*已完成/)
+  }
+  const j=h.state().jobs[0]
+  assert.equal(j.learned.failed,1)
+  assert.equal(j.learned.added,1)
+  assert.equal(j.study.coverage.find(c=>c.actor===other.id).parts,1)
+  assert.equal(h.org().books[worker.id].methods[0].reference.turn,'source-60')
+  assert.equal(h.org().books[worker.id].methods[0].candidate,true)
+})
+
 test('all roles independently learn from selected evidence, even if a separate reorganization fails', async (t) => {
   assert.equal(
     extract({

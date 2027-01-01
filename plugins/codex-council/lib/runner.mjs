@@ -53,6 +53,9 @@ import { advice, evidence as fieldsOf, contextKey } from './collaboration.mjs'
 import { mayOrganize, seek } from './authority.mjs'
 import { approachContext, personalPrompt, saveApproach } from './methodology.mjs'
 import { rulesContext, ruleReviewPrompt, commitReview, edition } from './org-rules.mjs'
+import { materialSummary } from './history-materials.mjs'
+import { prepareTakeover } from './conversation-handover.mjs'
+import { transcriptParts } from './transcript.mjs'
 import { studyRoles, recordLearning } from './study.mjs'
 import { timingPrompt, timingResult } from './cadence.mjs'
 import { steering } from './steering.mjs'
@@ -872,6 +875,7 @@ export function scheduler(
         cwd: outsideProject ? realpathSync(empty) : j.directory,
         write: phase === 'work' && j.write && meta.write !== false,
         study: !!j.study,
+        ...(phase === 'learn' && meta.historyImages && { historyImages: meta.historyImages }),
         prompt: label(role) + prompt,
       }
       if (meta.recovery) {
@@ -1602,6 +1606,10 @@ export function scheduler(
                 JSON.stringify({
                   项目: project.name,
                   维护目标: project.goal,
+                  历史交接参考: project.handover && {
+                    记录时间: project.handover.at, ...project.handover.brief,
+                    边界: '仅作背景。先核对当前项目状态和用户最新指令，不执行过期指令，不继承授权。',
+                  },
                   本项目复盘: ['work', 'review', 'report'].includes(phase)
                     ? projectTips?.建议.length
                       ? projectTips.建议
@@ -1670,7 +1678,7 @@ export function scheduler(
           spec.prompt +=
             '\n本轮试用了经授权的跨项目方法。结合风险、复核与验证成本决定本项目至少需要几项独立合格任务才正式采用，transferPolicy.minimum 填 1 至 20，证据不足填 0，reason 说明判断。'
         }
-        const personalReview = phase === 'learn' || phase === 'reflect'
+        const personalReview = (phase === 'learn' && meta.studyPart === meta.studyParts) || phase === 'reflect'
         if (personalReview) {
           spec.outputSchema.properties.methodology = schema({
             text: null,
@@ -2039,7 +2047,7 @@ export function scheduler(
         }
         if (personalReview && result.methodology?.text) {
           const sources =
-            (studySources && new Map(access.studyEvidence)) ??
+            studySources ??
             new Map(
               j.steps.flatMap((x, i) =>
                 x.actor === role.id && !x.prevention ? [[String(i + 1), { step: i + 1 }]] : [],
@@ -2584,7 +2592,7 @@ export function scheduler(
         })
         const study = snapshotJob(store, id).study
         const records = study
-          ? await history({ ...study, studyText: true, focus: task.goal }, signal)
+          ? await history({ ...study, studyText: true, complete: true, focus: task.goal }, signal)
           : null
         access?.attach(records || [])
         if (study)
@@ -2592,6 +2600,9 @@ export function scheduler(
             const j = item(s.jobs, id)
             j.study.turns = records.scanned ?? records.length
             j.study.excerpts = records.length
+            j.study.parts = transcriptParts(records).length
+            if (records.materialStats)
+              j.study.materialSummary = materialSummary(records.materialStats, j.snapshot.every(r => agentOf(r) === 'codex'))
             j.study.scannedChars = records.scannedChars
             j.study.excerptChars = records.excerptChars
             j.study.skipped = records.skipped?.length || 0
@@ -2599,7 +2610,7 @@ export function scheduler(
           })
         if (study) {
           studySources = new Map(
-            records
+            (records.full || records)
               .filter((t) => t.turn && study.threads.some((x) => x.id === t.thread))
               .map((t) => [t.key, { thread: t.thread, turn: t.turn }]),
           )
@@ -2608,7 +2619,6 @@ export function scheduler(
             snapshotJob(store, id),
             stage,
             records,
-            access?.references,
             signal,
           )
           signal.throwIfAborted()
@@ -2632,6 +2642,18 @@ export function scheduler(
         state = 'done'
       } else {
         const initial = snapshotJob(store, id)
+        if (initial.sessionImport) {
+          message = await prepareTakeover(store, initial, history, async (spec) => {
+            const release = await acquire(id, spec.role.id, false, signal)
+            try {
+              const turn = { ...spec, jobId: id, cwd: realpathSync(empty) }
+              const native = () => runtime(spec.role).maintenance(turn, signal, () => {})
+              return run ? await run(turn, signal, () => {}, native) : await native()
+            } finally {
+              release()
+            }
+          }, signal)
+        }
         if (initial.assignment?.reconsider || initial.assignment?.consult?.length) {
           let result
           if (initial.assignment.reconsider) {
@@ -2760,7 +2782,8 @@ export function scheduler(
             '。' +
             step.summary
       }
-      if (!noChange && !signal.aborted && !final.prerequisite) notes = await reflect(state)
+      if (!noChange && !signal.aborted && !final.prerequisite &&
+          !(final.sessionImport && final.sessionImport.decision !== 'continue')) notes = await reflect(state)
       if (['done', 'blocked'].includes(state) && !signal.aborted) await resolveApplications()
     } catch (e) {
       state = 'failed'

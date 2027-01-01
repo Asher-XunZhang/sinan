@@ -169,16 +169,32 @@ export function StudyResult({ j, e, o, projects }) {
         {decision && <b>方案{decision}</b>}
         <span>
           已选 {j.study.threads.length} 条对话{j.study.turns ? ' · 扫描 ' + j.study.turns + ' 轮' : ''}
-          {!!j.study.excerpts && ' · 选取 ' + j.study.excerpts + ' 轮'}
-          {j.study.scannedChars
-            ? ' · 首轮材料 ' +
-              j.study.excerptChars.toLocaleString() +
-              ' / ' +
-              j.study.scannedChars.toLocaleString() +
-              ' 字符（脱敏文字）'
-            : j.study.excerpts
-              ? ' · 按相关性节选'
-              : ''}
+          {j.study.parts ? (
+            <>
+              {' '}
+              · 全文 {j.study.parts} 段 · {j.study.scannedChars?.toLocaleString()} 字符
+              {j.study.coverage &&
+                ' · 完整处理 ' +
+                  j.study.coverage.filter((r) => !r.failed && r.parts === j.study.parts).length +
+                  '/' +
+                  j.study.coverage.length +
+                  ' 个岗位'}
+            </>
+          ) : (
+            <>
+              {!!j.study.excerpts && ' · 选取 ' + j.study.excerpts + ' 轮'}
+              {j.study.scannedChars
+                ? ' · 首轮材料 ' +
+                  j.study.excerptChars.toLocaleString() +
+                  ' / ' +
+                  j.study.scannedChars.toLocaleString() +
+                  ' 字符（脱敏文字）'
+                : j.study.excerpts
+                  ? ' · 按相关性节选'
+                  : ''}
+            </>
+          )}
+          {j.study.materialSummary && ' · ' + j.study.materialSummary}
           {j.study.reads &&
             ' · 另展开 ' + j.study.reads.expanded + ' 轮，共 ' + j.study.reads.pages + ' 页'}
           {!!j.study.skipped && ' · ' + j.study.skipped + ' 条未完整读取'}
@@ -190,6 +206,11 @@ export function StudyResult({ j, e, o, projects }) {
       <p>{message}</p>
       <details>
         <summary>所选会话与来源</summary>
+        {j.study.coverage?.map((r) => (
+          <p key={r.actor}>
+            {r.role} · {r.parts} / {j.study.parts} 段{r.failed && ' · 未完成，未采纳方法'}
+          </p>
+        ))}
         {j.study.threads.map((t) => (
           <p key={t.id}>
             {sourceLabel(t.id)} · {t.title}{' '}

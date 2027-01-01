@@ -15,6 +15,7 @@ const short = (s, n = 120) => (typeof s === 'string' ? s.trim().slice(0, n) : ''
 export function contextKey(o, p, j, session = false) {
   return hash([
     p.goal,
+    ...(j.sessionImport ? [j.id] : p.handover ? [p.handover.id] : []),
     ...(p.topics ? [p.topics] : []),
     p.owner,
     p.directory,

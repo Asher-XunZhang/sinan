@@ -1633,6 +1633,7 @@ async function run() {
     .first()
     .click()
   const firstStudy = await state()
+  assert.equal(firstStudy.jobs[0].study.materials, undefined)
   assert.ok(firstStudy.jobs[0].steps.every((x) => x.phase === 'learn'))
   assert.equal(firstStudy.jobs[0].ruleReview.status, 'keep')
   assert.equal(firstStudy.jobs[0].approaches.length, participants)
@@ -1873,6 +1874,47 @@ async function run() {
   assert.equal(queued.length, 1)
   assert.match(queued[0].goal, /请自选题目[^]*保留讨论记录/)
   assert.equal(freshState.orgs[0].dialogue.filter((m) => m.status === 'confirming').length, 0)
+  assert.deepEqual(errors, [])
+  await page.setViewportSize({ width: 1160, height: 790 })
+  await btn('项目').click()
+  // Both earlier review flows use the same mocked selection. Handover needs the CLI's cwd.
+  await page.unroute('**/api/threads')
+  await btn('从会话接手').click()
+  const pick = page.getByRole('dialog', { name: '从会话接手' })
+  await pick.getByRole('radio', { name: /研发讨论 0/ }).check()
+  assert.equal(await pick.getByLabel('接手目录').inputValue(), join(home, 'Projects', '研发 02'))
+  assert.equal(await pick.getByRole('checkbox').isChecked(), false)
+  await pick.getByText('本次读取 · 仅对话文字').click()
+  for (const name of ['内嵌图片', '附件正文', '脱敏工具结果']) {
+    const extra = pick.getByRole('checkbox', { name })
+    assert.equal(await extra.isChecked(), false)
+    await extra.check()
+  }
+  await page.setViewportSize({width:390, height:720})
+  const startHandover = pick.getByRole('button',{name:'接手并继续'})
+  assert.ok(await startHandover.evaluate(el=>{
+    const r=el.getBoundingClientRect()
+    return r.right<=innerWidth && r.bottom<=innerHeight && r.top>0 &&
+      el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))
+  }))
+  await startHandover.click()
+  await pick.waitFor({state:'hidden'})
+  for(let i=0;i<120;i++) {
+    const j = (await state()).jobs.find(x=>x.sessionImport)
+    if (j && ['failed','blocked','done'].includes(j.status)) break
+    await wait(100)
+  }
+  const afterTakeover=await state()
+  const fromConversation=afterTakeover.jobs.find(x=>x.sessionImport)
+  assert.equal(fromConversation.status,'blocked',fromConversation.message)
+  assert.equal(fromConversation.sessionImport.decision,'pause')
+  assert.deepEqual(fromConversation.sessionImport.materials, { images: true, attachments: true, tools: true })
+  assert.match(afterTakeover.projects.find(p=>p.id===fromConversation.project).handover.materialSummary, /工具结果 1 条/)
+  assert.equal(afterTakeover.projects.find(p=>p.id===fromConversation.project).handover.brief.preferences,'键盘操作')
+  await page.setViewportSize({width:1160,height:790})
+  await btn('项目').click()
+  await page.getByText(/交接记录 · 研发讨论 0/).first().click()
+  await page.getByText(/键盘操作/).last().waitFor()
   assert.deepEqual(errors, [])
   console.log('UI passed')
 }

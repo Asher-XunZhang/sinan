@@ -1689,6 +1689,47 @@ test('an annotated rule request reaches the normal supervisor approval with the 
   assert.equal(h.org().roles.find((r) => r.id === h.worker.id).canManageRules, false)
 })
 
+test('full study preserves ordered live corrections across pages, sessions and split Unicode text', async () => {
+  const threads = Array.from({length:50},(_,i)=>({id:randomUUID(),title:'项目'+i}))
+  const fixture = fn => fn(async (_, {threadId,cursor}) => ({
+    data: [{
+      id:cursor?'start':'end',
+      status:cursor?'interrupted':'completed',
+      items:[
+        {type:'userMessage',content:[{type:'text',text:'最初目标'}]},
+        {type:'agentMessage',phase:'commentary',text:'正在执行'},
+        {type:'userMessage',content:[{type:'text',text:'轮中纠正'}]},
+        {type:'agentMessage',phase:'commentary',text:'已调整'},
+        {type:'commandExecution',text:'tool-log'},
+        {type:'agentMessage',phase:'final_answer',text:threadId+'🧭'.repeat(500)+' token=secret-value 最后依据'},
+      ],
+    }],
+    nextCursor:cursor?null:'earlier',
+  }))
+  const rows=await readHistory({threads,studyText:true,complete:true},undefined,fixture)
+  assert.equal(rows.full.length,100)
+  assert.equal(new Set(rows.full.map(t=>t.key)).size,100)
+  assert.equal(new Set(rows.full.map(t=>t.thread)).size,50)
+  assert.deepEqual(rows.full.slice(0,2).map(r=>r.turn),['start','end'])
+  assert.match(rows.full.at(-1).text,/最初目标\n进度 正在执行\n用户 轮中纠正\n进度 已调整\n回复 /)
+  const {transcriptParts}=await import('../plugins/codex-council/lib/transcript.mjs')
+  const pieces=transcriptParts(rows,307).flat()
+  assert.equal(pieces.map(p=>p.text).join(''),rows.full.map(t=>t.text).join(''))
+  assert.ok(pieces.every(p=>p.text.isWellFormed()))
+  assert.doesNotMatch(JSON.stringify(pieces),/tool-log|secret-value/)
+  assert.ok(!JSON.parse(JSON.stringify(rows)).full)
+})
+
+test('full study rejects a missing page or an ongoing turn rather than learning from partial material', async()=>{
+  const opts={threads:[{id:randomUUID(),title:'test'}],studyText:true,complete:true}
+  const partial={id:'ongoing',status:'inProgress',items:[{type:'userMessage',content:[{type:'text',text:'未结束'}]}]}
+  await assert.rejects(readHistory(opts,undefined,fn=>fn(async()=>({data:[partial]}))),/未结束/)
+  await assert.rejects(readHistory(opts,undefined,fn=>fn(async(_,{cursor})=>{
+    if(cursor)throw Error('pagination failed')
+    return {data:[{...partial,status:'completed'}],nextCursor:'more'}
+  })),/pagination failed/)
+})
+
 test('study directory expands any selected turn, even beyond 48 or interrupted, keeping token redaction and source scope', async () => {
   const threads = [
     { id: randomUUID(), title: 'A' },

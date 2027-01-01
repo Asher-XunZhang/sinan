@@ -34,12 +34,19 @@ export async function codexMaintenance(spec, signal, onPid) {
   const dir = mkdtempSync(join(tmpdir(), 'sinan-run-'))
   const env = codexEnvironment()
   const args = codexArgs(spec, dir)
-  if (['optimize', 'criteria'].includes(spec.phase))
+  if (['optimize', 'criteria', 'handover'].includes(spec.phase))
     args.splice(1, 0, '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"')
   writeFileSync(join(dir, 'schema.json'), JSON.stringify(spec.outputSchema))
   let timer, killTimer, stop, tokens, breakdown
   try {
     signal.throwIfAborted()
+    if (spec.phase === 'handover') {
+      for (const [i, image] of (spec.historyImages || []).entries()) {
+        const file = join(dir, 'history-' + i + '.' + image.type)
+        writeFileSync(file, Buffer.from(image.url.split(',')[1], 'base64'), { flag: 'wx', mode: 0o600 })
+        args.splice(1, 0, '--image', file)
+      }
+    }
     check(realpathSync(spec.cwd) === spec.cwd, '项目路径已经变化，请核对后再运行。')
     await new Promise((resolve, reject) => {
       const proc = spawnCodex(args, {
@@ -107,7 +114,7 @@ export async function codexMaintenance(spec, signal, onPid) {
     })
     signal.throwIfAborted()
     const result = JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8'))
-    return { ...result, tokens, ...(spec.phase === 'criteria' && breakdown && { usage: breakdown }) }
+    return { ...result, tokens, ...(['criteria', 'handover'].includes(spec.phase) && breakdown && { usage: breakdown }) }
   } finally {
     clearTimeout(timer)
     clearTimeout(killTimer)

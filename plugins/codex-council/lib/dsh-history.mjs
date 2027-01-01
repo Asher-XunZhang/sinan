@@ -116,32 +116,46 @@ async function transcript(id, signal, home = dshHome(), files, studyText = false
     if (i === 0 && (type !== 'session' || version !== 4 || session !== id))
       throw Error('会话格式或编号不匹配。')
     if (type === 'turn/start') {
+      if (current && studyText) throw Error('上一轮对话未结束或记录不完整，请检查会话后重试。')
       tip = null
       current = {
         number: data.turn,
         startedAt: Math.floor(time / 1000),
         input: [],
         answer: '',
-        progress: [],
+        messages: [],
         readings: [],
       }
     }
     if (!current) continue
     if (type === 'user/message') {
-      current.input.push(text(data.content))
+      const message = text(data.content)
+      if (studyText && Array.isArray(data.content)) {
+        const content = data.content.map((block, index) =>
+          !current.input.length && !index && block.type === 'text'
+            ? { ...block, text: block.text.replace(/^\[sinan:[\da-f-]{36}\]\n/, '') }
+            : block,
+        )
+        current.messages.push({ type: 'userMessage', content })
+      }
+      current.input.push(message)
       tip = current.input[0].match(/^\[sinan:([\da-f-]{36})\]\n/)?.[1]
     }
     if (data?.turn !== current.number) continue
     if (type === 'assistant/message' && data.message?.role === 'assistant') {
       if (meter) current.readings.push({ step: data.step, usage: data.usage })
-      if (studyText && current.answer)
-        current.progress.push({ type: 'agentMessage', phase: 'commentary', text: current.answer })
       current.answer = text(data.message.content)
+      if (studyText && current.answer)
+        current.messages.push({ type: 'agentMessage', phase: 'commentary', text: current.answer })
     }
+    if (studyText && data.message?.role === 'tool' && Array.isArray(data.message.content))
+      current.messages.push({ type: 'mcpToolCall', result: { content: data.message.content } })
     if (type !== 'turn/end') continue
     const input = current.input.join('\n')
+    if (studyText && current.answer && current.messages.at(-1)?.type === 'agentMessage')
+      current.messages.at(-1).phase = 'final_answer'
     const completed = data.reason?.kind === 'completed'
-    if (input && ((completed && current.answer) || studyText)) {
+    if (studyText ? current.messages.length : input && completed && current.answer) {
       const owner = input.match(/^\[sinan:([\da-f-]{36})\]\n/)
       if (meter && completed && owner?.[1] === meter)
         turns.push({ reading: dshStepUsage(current.readings) })
@@ -150,15 +164,21 @@ async function transcript(id, signal, home = dshHome(), files, studyText = false
           id: owner?.[1] || String(current.number),
           status: completed ? 'completed' : 'interrupted',
           startedAt: current.startedAt,
-          items: [
-            { type: 'userMessage', content: [{ type: 'text', text: input.slice(owner?.[0].length || 0) }] },
-            ...current.progress,
-            ...(current.answer ? [{ type: 'agentMessage', text: current.answer }] : []),
-          ],
+          items: studyText
+            ? current.messages
+            : [
+                {
+                  type: 'userMessage',
+                  content: [{ type: 'text', text: input.slice(owner?.[0].length || 0) }],
+                },
+                ...(current.answer ? [{ type: 'agentMessage', text: current.answer }] : []),
+              ],
         })
     }
     current = null
   }
+  if (studyText && current && !meter)
+    turns.push({ id: String(current.number), status: 'inProgress', items: current.messages })
   signal?.throwIfAborted()
   if (home !== dshHome()) throw Error('已切换账号，请重新读取。')
   return { tip, turns: turns.reverse() }

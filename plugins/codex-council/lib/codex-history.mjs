@@ -76,6 +76,8 @@ export async function listCodex({ search, cursor }) {
       id: t.id,
       title: redact(t.name || t.preview || '未命名对话').slice(0, 90),
       updated: t.updatedAt * 1000,
+      cwd: typeof t.cwd === 'string' ? t.cwd : undefined,
+      active: t.status?.type === 'active',
     })),
     nextCursor,
   }

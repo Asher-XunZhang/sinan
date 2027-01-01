@@ -60,6 +60,7 @@ function status(job, pending, prep) {
     return (
       {
         work: '执行中',
+        handover: '整理交接记录',
         criteria: '制定验收条件',
         review: '复核中',
         accept: '验收中',

@@ -40,7 +40,19 @@ export async function appearanceUI(ctx, url, state, output) {
       .click()
     await page.locator('.usage-detail').waitFor()
   }
-  const at = Date.now()
+  // Keep the sample and this page on the same local day even across midnight.
+  // Other pages in the shared context still need a live clock.
+  const at = new Date().setHours(12, 0, 0, 0)
+  await page.addInitScript((time) => {
+    window.Date = class extends Date {
+      constructor(...args) {
+        super(...(args.length ? args : [time]))
+      }
+      static now() {
+        return time
+      }
+    }
+  }, at)
   const scope = '.start .office-compose textarea'
   const draft = '核对之前的交付，保留这份草稿'
   const scheme = () => page.evaluate(() => document.documentElement.dataset.scheme)
@@ -137,6 +149,34 @@ export async function appearanceUI(ctx, url, state, output) {
       if (i === 3) {
         await page.locator('.summary-row').first().press('ArrowDown')
         assert.equal(await page.locator('.reading h2').textContent(), sample[1])
+      }
+      const entry = page.locator('.usage-entry')
+      assert.match(await entry.innerText(), /92\.7K/)
+      assert.match(await entry.getAttribute('aria-description'), /92,694 Token.*1 轮未上报/)
+      if (i === 0) {
+        await openDetail()
+        await page.getByLabel('每日 Token 预算').fill('200000')
+        await btn('保存预算').click()
+        await btn('关闭用量').click()
+        await entry.getByText('46%', { exact: true }).waitFor()
+        assert.ok(await entry.locator('.usage-track > span').evaluate((e) => e.offsetWidth > 0))
+        await shot('budget')
+        await page.setViewportSize({ width: 390, height: 780 })
+        assert.ok(await entry.evaluate((e) => {
+          const r = e.getBoundingClientRect()
+          return r.left >= 0 && r.right <= innerWidth && e.scrollWidth <= e.clientWidth &&
+            e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        }))
+        await shot('budget-mobile')
+        await page.setViewportSize({ width: 1360, height: 905 })
+        await openDetail()
+        await page.getByLabel('每日 Token 预算').fill('90000')
+        await btn('保存预算').click()
+        assert.equal(await entry.getAttribute('data-limit'), 'reached')
+        await page.getByLabel('每日 Token 预算').fill('')
+        await btn('保存预算').click()
+        await btn('关闭用量').click()
+        assert.equal(await entry.locator('.usage-track').count(), 0)
       }
       await openDetail()
       assert.equal(await page.locator('.usage-bars button').count(), 7)

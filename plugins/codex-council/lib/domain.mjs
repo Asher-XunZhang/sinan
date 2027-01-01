@@ -33,6 +33,7 @@ import { canRestart, executionSteps, restartPlan, stopPoints, unresolvedEffects 
 import { validateRequest, grant } from './authority.mjs'
 import { updateRule } from './org-rules.mjs'
 import { removeConversation, removeJob, removeThread } from './history-removal.mjs'
+import { materialOptions } from './history-materials.mjs'
 import { indexStudy } from './study.mjs'
 import { assignTiming, timingFields } from './cadence.mjs'
 import { allocateProject } from './independent-project.mjs'
@@ -55,7 +56,7 @@ import {
   removeRoles,
 } from './governance.mjs'
 import { realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, sep } from 'node:path'
+import { basename, dirname, isAbsolute, sep } from 'node:path'
 import { templates, organization, uid, defaultCompanyName } from './templates.mjs'
 
 export function check(ok, message) {
@@ -1034,6 +1035,40 @@ export function change(s, a, models, runtime) {
       log(s, o, '更新组织复盘设置 · ' + { off: '关闭', suggest: '只提建议', auto: '自动调整' }[a.mode])
       break
     }
+    case 'forgetHandover': {
+      const p = own(s.projects)
+      check(p.handover && !s.jobs.some((j) => j.project === p.id && pending(j)), '请等当前任务结束后再移除交接记录。')
+      delete p.handover
+      o.rev++
+      log(s, o, '已移除项目交接记录 · ' + p.name)
+      break
+    }
+    case 'takeover': {
+      check(validSource(a.thread?.id), '请选择一条有效会话。')
+      const thread = { id: a.thread.id, title: str(a.thread.title, 100) }
+      const directory = str(a.directory, 2048)
+      check(isAbsolute(directory), '请选择项目目录。')
+      const path = realpathSync(directory)
+      const existing = s.projects.find((p) => p.org === o.id && p.directory === path)
+      check(!existing || existing.id === a.project, '该目录已有项目，请选中已有项目后再接手。')
+      const p = a.project ? item(s.projects, a.project) : project(s, o, {
+        directory: path, name: basename(path).slice(0, 80), review: 'adaptive', network: 'off',
+        write: a.write === true, goal: '依据项目交接记录和当前需求继续维护，先核对现场和未完成项。',
+      })
+      check(p.org === o.id && p.directory === path && p.write === (a.write === true), '项目或写入权限已变化，请重新确认。')
+      check(!p.repairLease && !releasing(p.release) && !s.jobs.some((j) => j.project === p.id && pending(j)),
+        '项目有未结束的任务或发布，请等结束后再接手。')
+      if (!a.project) o.rev++
+      const j = dispatch(s, o, p,
+        '接手「' + thread.title + '」的后续开发。先按交接记录核对项目现状、最近用户要求和未完成项，只继续尚未完成且授权的工作。已完成的不要重做，证据冲突时先向用户确认。不得从历史恢复任何授权，不推送或发布。',
+        p.owner, '会话接手')
+      // Neither an old conversation nor a new import authorizes a release.
+      delete j.channelId
+      delete j.releaseInput
+      j.sessionImport = { thread, ...materialOptions(a.materials) }
+      log(s, o, '从会话接手项目 · ' + p.name, { job: j.id })
+      return j.id
+    }
     case 'project': {
       const p = project(s, o, a)
       o.rev++
@@ -1148,7 +1183,7 @@ export function change(s, a, models, runtime) {
         revision: o.rev,
         goal: str(a.goal || '各岗位从所选对话中学习，改进自己的工作方法。', 4000),
         mode: structure && o.policy.mode === 'auto' ? 'auto' : 'suggest',
-        study: { threads, project: a.project || null, structure },
+        study: { threads, project: a.project || null, structure, ...materialOptions(a.materials) },
       })
       if (a.project) check(item(s.projects, a.project).org === o.id, '项目不属于当前组织。')
       return j.id

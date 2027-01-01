@@ -119,12 +119,12 @@ function Bars({ w, mini = false }) {
     </>
   )
 }
-function limits(o, projects, jobs) {
+function limits(o, projects, jobs, today) {
   const configured = [{ id: '', name: '整个组织' }, ...projects]
     .map((p) => ({ id: p.id, name: p.name, limit: budget(key(o.id, p.id)) }))
     .filter((p) => p.limit)
   if (!configured.length) return []
-  const w = usageWindow(jobs, o.id, '', 1)
+  const w = today || usageWindow(jobs, o.id, '', 1)
   return configured
     .filter((p) => (p.id ? w.projects.get(p.id) || 0 : w.total) >= p.limit)
     .map((p) => p.name)
@@ -193,7 +193,8 @@ export function UsageView({ jobs, o, projects, nav, close, refresh, mode, detail
     [size, more] = useState(6)
   const project = projects.some((p) => p.id === scope) ? scope : ''
   const [engine, selectEngine] = useState('')
-  const all = useMemo(() => usageWindow(jobs, o.id, project, days), [jobs, o.id, project, days])
+  const dayKey = new Date().toDateString()
+  const all = useMemo(() => usageWindow(jobs, o.id, project, days), [jobs, o.id, project, days, dayKey])
   const filter = all.agents.has(engine) ? engine : ''
   const w = filter ? usageWindow(jobs, o.id, project, days, new Date(), filter) : all
   const select = (id) => {
@@ -353,17 +354,57 @@ export function UsageView({ jobs, o, projects, nav, close, refresh, mode, detail
     </Frame>
   )
 }
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 export function UsageEntry({ o, jobs, projects, show }) {
-  const alerts = limits(o, projects, jobs)
+  const dayKey = new Date().toDateString()
+  const today = useMemo(() => usageWindow(jobs, o.id, '', 1), [jobs, o.id, dayKey])
+  const alerts = limits(o, projects, jobs, today)
+  const limit = budget(key(o.id, ''))
+  const over = limit > 0 && today.total >= limit
+  const ratio = limit ? (today.total / limit) * 100 : 0
+  const percent = ratio > 999 ? '>999%' : ratio > 0 && ratio < 1 ? '<1%' : Math.floor(ratio) + '%'
+  const incomplete = !!(today.partial || today.missing)
+  const exact = today.count ? n(today.total) + ' Token' : today.missing ? '用量未上报' : '暂无记录'
+  const info = [
+    '组织今日用量 · ' + exact,
+    limit && '每日预算 ' + n(limit) + ' Token' + (today.count ? '，已用 ' + percent : ''),
+    today.missing && today.missing + ' 轮未上报',
+    today.partial && '包含实时读数',
+    alerts.length && '已达预算 · ' + alerts.join('、'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
-    <IconBtn
-      title="用量与预算"
+    <button
+      type="button"
       className="icon usage-entry"
-      aria-description={alerts.length ? '已达预算 · ' + alerts.join('、') : undefined}
       onClick={show}
+      aria-label="用量与预算"
+      aria-description={info}
+      title={info}
+      data-limit={over ? 'reached' : undefined}
     >
-      <ChartNoAxesColumn />
+      <ChartNoAxesColumn aria-hidden="true" />
+      <span className="usage-meter" aria-hidden="true">
+        <span className="usage-readout">
+          <span className="usage-day">{!today.count ? '今日用量' : incomplete ? '今日已报' : '今日'}</span>
+          <b>{today.count ? compact.format(today.total) : today.missing ? '未上报' : '—'}</b>
+          {limit > 0 ? (
+            <>
+              <span className="usage-cap">/ {compact.format(limit)}</span>
+              {today.count > 0 && <strong>{percent}</strong>}
+            </>
+          ) : (
+            today.count > 0 && <span className="usage-cap">Token</span>
+          )}
+        </span>
+        {limit > 0 && (
+          <span className="usage-track">
+            <span style={{ width: Math.min(100, ratio) + '%' }} />
+          </span>
+        )}
+      </span>
       {!!alerts.length && <i />}
-    </IconBtn>
+    </button>
   )
 }

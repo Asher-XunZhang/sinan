@@ -18,7 +18,10 @@ if (process.argv.includes('exec') && process.argv.includes('shell_tool')) {
     资料: '列为待验证',
     摘要: '修复完成，8 项通过，生产未验证',
   }
-  const result = schema.properties.criteria
+  const result = schema.properties.preferences && schema.properties.decision
+    ? { decision: 'pause', goal: '核对交付标准', progress: '待核实', next: '等待用户确认',
+        preferences: '键盘操作', constraints: '保留导航', verification: '待检查' }
+    : schema.properties.criteria
     ? {
         criteria: Object.fromEntries(
           Object.keys(schema.properties.criteria.properties).map((k) => [
@@ -84,6 +87,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       data: Array.from({ length: 6 }, (_, i) => ({
         id: randomUUID(),
         name: '研发讨论 ' + i,
+        cwd: join(process.env.HOME, 'Projects', '研发 02'),
         updatedAt: 1763300000 + i,
       })),
     })

@@ -1,3 +1,4 @@
+import { materialReader } from './history-materials.mjs'
 import { runtime } from './agent-runtime.mjs'
 import { sourceAgent } from './agents.mjs'
 import { check } from './domain.mjs'
@@ -35,11 +36,12 @@ export async function roleHistory(s, a) {
     return { messages, nextCursor: result.nextCursor }
   })
 }
-export function extract(turn, full = false, studyText = false) {
+export function extract(turn, full = false, studyText = false, view) {
   const partial = studyText && ['interrupted', 'failed'].includes(turn.status)
   if (turn.status !== 'completed' && !partial) return
   const messages = []
-  for (const i of turn.items) {
+  for (const i of (view ?? materialReader().turn(turn)).items) {
+    if (studyText && i.type === 'material') messages.push(i.text)
     if (i.type === 'userMessage') {
       const input = i.content
         .filter((x) => x.type === 'text')
@@ -53,7 +55,7 @@ export function extract(turn, full = false, studyText = false) {
     if (i.type === 'agentMessage' && (!i.phase || i.phase === 'final_answer' || i.phase === 'finalAnswer'))
       messages.push('回复 ' + redact(i.text).slice(0, full ? undefined : 1600))
   }
-  if (messages.some((m) => m.startsWith('用户 ')))
+  if (studyText ? messages.length : messages.some((m) => m.startsWith('用户 ')))
     return (
       (partial ? '[本轮中断或失败，不能认定完成]\n' : '') +
       messages.join('\n').slice(0, full ? undefined : 3000)
@@ -63,7 +65,7 @@ export function extract(turn, full = false, studyText = false) {
 // Study can also inspect visible progress and interrupted turns. The per-job
 // directory is never serialized into the prompt or stored in the database.
 export async function readHistory(
-  { threads, query = '', offset = 0, focus = '', studyText = false, target },
+  { threads, query = '', offset = 0, focus = '', studyText = false, target, complete = false, materials },
   signal,
   open,
 ) {
@@ -80,6 +82,9 @@ export async function readHistory(
 
   // Reserve a best matching excerpt per selected source before filling
   // remaining places globally. Search pagination still follows one ranking.
+  // Keep the full text in memory only for an explicit, one-off review or handover.
+  const whole = complete ? new Map() : null
+  const readerOptions = materialReader(complete && studyText ? materials : undefined)
   const catalog = []
   const representatives = new Map()
   const records = [],
@@ -96,6 +101,9 @@ export async function readHistory(
           ready = true
           for (const thread of group) {
             const seen = new Set()
+            const transcript = []
+            const ids = new Set()
+            if (complete) whole.set(thread.id, transcript)
             let cursor = null,
               count = 0
             try {
@@ -105,17 +113,33 @@ export async function readHistory(
                 seen.add(cursor)
                 const page = await reader.page(thread.id, cursor, studyText)
                 for (const turn of page.data) {
+                  if (complete) {
+                    check(
+                      ['completed', 'interrupted', 'failed'].includes(turn.status),
+                      '会话有未结束的轮次，请等原会话结束后重试。',
+                    )
+                    check(turn.id && !ids.has(turn.id), '会话轮次重复或缺少编号，请重新读取。')
+                    ids.add(turn.id)
+                  }
                   if (target && turn.id !== target.turn) continue
-                  const raw = extract(turn, true, studyText)
-                  if (!raw) continue
+                  const view = readerOptions.turn(turn)
+                  const fullText = extract(turn, true, studyText, view)
+                  if (!fullText) continue
+                  // Search, directory previews and structure votes never receive optional materials.
+                  const raw = readerOptions.stats ? extract(turn, true, studyText) || '〔仅有补充材料〕' : fullText
                   scanned++
-                  scannedChars += raw.length
+                  scannedChars += fullText.length
                   const ref = {
                     agent,
                     thread: thread.id,
                     title: thread.title,
                     turn: turn.id,
                     at: Number.isSafeInteger(turn.startedAt) ? turn.startedAt * 1000 : undefined,
+                  }
+                  if (complete) {
+                    const row = { ...ref, status: turn.status, text: fullText }
+                    if (view.images.length) Object.defineProperty(row, 'images', { value: view.images })
+                    transcript.push(row)
                   }
                   if (target) {
                     // Never cut a surrogate pair across pages. The caller follows next verbatim.
@@ -170,9 +194,13 @@ export async function readHistory(
                 }
                 cursor = page.nextCursor
               } while (cursor)
-              if (!count) skipped.push(thread.id)
+              if (!count) {
+                if (complete) throw Error('所选会话没有可读取的文字，请检查会话后重试。')
+                skipped.push(thread.id)
+              }
             } catch (e) {
               signal?.throwIfAborted()
+              if (complete) throw e
               skipped.push(thread.id)
             }
           }
@@ -182,7 +210,7 @@ export async function readHistory(
       )
     } catch (error) {
       signal?.throwIfAborted()
-      if (ready) throw error
+      if (ready || complete) throw error
       skipped.push(...group.map((t) => t.id))
     }
   }
@@ -196,6 +224,14 @@ export async function readHistory(
     .slice(offset)
     .map(({ score, index, ...r }, i) => ({ ...r, key: 'T' + (i + 1) }))
   if (catalog.length) Object.defineProperty(rows, 'catalog', { value: catalog })
+  if (complete) {
+    const keys = new Map(rows.map((r) => [JSON.stringify([r.thread, r.turn]), r.key]))
+    let next = keys.size
+    const full = threads.flatMap(({ id }) => whole.get(id).reverse())
+    for (const row of full) row.key = keys.get(JSON.stringify([row.thread, row.turn])) || 'T' + ++next
+    Object.defineProperty(rows, 'full', { value: full })
+    if (readerOptions.stats) Object.defineProperty(rows, 'materialStats', { value: readerOptions.stats })
+  }
   return Object.assign(rows, {
     scanned,
     skipped,
@@ -228,7 +264,7 @@ export function historyAccess(store, org, study, read = readHistory) {
     attach(records) {
       if (!study) return
       directory = records.catalog || []
-      for (const x of records) {
+      for (const x of records.full || records) {
         cite(x.key, x)
         excerpts.set(x.key, { thread: x.thread, turn: x.turn, title: x.title, at: x.at })
       }

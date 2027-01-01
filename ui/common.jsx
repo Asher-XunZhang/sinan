@@ -24,6 +24,7 @@ export const phases = {
   reflect: '岗位复盘',
   timing: '判断复盘时机',
   learn: '会话学习',
+  handover: '整理交接记录',
   negotiate: '提出方案',
   respond: '回应方案',
   arbitrate: '协调裁决',

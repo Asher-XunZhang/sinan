@@ -107,6 +107,7 @@ const phases = {
   propose: '拟定方案',
   vote: '表决',
   learn: '岗位学习',
+  handover: '整理交接记录',
   authorization: '逐级审批',
   routing: '协调分工',
   inspect: '检查',

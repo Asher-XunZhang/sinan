@@ -21,11 +21,11 @@ export function codexEnvironment() {
 
 export function turnParams(
   threadId,
-  { role, cwd, write, prompt, files, outputSchema, networkAccess = false, ask = false },
+  { role, cwd, write, prompt, files, historyImages = [], outputSchema, networkAccess = false, ask = false },
 ) {
   return {
     threadId,
-    input: userInput(prompt, files),
+    input: [...userInput(prompt, files), ...historyImages.map(({ url }) => ({ type: 'image', url }))],
     outputSchema,
     model: role.model || undefined,
     effort: role.effort || undefined,

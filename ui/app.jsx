@@ -626,10 +626,16 @@ function Pages({
               </button>
             </div>
           ) : (
-            <button className="btn" onClick={() => open('project')}>
-              <Plus />
-              接入项目
-            </button>
+            <div className="group">
+              <button className="btn" onClick={() => open('takeover')}>
+                <History />
+                从会话接手
+              </button>
+              <button className="btn" onClick={() => open('project')}>
+                <Plus />
+                接入项目
+              </button>
+            </div>
           )}
         </div>
         {office && inbox && (
@@ -752,6 +758,23 @@ function Pages({
                   </small>
                 </div>
                 <p>{p.goal}</p>
+                {p.handover && (
+                  <details className="project-handover">
+                    <summary>交接记录 · {p.handover.thread.title} · {p.handover.turns} 轮</summary>
+                    <small>整理于 {fmt(p.handover.at)} · 原会话快照，后续进展以项目和新任务为准</small>
+                    {p.handover.materialSummary && <small>{p.handover.materialSummary}</small>}
+                    {Object.entries({
+                      goal: '目标', progress: '当时进度', next: '待办', preferences: '开发偏好',
+                      constraints: '项目约束', verification: '验证情况',
+                    }).map(([key, label]) => (
+                      <p key={key}><b>{label}</b>　{p.handover.brief[key] || '未提及'}</p>
+                    ))}
+                    <ConfirmButton className="danger" question="后续任务不再附带此记录，已有任务和原会话保留。确定移除？"
+                      onConfirm={() => act({ type: 'forgetHandover', id: p.id })}>
+                      移除交接记录
+                    </ConfirmButton>
+                  </details>
+                )}
                 <ProjectRelease project={p} projects={projects} act={act} />
                 <TopicHistory project={p} jobs={jobs} act={act} />
                 <Trial

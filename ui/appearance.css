@@ -966,8 +966,68 @@ dialog.appearance {
     font-size: 24px;
   }
 }
-.usage-entry {
+.icon.usage-entry {
   position: relative;
+  width: auto;
+  padding: 0 9px;
+  gap: 7px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  --meter-color: var(--accent);
+}
+.usage-entry[data-limit='reached'] {
+  --meter-color: light-dark(#a54c12, #ffbd7c);
+}
+.usage-meter {
+  display: grid;
+  gap: 3px;
+}
+.usage-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.usage-readout b {
+  font-size: 13px;
+  color: var(--ink);
+}
+.usage-readout strong {
+  color: var(--meter-color);
+  margin-left: 2px;
+}
+.usage-track,
+.usage-track > span {
+  display: block;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.usage-track > span {
+  background: var(--meter-color);
+}
+@media (max-width: 820px) {
+  .usage-entry .usage-cap,
+  .usage-entry > svg {
+    display: none;
+  }
+  .icon.usage-entry {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 560px) {
+  .usage-readout {
+    gap: 2px;
+    font-size: 11px;
+  }
+  .usage-readout b {
+    font-size: 12px;
+  }
+}
+@media (max-width: 365px) {
+  .usage-entry .usage-day {
+    font-size: 10px;
+  }
 }
 .usage-entry i {
   position: absolute;

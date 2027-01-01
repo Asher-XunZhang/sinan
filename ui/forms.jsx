@@ -231,9 +231,10 @@ export function Forms({
     )
   }
   if (type === 'settings') return <Settings {...{ o, state, jobs, projects, open, act, notify, close }} />
-  if (type === 'study')
+  if (type === 'study' || type === 'takeover')
     return (
       <Study
+        takingOver={type === 'takeover'}
         authorize={data.authorize}
         source={data.source}
         initial={data.previous}

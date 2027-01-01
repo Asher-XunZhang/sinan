@@ -1947,6 +1947,22 @@ summary {
 .study {
   font-size: 13px;
 }
+.history-materials {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.history-materials summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.history-materials > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 12px 0;
+}
 .study input[placeholder] {
   flex: 1;
 }
@@ -2093,6 +2109,14 @@ summary {
 }
 .modal:has(> .modal-body > .study) {
   width: 720px;
+}
+.project-handover {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.project-handover summary {
+  cursor: pointer;
+  color: var(--accent);
 }
 .study-tabs {
   display: flex;
