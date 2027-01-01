@@ -1,3 +1,4 @@
+import { reconcileOffice } from './prompt-lead.mjs'
 import { materials, materialBundle, materialLimit } from './materials.mjs'
 import { binding } from './agents.mjs'
 import { approach, personal } from './methodology.mjs'
@@ -440,6 +441,7 @@ export function restore(s, b) {
   }))
   loadTree(o)
   validateMatrix(o, o.bindings)
+  reconcileOffice(o)
   s.orgs.push(o)
   log(s, o, '导入组织「' + o.name + '」 · ' + o.roles.length + ' 个角色')
   return o.id

@@ -10,6 +10,8 @@ import { authorizeTransfer } from './transfer.mjs'
 import { resolveReview, rollbackMethod, decidePrinciple } from './capability-review.mjs'
 import { feedbackKinds } from './acceptance.mjs'
 import { binding, validSource } from './agents.mjs'
+import { assessVersion } from './prompt-evolution.mjs'
+import { reconcileOffice, commitDelegation } from './prompt-lead.mjs'
 import { assignEditor, officeAction } from './prompt-office.mjs'
 import { activeGuides } from './prompt-scope.mjs'
 import { projectHarness } from './project-harness.mjs'
@@ -613,6 +615,7 @@ export function change(s, a, models, runtime) {
       check(typeof kind === 'string' && Object.hasOwn(feedbackKinds, kind), '反馈类型无效。')
       if (note) job.routingFeedback = { id: uid(), note, kind, at: Date.now() }
       else delete job.routingFeedback
+      if (job.ended) assessVersion(s, o, job, log)
       // A later dispute suspends trial use of methods from this return.
       // Retracting it must never undo an independent disable or replacement.
       for (const book of Object.values(o.books || {}))
@@ -1299,6 +1302,7 @@ export function claim(s, id) {
       j.promptPlan = structuredClone(origin.promptPlan)
       j.promptGuides = structuredClone(origin.promptGuides)
     } else if (o.promptOffice) {
+      j.promptMandate = o.promptOffice.generation
       j.promptVersion = o.promptOffice.active
       j.promptPlan = structuredClone(activePlan(o.promptOffice))
       j.promptGuides = activeGuides(o.promptOffice)
@@ -1417,6 +1421,10 @@ export function finish(s, id, status, message, home) {
   prepareRelease(s, j, permissions, home)
   learn(s, j)
   const o = item(s.orgs, j.org)
+  if (j.kind === 'work') {
+    const delegated = commitDelegation(o, j)
+    if (delegated) log(s, o, delegated, { job: j.id })
+  }
   const routine = j.kind === 'work' ? routineWork(s, o, j) : []
   if (j.study && (j.status === 'done' || j.learned)) indexStudy(o, j)
   if (j.prepares && j.status === 'done' && j.appliedDecision) continuePreparedWork(s, o, j)
@@ -1567,9 +1575,11 @@ export function finish(s, id, status, message, home) {
       }
     }
   }
+  if (['done', 'blocked'].includes(j.status)) assessVersion(s, o, j, log)
 }
 export function trim(s) {
   for (const o of s.orgs) {
+    reconcileOffice(o)
     if (o.undo && o.undo.rev !== o.rev) delete o.undo
     const retained = new Set([...o.roles, ...(o.undo?.roles || [])].map((r) => r.id))
     for (const id of Object.keys(o.books || {})) if (!retained.has(id)) delete o.books[id]

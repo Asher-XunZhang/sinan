@@ -1,3 +1,4 @@
+import { captionHeight } from './window-insets'
 import React, { useEffect, useState, useRef, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, X, Pencil, MessageSquareText, Trash2 } from 'lucide-react'
@@ -20,7 +21,7 @@ function selected(feed) {
   const box = range.getBoundingClientRect()
   return {
     left: Math.max(66, Math.min(innerWidth - 66, box.left + box.width / 2)),
-    top: box.top < 50 ? box.bottom + 6 : box.top - 42,
+    top: box.top < 50 + captionHeight() ? box.bottom + 6 : box.top - 42,
     note: {
       text,
       annotation: '',
@@ -217,9 +218,10 @@ function Editor({ note, index, original, feed, update, remove, close }) {
       const x = anchor ? anchor.left + anchor.width / 2 : frame.left + frame.width / 2
       const top = anchor?.top ?? frame.bottom
       const above = top - el.offsetHeight - 38
-      const below = above < 8
+      const minTop = 8 + captionHeight()
+      const below = above < minTop
       const y = below ? (anchor?.bottom ?? frame.top) + 38 : above
-      el.style.top = Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, y)) + 'px'
+      el.style.top = Math.max(minTop, Math.min(innerHeight - el.offsetHeight - 8, y)) + 'px'
       el.style.left =
         Math.max(10, Math.min(innerWidth - el.offsetWidth - 10, x - el.offsetWidth / 2)) + 'px'
       marker.hidden = !range || top < frame.top || top > frame.bottom
@@ -333,8 +335,9 @@ function NoteList({ anchor, notes, open, drop, hide }) {
     function place() {
       const rect = anchor.current.getBoundingClientRect()
       el.style.left = Math.max(10, Math.min(rect.left, innerWidth - el.offsetWidth - 10)) + 'px'
-      const above = rect.top >= innerHeight - rect.bottom
-      el.style.maxHeight = Math.min(360, (above ? rect.top : innerHeight - rect.bottom) - 16) + 'px'
+      const available = rect.top - captionHeight()
+      const above = available >= innerHeight - rect.bottom
+      el.style.maxHeight = Math.min(360, (above ? available : innerHeight - rect.bottom) - 16) + 'px'
       el.style.top = (above ? rect.top - el.offsetHeight - 6 : rect.bottom + 6) + 'px'
     }
     place()

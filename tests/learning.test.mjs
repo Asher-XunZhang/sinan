@@ -171,7 +171,7 @@ function fixture(template = 'company', definition) {
 }
 test('per-role cost feedback changes the next prompt, restores evidence after rework and isolates projects', () => {
   const { run, book, worker, memory } = fixture()
-  for (const i of [1, 2, 3, 4]) run({ draft: { ...practice, when:['','核对导入文件','数据去重','文档缺页','空白输入'][i],how:'method '+i }, tokens: 800 })
+  for (const i of [1, 2, 3, 4]) run({ draft: { ...practice, when:['','核对导入文件','导入数据去重','导入文档缺页','导入空白输入'][i],how:'method '+i }, tokens: 800 })
   const used = memory().methods[0].id
   run({ used, tokens: 810, draft: { economy: '只读取一次，保留字节检查' } })
   assert.equal(book().history[0].economy.baseline, 800)
@@ -271,8 +271,11 @@ test('retrieval prioritizes task fit within a fixed budget and retains a counter
   const m = memory()
   assert.equal(m.methods[0].id, id)
   assert.ok(m.feedback.some((f) => f.outcome === 'blocked'))
-  assert.equal(m.methods.length, 5)
+  assert.equal(m.methods.length, 1)
   assert.ok(JSON.stringify(m).length <= memoryLimit)
+  for(let i=0;i<8;i++) run({draft:{when:'导入第'+i+'类',how:'a'.repeat(280),verify:'b'.repeat(280)}})
+  assert.equal(memory().methods.length,5)
+  assert.ok(JSON.stringify(memory()).length<=memoryLimit)
   assert.equal(run({ used: 'invented' }).learning.passed, 0)
   assert.equal(run({ used: id, status: 'canceled' }).learning, undefined)
 })

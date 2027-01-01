@@ -1,3 +1,4 @@
+import { captionHeight } from './window-insets'
 import React, { useId, useRef, useState, useLayoutEffect } from 'react'
 import { ChartNoAxesColumn, X } from 'lucide-react'
 import { taskUsage } from '../plugins/codex-council/lib/task-usage.mjs'
@@ -85,8 +86,9 @@ export function TaskMeter({ job, jobs }) {
       button = trigger.current
     function align() {
       const b = button.getBoundingClientRect()
-      const above = innerHeight - b.bottom < 240 && b.top > innerHeight - b.bottom
-      el.style.maxHeight = Math.max(100, (above ? b.top : innerHeight - b.bottom) - 20) + 'px'
+      const available = b.top - captionHeight()
+      const above = innerHeight - b.bottom < 240 && available > innerHeight - b.bottom
+      el.style.maxHeight = Math.max(100, (above ? available : innerHeight - b.bottom) - 20) + 'px'
       el.style.left = Math.max(8, Math.min(innerWidth - 8, b.right) - el.offsetWidth) + 'px'
       el.style.top = (above ? b.top - el.offsetHeight - 6 : b.bottom + 6) + 'px'
     }

@@ -22,6 +22,8 @@ import { promisify } from 'node:util'
 const mac = process.platform === 'darwin'
 const base = 'sinan://app/'
 const port = Number(process.env.COUNCIL_PORT || 47831)
+const windows = process.platform === 'win32'
+let captionColor = '#182c35'
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('无效服务端口')
 const service = 'http://127.0.0.1:' + port
 const resources = join(process.resourcesPath, 'codex-council')
@@ -312,6 +314,12 @@ function mainWindow(bounds) {
       show: false,
       title: '司南',
       autoHideMenuBar: !mac,
+      ...(windows
+        ? {
+            titleBarStyle: 'hidden',
+            titleBarOverlay: { color: '#00000000', symbolColor: captionColor, height: 36 },
+          }
+        : {}),
       ...(mac ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 20 } } : {}),
     }),
   )
@@ -323,15 +331,16 @@ function replacePrimary() {
   const old = primary
   const bounds = old.getNormalBounds()
   const next = mainWindow(bounds)
-  // Native frame insets round differently at fractional display scales.
-  next.setBounds(bounds)
-  const actual = next.getBounds()
-  if (actual.width !== bounds.width || actual.height !== bounds.height)
-    next.setBounds({
-      ...bounds,
-      width: bounds.width * 2 - actual.width,
-      height: bounds.height * 2 - actual.height,
-    })
+  // At fractional scales two adjacent DIP sizes can round to the same
+  // native frame. Correct the last request while the new host is hidden.
+  const requested = { ...bounds }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    next.setBounds(requested)
+    const actual = next.getBounds()
+    if (actual.width === bounds.width && actual.height === bounds.height) break
+    requested.width += bounds.width - actual.width
+    requested.height += bounds.height - actual.height
+  }
   const maximized = old.isMaximized()
   const fullscreen = old.isFullScreen()
   old.contentView.removeChildView(view)
@@ -423,6 +432,11 @@ function start() {
   listen('mode', (mode) => {
     if (['main', 'float', 'tree', 'chat', 'mini'].includes(mode)) command({ mode })
   })
+  if (windows)
+    listen('caption', (dark) => {
+      captionColor = dark ? '#eef5f9' : '#182c35'
+      primary.setTitleBarOverlay({ symbolColor: captionColor })
+    })
   restoreMini()
   listen('mini', moveMini)
   function refit() {

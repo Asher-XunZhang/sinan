@@ -24,6 +24,15 @@ if (process.argv.includes('--sinan-panel')) {
     window.addEventListener('DOMContentLoaded', inset)
     window.addEventListener('resize', inset)
   }
+  if (process.platform === 'win32') {
+    window.addEventListener('DOMContentLoaded', () => {
+      const root = document.documentElement
+      root.dataset.windows = ''
+      const sync = () => ipcRenderer.send('sinan:caption', root.dataset.scheme === 'dark')
+      new MutationObserver(sync).observe(root, { attributeFilter: ['data-scheme'] })
+      sync()
+    })
+  }
   contextBridge.exposeInMainWorld('sinanDesktop', {
     mac: process.platform === 'darwin',
     nativeMiniMouse: process.platform === 'win32',

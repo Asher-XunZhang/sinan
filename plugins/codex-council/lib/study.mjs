@@ -120,6 +120,10 @@ export function recordLearning(s, j, outcomes) {
       }
       const method = {
         ...m,
+        ...(m.reference?.job && {
+          exampleKey: b.history.find((x) => x.job === m.reference.job && x.project === m.project)
+            ?.exampleKey,
+        }),
         id: uid(),
         source: j.id,
         version: prior ? (prior.version || 1) + 1 : 1,

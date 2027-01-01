@@ -1,3 +1,4 @@
+import { delegationOptions } from './prompt-lead.mjs'
 import { askUpstream, recordUpstream } from './release-links.mjs'
 import { captureArtifact } from './releases.mjs'
 import { askForRepair, recordFault } from './platform-repair.mjs'
@@ -984,7 +985,7 @@ export function scheduler(
         spec.outputSchema.properties.lessonSignal = { type: 'string' }
         spec.outputSchema.required.push('coverage', 'lessonSignal')
         spec.prompt +=
-          '\n若发现可复用的新反例、验证方法或本轮验收范围内的缺口，lessonSignal 简述依据以便复盘。常规通过且无新经验填空字符串，范围外交付不作退回理由。'
+          '\n用户要求、项目必验项及原有验收目标不得更改。仅当复核人自拟的示例不可达时，先证明矛盾，再在真实交付上独立实测覆盖同一约束且同等严格的替代输入，逐项记录原例、证据、替代结果和依据。无法等价覆盖则保留缺口。若发现可复用的新反例、验证方法或本轮验收范围内的缺口，lessonSignal 简述依据以便复盘。常规通过且无新经验填空字符串，范围外交付不作退回理由。'
       }
       if (meta.reconsider) {
         spec.prompt +=
@@ -1528,7 +1529,7 @@ export function scheduler(
             ? { methods: [] }
             : phase === 'dispatch' && j.kind === 'work'
               ? dispatchMemory(store.read(), o, role, j)
-              : recall(o, role, j, phase)
+              : recall(o, role, j, phase, meta.task)
         const project = j.kind === 'work' && store.read().projects.find((p) => p.id === j.project)
         const current = project && contextKey(o, project, j) === j.contextKey && j.revision === o.rev
         const references =
@@ -1618,6 +1619,7 @@ export function scheduler(
             spec.prompt = Object.values(stable).join('') + spec.prompt.slice(label(role).length)
           } else spec.prompt += coachingText
         }
+        const mandateGeneration = delegationOptions(o, j, role, phase, spec)
         const pending = phase === 'reflect' ? candidatesFor(o, role, j) : []
         if (pending.length) {
           spec.outputSchema.properties.rechecks = array({
@@ -2284,6 +2286,17 @@ export function scheduler(
               referencedCheck:
                 checks?.verified && references.find((x) => x.id === result.referenceCheck)?.id,
             }),
+            ...(mandateGeneration !== undefined &&
+              result.promptEditor &&
+              typeof result.editorReason === 'string' &&
+              result.editorReason.trim() &&
+              result.editorReason.length <= 200 && {
+                editorChoice: {
+                  id: result.promptEditor,
+                  reason: result.editorReason.trim(),
+                  generation: mandateGeneration,
+                },
+              }),
             usedMethod: memory.methods.find((m) => m.id === result.used),
             reviewScript: script?.save(x, result),
             playbook:

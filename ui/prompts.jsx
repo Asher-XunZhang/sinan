@@ -111,11 +111,12 @@ function Editor({ o, p, models, save, busy, cancel }) {
   const levels = models.find((m) => m.name === model)?.levels || Object.keys(level).filter(Boolean)
   const [effort, setLevel] = useState(who?.effort ?? (levels.includes('medium') ? 'medium' : ''))
   const [auto, toggle] = useState(p.editor ? p.auto : true)
+  const [delegable, delegate] = useState(p.delegable ?? true)
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        save({ type: 'assignEditor', agent, editor, auto, title, model, effort })
+        save({ type: 'assignEditor', agent, editor, auto, delegable, title, model, effort })
       }}
     >
       <label>
@@ -178,6 +179,12 @@ function Editor({ o, p, models, save, busy, cancel }) {
         <input type="checkbox" checked={auto} onChange={(e) => toggle(e.target.checked)} />每 {interval}{' '}
         次项目执行后自动检查
       </label>
+      {auto && o.roles.some((r) => !r.parent && r.id === editor) && (
+        <label className="check">
+          <input type="checkbox" checked={delegable} onChange={(e) => delegate(e.target.checked)} />
+          允许最高负责人在交付后转交或收回提示词维护权
+        </label>
+      )}
       <p>
         自动检查使用匿名阶段记录和验收结果，不发送任务原文。发现重复问题、漏检或大量重复目标时才调用模型。每轮最多
         8 次，含分开计量的对照评测。通过后用于新任务，可回滚。
@@ -281,6 +288,28 @@ function Versions({ p, save, busy, describe }) {
     </div>
   )
 }
+function FieldEvidence({ field }) {
+  if (!field?.pairs) return null
+  const labels = {
+    pending: '还需更多完整记录',
+    regression: '发现漏检或重复退回，请复核原因',
+    better: '质量未下降，平均用量减少且耗时未增加',
+    tradeoff: '速度、成本或质量各有变化',
+    noGain: '尚未看到收益',
+  }
+  const compare = (key, scale = 1) =>
+    [field.before, field.after]
+      .map((s) => (s[key] == null ? '未知' : Math.round(s[key] / scale).toLocaleString()))
+      .join(' → ')
+  return (
+    <small>
+      最近 {field.pairs} 对同类任务 · {labels[field.verdict]}
+      <br />
+      每件合格交付的平均耗时（秒） {compare('elapsed', 1000)} · 含关联复盘及试验的 Token{' '}
+      {compare('fullUnit')}
+    </small>
+  )
+}
 function Outcome({ p, jobs }) {
   const version = p.versions.find((v) => v.id === p.active)
   const pairs = React.useMemo(() => deliveryPairs(jobs, version), [jobs, version])
@@ -295,6 +324,7 @@ function Outcome({ p, jobs }) {
         {!enough ? ' · 实际收益待验证' : ' · ' + pairs.length + ' 对同类任务'}
       </strong>
       <p>{confirmed ? version.reason || p.last.message : p.last?.message || '尚无候选评测记录。'}</p>
+      <FieldEvidence field={version?.field} />
       {p.last?.checks && (
         <small>
           离线评测 · 基线通过 {p.last.checks.total - p.last.checks.baseline.length}/{p.last.checks.total}{' '}
@@ -411,6 +441,10 @@ export function Prompts({ o, projects, models, act, close, jobs = [] }) {
               </button>
             </div>
             <p>
+              {p.delegable &&
+                (p.delegation
+                  ? '最高负责人已委派维护人。' + p.delegation.reason + ' '
+                  : '最高负责人可在交付后委派维护人。')}
               根据返工、复核与交付记录生成方法建议。原版和候选分别评测，通过后用于新任务。权限、工具和必验项保持不变。
             </p>
             {who && (
@@ -496,6 +530,13 @@ export function Prompts({ o, projects, models, act, close, jobs = [] }) {
                 )}
               </div>
             )}
+            {p.spent?.calls > 0 && (
+              <p>
+                优化累计调用 {p.spent.calls} 次，已记录 {p.spent.tokens.toLocaleString()}{' '}
+                Token（含未采用的方案）
+                {p.spent.unknown > 0 && '，另有 ' + p.spent.unknown + ' 次用量未知'}。
+              </p>
+            )}
             {!!p.trials?.length && (
               <details>
                 <summary>候选评测记录 · 最近 {p.trials.length} 次</summary>
@@ -517,6 +558,22 @@ export function Prompts({ o, projects, models, act, close, jobs = [] }) {
                           : '，保留原版'
                         : ''}
                     。
+                    {t.attribution && (
+                      <>
+                        <br />
+                        {{ general: '通用方法', project: '局部方法', combined: '组合方法' }[t.variant] ||
+                          '候选方案'}
+                        {' · 修复 '}
+                        {t.attribution.fixed} 项，新增失败 {t.attribution.lost} 项
+                        {t.attribution.isolated ? '' : '，无法单独归因'}
+                        {t.field?.pairs > 0 && (
+                          <>
+                            <br />
+                            <FieldEvidence field={t.field} />
+                          </>
+                        )}
+                      </>
+                    )}
                     {t.instruction && (
                       <>
                         <br />

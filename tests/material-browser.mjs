@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 export async function materialBrowser({ page, home, output, resize }) {
   const view = page.locator('.materials')
   const button = (name) => view.getByRole('button', { name, exact: true })
@@ -161,7 +162,13 @@ export async function materialBrowser({ page, home, output, resize }) {
       .last()
       .screenshot({ path: output + '/material-selection.png' })
   await button('导出选中').click()
-  await view.getByLabel('保存目录').fill(home + '/Desktop')
+  await button('选择目录').click()
+  const picker = page.getByRole('dialog', { name: '选择导出目录' })
+  await picker.getByRole('button', { name: '桌面', exact: true }).click()
+  const target = join(home, 'Desktop')
+  await picker.getByText(target, { exact: true }).waitFor()
+  await picker.getByRole('button', { name: '选择此目录' }).click()
+  assert.equal(await view.getByLabel('保存目录').inputValue(), target)
   const sent = page.waitForResponse((r) => r.url().endsWith('/api/export'))
   await button('导出 JSON').click()
   assert((await sent).ok())

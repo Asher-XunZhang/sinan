@@ -1,3 +1,4 @@
+import { reconcileOffice } from './prompt-lead.mjs'
 import { stopPoints } from './resumption.mjs'
 import { preserveTurn } from './progress.mjs'
 import { migrateRules } from './org-rules.mjs'
@@ -16,6 +17,7 @@ export function openStore(home, models) {
     (d) => {
       if (!d.companyNameMigrated) {
         for (const o of d.orgs) {
+          reconcileOffice(o)
           const name = currentOrgName(o.template, o.name)
           if (name !== o.name) o.name = uniqueOrgName(d.orgs, name)
         }

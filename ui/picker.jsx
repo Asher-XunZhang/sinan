@@ -1,3 +1,4 @@
+import { popupPadding } from './window-insets'
 import React from 'react'
 import { Select } from '@base-ui/react/select'
 import { Autocomplete } from '@base-ui/react/autocomplete'
@@ -50,7 +51,7 @@ export function Picker({
           sideOffset={5}
           align="start"
           alignItemWithTrigger={false}
-          collisionPadding={10}
+          collisionPadding={popupPadding()}
         >
           <Select.Popup className={'picker-popup' + (wide ? ' wide' : '') + (multiple ? ' multi' : '')}>
             <Select.List className="picker-list">
@@ -91,7 +92,7 @@ export function ModelInput({ models, value, onChange, ...props }) {
     >
       <Autocomplete.Input aria-label="模型 ID" {...props} />
       <Autocomplete.Portal>
-        <Autocomplete.Positioner className="picker-layer" sideOffset={5} collisionPadding={10}>
+        <Autocomplete.Positioner className="picker-layer" sideOffset={5} collisionPadding={popupPadding()}>
           <Autocomplete.Popup className="picker-popup">
             <Autocomplete.List className="picker-list">
               {(name) => (

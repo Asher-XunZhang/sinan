@@ -76,24 +76,24 @@ https://github.com/user-attachments/assets/559a29f9-9be1-469c-ae0a-96830a829250
 
 从右上角的「外观与主题」选择工作简报、协作现场、快速委托或工作收件箱。用量图标可查看各项目和 Agent 的消耗，详见[首页、外观与用量](docs/guide.md#首页外观与用量)。
 
-[最新发布说明](https://github.com/Asher-XunZhang/sinan/releases/latest) · [Codex 插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.12.0/sinan-0.12.0.zip) · [MIT 许可](LICENSE)
+[最新发布说明](https://github.com/Asher-XunZhang/sinan/releases/latest) · [Codex 插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.13.0/sinan-0.13.0.zip) · [MIT 许可](LICENSE)
 
 ### 桌面版
 
 | 系统 | 下载与启动 |
 | --- | --- |
-| macOS · Apple 芯片 | 解压 [macOS arm64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.12.0/Sinan-0.12.0-macOS-arm64.zip)，把「司南.app」拖到「应用程序」后打开。 |
-| Windows · x64 | 完整解压 [Windows x64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.12.0/Sinan-0.12.0-Windows-x64.zip)，保留整个文件夹，运行「司南.exe」。 |
+| macOS · Apple 芯片 | 解压 [macOS arm64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.13.0/Sinan-0.13.0-macOS-arm64.zip)，把「司南.app」拖到「应用程序」后打开。 |
+| Windows · x64 | 完整解压 [Windows x64 版](https://github.com/Asher-XunZhang/sinan/releases/download/v0.13.0/Sinan-0.13.0-Windows-x64.zip)，保留整个文件夹，运行「司南.exe」。 |
 
 桌面版自带司南后台，需另行安装所用 Agent 的命令行工具。打开「司南设置 → Agent 接入」检查命令和账号。已有岗位默认使用 Codex。要切换，在「角色对话」选中岗位，点标题栏的岗位名称，修改「接入的 Agent」。
 
 桌面版默认沿用插件的本机服务、组织和任务。升级前请等任务结束。若仍在使用只支持 Codex 的旧后台，请先查看[服务切换与独立试用](docs/desktop.md#先选用哪份数据)。
 
-> Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.12.0/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
+> Mac 版使用本地临时签名，未经 Apple 公证。Windows 版未签名。[校验下载文件](https://github.com/Asher-XunZhang/sinan/releases/download/v0.13.0/SHA256SUMS.txt) · [从源码构建](docs/desktop.md#在-macos-上构建与检查)
 
 ### Codex 插件
 
-先安装并登录支持插件和 App Server 的 Codex。Windows 用户可直接下载 [插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.12.0/sinan-0.12.0.zip)，完整解压，双击 `Install-Sinan.cmd`。安装成功后会打开本机控制台。详见 [Windows 安装与升级](docs/guide.md#windows-安装)。
+先安装并登录支持插件和 App Server 的 Codex。Windows 用户可直接下载 [插件与源码](https://github.com/Asher-XunZhang/sinan/releases/download/v0.13.0/sinan-0.13.0.zip)，完整解压，双击 `Install-Sinan.cmd`。安装成功后会打开本机控制台。详见 [Windows 安装与升级](docs/guide.md#windows-安装)。
 
 ### 命令行安装
 
@@ -147,7 +147,7 @@ node plugins/codex-council/council.mjs start
 
 衡量成本时，把受阻、返工、复盘和优化调用都算进去，看完成一项合格交付用了多少 Token。
 
-在「组织架构 → 系统提示词」授权**效能经理**后，司南可以根据交接记录查找重复工作。如果只是目标和分工逐字重复，程序可直接生成合并方案，省去一次模型调用。新旧版本仍须对照评测，已启用的版本可以回滚。[查看评测和实际用量](docs/guide.md#谁来维护共享提示词)
+**改了做法，下一单真的更好吗？** 最高负责人默认维护共享提示词，也可以委派给其他成员。司南用同一组案例比较不同做法，再用后续同类交付核对质量、耗时和 Token。自动启用的方案出现漏检或反复退回时，可以回到上一版。[查看评测和实际用量](docs/guide.md#谁来维护共享提示词)
 
 ## 示例与配置
 

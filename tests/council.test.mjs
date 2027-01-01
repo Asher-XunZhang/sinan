@@ -384,6 +384,30 @@ test('template examples reproduce the hierarchy and settings of each built-in', 
     assert.deepEqual(normalized(custom), normalized(native))
   }
 })
+test('a delivered report can appoint a prompt maintainer but cannot grant structural authority', async (t) => {
+  const h = harness(t)
+  const [chief, , , , worker] = h.org().roles
+  const project = h.project()
+  let decisions = 0
+  h.start(async ({ phase, role, outputSchema }) => {
+    if (phase !== 'report') {
+      assert.equal(outputSchema.properties.promptEditor, undefined)
+      return done
+    }
+    decisions++
+    assert.equal(role.id, chief.id)
+    assert.ok(outputSchema.properties.promptEditor.enum.includes(worker.id))
+    return { ...done, promptEditor: worker.id, editorReason: '已识别同类交接缺口。' }
+  })
+  const id = h.enqueue(project)
+  await h.drain()
+  const o = h.org()
+  assert.equal(decisions, 1)
+  assert.equal(o.promptOffice.editor, worker.id)
+  assert.equal(o.promptOffice.delegation.job, id)
+  assert.ok(!o.roles.find((r) => r.id === worker.id).canManageOrg)
+})
+
 test('the executive alone delegates structural authority during work and can revoke it', async (t) => {
   const h = harness(t),
     [root, head, , other, worker] = h.org().roles
@@ -2719,7 +2743,7 @@ test('task-scoped role context supports one correction, keeps feedback, and rese
 test('two reviewers return three issues together, only confirmed repairs reach the next job', async (t) => {
   const h = harness(t)
   const [, lead, other, , worker] = h.org().roles
-  const project = h.project({ write: true })
+  const project = h.project({ write: true, goal:'核对账单' })
   h.act({ type: 'link', project, source: other.id, target: worker.id, kind: 'review' })
   const found = ['零余额显示空白', '分页多出一行', '小数被测试夹具截断']
   const notes = [

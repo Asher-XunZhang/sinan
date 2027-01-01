@@ -38,7 +38,7 @@ function documentFor({ roles, links, policy }, name) {
   }
 }
 export function Create({ o, models, act, close, selectOrg, notify, initial }) {
-  const [specialist, enable] = useState(null)
+  const [specialist, enable] = useState(false)
   const [name, setName] = useState(initial?.name || ''),
     [template, choose] = useState(initial ? 'blank' : 'company')
   const [data, update] = useState(() =>
@@ -138,7 +138,7 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
           template,
           name,
           definition: custom,
-          specialist: specialist ?? template !== 'blank',
+          specialist,
         },
         '已创建「' + name.trim() + '」',
       )
@@ -339,16 +339,12 @@ export function Create({ o, models, act, close, selectOrg, notify, initial }) {
           <p>最高负责人履行 CEO 职责，统一接收目标并向你汇报。岗位和部门可继续调整。</p>
         )}
         <label className="check">
-          <input
-            type="checkbox"
-            checked={specialist ?? template !== 'blank'}
-            onChange={(e) => enable(e.target.checked)}
-          />
+          <input type="checkbox" checked={specialist} onChange={(e) => enable(e.target.checked)} />
           添加独立岗位「{editorNames[template]}」并授权优化系统提示词
         </label>
         <p>
-          每 {interval} 次项目执行后在本地检查，发现反复受阻、同组反复退回或目标大量重复时调用模型 1 至 2
-          次。通过校验后自动生效，可在组织架构中回滚或撤权。
+          {specialist ? '由独立岗位负责。' : '默认由最高负责人维护，可委派给其他岗位。'}每 {interval}{' '}
+          次项目执行后在本地检查。发现问题才调用模型，每轮最多 8 次。可在「系统提示词」中回滚或撤权。
         </p>
         {error && (
           <p role="alert" className="danger">

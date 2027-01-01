@@ -152,12 +152,54 @@
 }
 .shell[data-desktop='main'][data-mac] > header {
   padding-left: var(--window-inset, 90px);
+}
+html[data-windows] .shell[data-desktop='main'] > header {
+  /* Electron reports the usable title bar in CSS pixels, including zoom. */
+  padding-right: calc(100vw - env(titlebar-area-width, 100vw - 140px) + 12px);
+}
+html[data-windows] .shell[data-desktop='main'] > header,
+.shell[data-desktop='main'][data-mac] > header {
   app-region: drag;
   user-select: none;
 }
+html[data-windows] .shell[data-desktop='main'] > header :is(button, .menu, input, .results, .right, nav),
 .shell[data-mac] > header :is(button, .menu, input, .results, .right) {
   app-region: no-drag;
 }
+/* Native hit testing ignores DOM stacking. A top-layer dialog cannot
+   receive clicks through a caption button or an underlying drag region. */
+html[data-windows]:has(.shell[data-desktop='main']) {
+  --caption-height: env(titlebar-area-height, 36px);
+}
+html[data-windows]:has(
+  dialog[open],
+  [role='dialog'],
+  .picker-popup,
+  .role-menu,
+  .layer-panel,
+  .quote-pop,
+  .note-menu
+) .shell[data-desktop='main'] > header {
+  app-region: no-drag;
+}
+html[data-windows]:has(.shell[data-desktop='main']) dialog:not(.usage-peek) {
+  top: var(--caption-height);
+  max-height: calc(100dvh - var(--caption-height) - 24px);
+}
+html[data-windows]:has(.shell[data-desktop='main']) dialog.usage-detail {
+  max-height: calc(100dvh - var(--caption-height));
+}
+html[data-windows]:has(.shell[data-desktop='main']) .shade {
+  padding-top: calc(var(--caption-height) + 12px);
+}
+html[data-windows]:has(.shell[data-desktop='main']) .shade > .modal {
+  max-height: 100%;
+}
+html[data-windows]:has(.shell[data-desktop='main']) dialog.usage-peek {
+  margin-top: max(calc(var(--top) - 2px), var(--caption-height));
+  max-height: calc(100dvh - max(var(--top), var(--caption-height)) - 10px);
+}
+html[data-windows] .shell[data-desktop='main'] > header img,
 .shell[data-mac] > header img {
   -webkit-user-drag: none;
 }

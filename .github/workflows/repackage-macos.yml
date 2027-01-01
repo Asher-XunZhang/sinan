@@ -1,0 +1,41 @@
+name: Verify and package Sinan for macOS
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Check source and generated assets
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          node tools/build.mjs
+          git diff --exit-code --stat -- plugins/codex-council
+          node --test tests/prompt*.test.mjs tests/learning.test.mjs tests/capabilities.test.mjs tests/council.test.mjs
+      - name: Build and verify the desktop app
+        run: |
+          node desktop/build.mjs darwin
+          npm run desktop:test
+          version="$(node -p 'require("./package.json").version')"
+          cp output/desktop/Sinan-darwin-arm64.zip "Sinan-$version-macOS-arm64.zip"
+          shasum -a 256 "Sinan-$version-macOS-arm64.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sinan-macos-arm64
+          path: Sinan-*-macOS-arm64.zip
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error

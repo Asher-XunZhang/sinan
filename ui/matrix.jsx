@@ -1,3 +1,4 @@
+import { popupPadding } from './window-insets'
 import { roundedPath } from './graph-layout.mjs'
 import { Popover } from '@base-ui/react/popover'
 import { Picker } from './picker'
@@ -195,7 +196,7 @@ export function LayerBar({ o, projects, layer, setLayer, project, setProject, de
           筛选{active.length > 0 && <b>{active.length}</b>}
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Positioner sideOffset={7} className="layer-anchor">
+          <Popover.Positioner sideOffset={7} className="layer-anchor" collisionPadding={popupPadding(5)}>
             <Popover.Popup className="layer-panel">
               <Popover.Title className="between">
                 组织筛选

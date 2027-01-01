@@ -1,3 +1,4 @@
+import { defaultOffice } from './prompt-lead.mjs'
 import { binding, supports } from './agents.mjs'
 import { randomUUID } from 'node:crypto'
 import { fillRanks } from './relations.mjs'
@@ -164,6 +165,7 @@ export function organization(name, template, models, definition = example(templa
     rev: 1,
     count: 0,
     lastCheck: 0,
+    promptOffice: defaultOffice(roles),
     policy: policy.timing === 'named' ? { ...policy, decider: ids.get(policy.decider) } : { ...policy },
     retired: [],
   }

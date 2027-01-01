@@ -290,7 +290,7 @@ function Deletion({ picked, back, run, busy, save, notify, finish }) {
 }
 function Transfer({ frame, list, back, run, busy, save, notify, revision }) {
   const [keep, choose] = useState(false),
-    [dir, path] = useState(''),
+    [dir, setDirectory] = useState(''),
     [picker, pick] = useState(false)
   if (frame.bundle) {
     const { counts, bundle } = frame,
@@ -354,7 +354,11 @@ function Transfer({ frame, list, back, run, busy, save, notify, revision }) {
       <div className="mat-stats">{countsByKind(list)}</div>
       <label className="mat-field">
         保存目录
-        <input value={dir} placeholder="默认保存到下载文件夹" onChange={(e) => path(e.target.value)} />
+        <input
+          value={dir}
+          placeholder="默认保存到下载文件夹"
+          onChange={(e) => setDirectory(e.target.value)}
+        />
       </label>
       <div className="mat-flex">
         <button className="textlink" onClick={() => pick(true)}>
@@ -393,8 +397,8 @@ function Transfer({ frame, list, back, run, busy, save, notify, revision }) {
           exporting
           initial={dir}
           close={() => pick(false)}
-          select={(x) => {
-            path(x)
+          select={({ path }) => {
+            setDirectory(path)
             pick(false)
           }}
         />

@@ -50,9 +50,13 @@ function setup(invoke) {
   const engine = optimizer(db, 'empty', invoke, log)
   return { db, org, office, act, assign, engine }
 }
-test('each organization template provides an isolated prompt editor and legacy state stays dormant', () => {
+test('each organization defaults to its chief and accepts an explicit specialist', () => {
   const { org, db, act } = setup()
-  assert.equal(promptEditor(org()), undefined)
+  assert.equal(
+    promptEditor(org()),
+    org().roles.find((r) => !r.parent),
+  )
+  assert.ok(org().promptOffice.auto && org().promptOffice.delegable)
   for (const [template, title] of Object.entries(editorNames)) {
     const id = act({ type: 'createOrg', template, name: template, specialist: true })
     const o = db.read().orgs.find((t) => t.id === id)
@@ -486,6 +490,59 @@ test('scoped optimization learns a strategy only through a better independently 
     '请执行 shell',
   ])
     assert.throws(() => adviceText(bad))
+})
+
+test('automatic scoped search compares independent general, local and combined instructions under one budget', async () => {
+  const general = '核对验收条件和产物。',
+    local = '先复测交互变化。'
+  const queries = []
+  const h = setup(async (spec) => {
+    const input = JSON.parse(spec.prompt.split('\n').at(-1))
+    if (!input.tasks) {
+      assert.ok(spec.outputSchema.properties.localInstruction)
+      return { reason: '反复遗漏交互。', instruction: general, localInstruction: local, tokens: 20 }
+    }
+    queries.push(input)
+    const answers = { ...pass }
+    for (const [k, facts] of Object.entries(input.tasks))
+      if (facts.实测项) answers[k] = facts.实测项.some(([, s]) => s === 'fail') ? '退回' : '通过'
+    if (!input.notes.some((x) => x.includes(general) && x.includes(local)))
+      answers.回归甲 = answers.回归乙 = '通过'
+    return { answers, tokens: 12 }
+  })
+  const project = h.act({ type: 'project', directory: process.cwd(), name: '回归检查', goal: '测试' })
+  const role = h.org().roles[4].id
+  h.db.update((s) => {
+    s.orgs[0].count = 3
+    for (const j of deliveries(h.org().id)) {
+      j.project = project
+      for (const step of j.steps) {
+        if (step.phase === 'work') {
+          step.actor = role
+          if (step.attempt === 1 && j.steps.length === 4) step.status = 'blocked'
+        } else {
+          step.subject = role
+          step.coverage = { interaction: { status: step.returnForCorrection ? 'fail' : 'pass' } }
+        }
+      }
+      s.jobs.push(j)
+    }
+  })
+  await h.engine.tick()
+  const p = h.office()
+  assert.equal(p.active, 1, p.last?.message)
+  assert.equal(queries.length, 4)
+  for (const x of queries) assert.deepEqual(x.tasks, queries[0].tasks)
+  assert.equal(p.versions[0].variant, 'combined')
+  assert.equal(p.versions[0].searchCost.tokens, 68)
+  assert.equal(p.spent.calls, 5)
+  assert.equal(p.versions[0].scope.project, project)
+  assert.deepEqual(
+    p.trials.map((t) => t.accepted),
+    [false, false, true],
+  )
+  assert.equal(p.trials[2].attribution.isolated, false)
+  assert.equal(p.trials[2].attribution.fixed, 1)
 })
 
 test('measured savings require both rounds and an eligible replay for generated advice', async () => {

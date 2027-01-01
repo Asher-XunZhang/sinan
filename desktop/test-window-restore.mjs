@@ -5,6 +5,49 @@ import { setTimeout as wait } from 'node:timers/promises'
 // content view has zero size. Check the owner, its child and the page together.
 export async function verifyWindowRestore(app, page) {
   const draft = page.getByLabel('消息内容')
+  const checkTitleBar = async () => {
+    await page.waitForFunction(() => {
+      const header = document.querySelector('.shell > header')
+      const settings = header?.querySelector('.right > :last-child')
+      const area = navigator.windowControlsOverlay?.getTitlebarAreaRect()
+      if (!settings || !area?.height || area.width >= innerWidth) return false
+      const r = settings.getBoundingClientRect()
+      return (
+        header.getBoundingClientRect().top === 0 &&
+        getComputedStyle(header).getPropertyValue('app-region') === 'drag' &&
+        r.right <= area.right &&
+        settings.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      )
+    })
+  }
+  await checkTitleBar()
+  // Renderer clicks alone bypass native Windows hit testing. Check both
+  // native obstacles before clicking, then make sure dragging is restored.
+  const closePanel = async (button, panel) => {
+    await button.waitFor()
+    const safe = await button.evaluate((el) => {
+      const header = document.querySelector('.shell > header')
+      const rect = el.getBoundingClientRect()
+      const area = navigator.windowControlsOverlay.getTitlebarAreaRect()
+      return (
+        getComputedStyle(header).getPropertyValue('app-region') !== 'drag' &&
+        (rect.right <= area.right || rect.top >= area.bottom) &&
+        el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+      )
+    })
+    assert.ok(safe, 'close button must be outside draggable and native caption areas')
+    await button.click()
+    await panel.waitFor({ state: 'detached' })
+    await checkTitleBar()
+  }
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await page.locator('.usage-entry').click()
+  if (await page.locator('.usage-peek').count()) await page.locator('.usage-peek .textlink').last().click()
+  await closePanel(button('关闭用量'), page.locator('dialog.usage-detail'))
+  await button('外观与主题').click()
+  await closePanel(button('取消预览'), page.locator('dialog.appearance'))
+  await button('司南设置').click()
+  await closePanel(button('关闭'), page.locator('.shade .modal'))
   const text = '窗口恢复测试，不发送'
   await draft.fill(text)
   const start = await app.evaluate(({ BaseWindow }) => {
@@ -42,6 +85,7 @@ export async function verifyWindowRestore(app, page) {
     )
     assert.equal(await draft.inputValue(), text, label)
     await page.locator('nav').waitFor()
+    await checkTitleBar()
     return frame
   }
   const primary = async (action) =>

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { markProof } from './continuity.mjs'
 import { capability, originOf, conflictFor, deferChange } from './capabilities.mjs'
 import { scoreTransfer, transferred } from './transfer.mjs'
@@ -91,12 +92,74 @@ export function dispatchMemory(s, o, r, j) {
   }
   return memory
 }
-export function recall(o, r, j, phase) {
+// A fingerprint keeps an exact, same-project example usable without copying
+// the user request into every skill. It is a retrieval hint, not verification.
+const exampleKey = (j) =>
+  j.goal && j.project
+    ? createHash('sha256')
+        .update(JSON.stringify([j.project, j.harness?.digest, normalized(j.goal)]))
+        .digest('hex')
+    : undefined
+const noise = new Set([
+  '需要',
+  '进行',
+  '任务',
+  '当前',
+  '本次',
+  '要求',
+  '处理',
+  '检查',
+  '使用',
+  '用户',
+  '操作',
+  '完成',
+  '项目',
+  '问题',
+  '文件',
+  'the',
+  'with',
+  'that',
+  'when',
+  'and',
+  'this',
+  'from',
+  'for',
+  'only',
+])
+function relevanceTo(j, task) {
+  const goal = normalized(text(j.goal, 4000)).toLowerCase()
+  const context = normalized([goal, text(task, 2000)].join(' ')).toLowerCase()
+  const terms = keywords(context)
+  const key = exampleKey(j)
+  const shared = (cue) => [...keywords(cue)].filter((k) => !noise.has(k) && terms.has(k))
+  function excluded(avoid) {
+    if (!avoid) return false
+    const condition = normalized(avoid).toLowerCase()
+    if (condition.length >= 2 && context.includes(condition)) return true
+    // Explicit exclusions and narrow requests can be embedded in a longer
+    // counterexample. A shared noun alone is never enough to veto a method.
+    const markers = condition.match(
+      /(?:排除|不含|不计|仅限|只算|仅看|只统计|无需|禁止)[\p{Script=Han}]{2}|(?:without|exclude|excluding|only)\s+[a-z0-9_-]+/gu,
+    )
+    return markers?.some((k) => context.includes(k)) ?? false
+  }
+  return (m) => {
+    if (!context) return 0
+    if (excluded(m.avoid)) return -1
+    if (key && m.exampleKey === key) return 12
+    const hits = shared(m.when)
+    if (hits.length) return Math.min(4, hits.length) * 3
+    if (shared(m.how + ' ' + m.verify).length >= 2) return 1
+    if (/^(?:所有任务|每次交付|任意项目|all tasks\b|every delivery\b)/iu.test(m.when)) return 0
+    return -1
+  }
+}
+
+export function recall(o, r, j, phase, task) {
   if (phase === 'coordinate' && !leadership(r, phase)) return { methods: [], feedback: [] }
   const book = capability(o, r, j)
   const project = j.project || '@organization'
-  const task = keywords(text(j.goal, 4000))
-  const relevance = (m) => Math.min(4, [...keywords(m.when)].filter((k) => task.has(k)).length) * 3
+  const relevance = relevanceTo(j, task)
   const list = (book?.methods || [])
     .filter(
       (c) =>
@@ -106,10 +169,21 @@ export function recall(o, r, j, phase) {
         !c.replacedBy &&
         (c.project === project || (c.project === '@organization' && leadership(r, phase))),
     )
-    .map((m) => ({ m, score: rank(m) + relevance(m) }))
+    .map((m) => ({ m, match: relevance(m) }))
+    .filter(({ match }) => match >= 0)
+    .map(({ m, match }) => ({ m, score: rank(m) + match }))
     .sort((a, b) => b.score - a.score)
     .map((x) => x.m)
-  const history = (book?.history || []).filter((x) => x.phase === phase && x.project === project)
+  const key = exampleKey(j)
+  const history = (book?.history || []).filter(
+    (x) =>
+      x.phase === phase &&
+      x.project === project &&
+      (!x.exampleKey ||
+        !key ||
+        x.exampleKey === key ||
+        list.some((m) => m.id === x.reused || x.prevention?.includes(m.id))),
+  )
   preferEfficient(list, history, r)
   const recent = history[0]
   const needsEvidence = (x) =>
@@ -796,6 +870,7 @@ export function learn(s, j) {
     const local = j.reflections?.find((x) => x.actor === r.id)?.local
     const row = {
       project,
+      exampleKey: exampleKey(j),
       effort: step.effort,
       economy: {
         ...usage,
@@ -945,6 +1020,7 @@ export function learn(s, j) {
             how,
             verify,
             source: j.id,
+            exampleKey: exampleKey(j),
             version: 1,
             good: 0,
             bad: 0,

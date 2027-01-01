@@ -111,10 +111,15 @@ export async function historyScope(ctx, url, state, output) {
     await page.setViewportSize({ width: 780, height: 650 })
     await page.evaluate(() => (document.documentElement.style.zoom = '125%'))
     await button('展开核对交付').click()
+    await button('收起核对交付').waitFor()
     await side.screenshot({ path: output + '/history-zoom.png' })
     assert.ok(await side.evaluate((el) => el.scrollWidth <= el.clientWidth))
     await choose(pick, 'a')
-    await button('展开自主修复司南产品缺陷').click()
+    // The current conversation may already be open after a sidebar remount.
+    const primary = list.getByRole('button', { name: /^(展开|收起)自主修复司南产品缺陷$/ })
+    if ((await primary.getAttribute('aria-expanded')) === 'false')
+      await button('展开自主修复司南产品缺陷').click()
+    await button('收起自主修复司南产品缺陷').waitFor()
     job.live[0].phase = 'work'
     state.seq++
     await side.locator('[data-state="running"]').waitFor()

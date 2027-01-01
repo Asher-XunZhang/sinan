@@ -48,6 +48,7 @@ try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(7000)
   await page.waitForSelector('[data-desktop=main]')
+  await page.getByRole('button', { name: '角色对话', exact: true }).click()
   await verifyWindowRestore(app, page)
   const bounds = () =>
     app.evaluate(({ BaseWindow }) =>
@@ -134,6 +135,8 @@ try {
   await page.waitForSelector('.mini-anchor[data-side=right]')
   const right = await bounds()
   assert.ok(Math.abs(right.x + right.width - (area.x + area.width)) <= 1)
+  // Give the dock button a separate keyboard activation after the pointer drop.
+  await wait(300)
   await page.keyboard.press('Enter')
   await mode('float')
   console.log('Passed: stationary hold, click, jitter, drag, stop, drop, cancel, dock, undock and keyboard')

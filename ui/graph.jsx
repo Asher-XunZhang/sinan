@@ -1,3 +1,4 @@
+import { captionHeight } from './window-insets'
 import { WorkerGroup } from './instances'
 import { editorNames } from '../plugins/codex-council/lib/prompt-sections.mjs'
 import { privileges } from './permissions'
@@ -652,7 +653,7 @@ export default function Graph({
               aria-label={contextRole.title + '的操作'}
               style={{
                 left: Math.max(6, Math.min(menu.x, innerWidth - 206)),
-                top: Math.max(6, Math.min(menu.y, innerHeight - 295)),
+                top: Math.max(6 + captionHeight(), Math.min(menu.y, innerHeight - 295)),
               }}
               onClick={() => setMenu(null)}
               onContextMenu={(e) => e.preventDefault()}

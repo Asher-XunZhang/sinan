@@ -1,3 +1,4 @@
+import { attribution, policyFor, recordAttempt } from './prompt-evolution.mjs'
 import { evidence, replayCases, suggestedScope } from './prompt-evidence.mjs'
 import {
   activeGuides,
@@ -60,6 +61,8 @@ export function assignEditor(o, a, models) {
     p.editor = a.editor
   }
   p.auto = !!p.editor && a.auto === true
+  p.delegable = p.auto && a.delegable === true && o.roles.some((r) => r.id === p.editor && !r.parent)
+  delete p.delegation
   reset(p, o)
 }
 
@@ -86,6 +89,7 @@ export function officeAction(o, a, models, projects = []) {
     if (a.version === p.active || (a.version !== 0 && !p.versions.some((v) => v.id === a.version)))
       throw Error('请选择其他有效版本。')
     p.active = a.version
+    p.pinnedVersion = a.version
     renderSections(activePlan(p))
     reset(p, o)
     const message = '已恢复共享提示词 v' + p.active + '，从下次任务开始生效。'
@@ -176,7 +180,7 @@ function sample(s, o, scope) {
   }
 }
 
-function request(o, cwd, metrics, limited, scope, strategy, tune) {
+function request(o, cwd, metrics, limited, scope, strategy, tune, split = false) {
   const p = o.promptOffice
   const properties = {},
     options = {}
@@ -190,6 +194,7 @@ function request(o, cwd, metrics, limited, scope, strategy, tune) {
       properties[key] = { type: 'array', items: { type: 'string', enum: Object.keys(options[key]) } }
   }
   properties.instruction = { type: 'string' }
+  if (split) properties.localInstruction = { type: 'string' }
   if (tune) properties.strategy = { type: 'string' }
   properties.reason = { type: 'string' }
   const prior = p.versions.find((v) => v.id === p.active)
@@ -216,6 +221,10 @@ function request(o, cwd, metrics, limited, scope, strategy, tune) {
         : '已有短语只读。') +
       (limited ? '本轮只能改善交接摘要，说明需保留的证据。其余段落保持原样。' : '') +
       'instruction 自主撰写一条具体的中文方法建议，可重组信息、设计反例或改进交接。没有改进保留原文。' +
+      (split
+        ? 'instruction 只写能跨场景复用的做法，localInstruction 只写当前工作范围的补充检查。各自独立有效，合计不超过一百二十字，不重复，缺少依据留空。两条都只在当前范围试验。'
+        : '') +
+      '对每项改动分别核对实测依据、相反结果和适用边界。离线通过仅代表候选，field 为后续交付对照。多项同时改变或单次记录不能证明单项收益。落选方案中经验证的局部改进仍可保留。' +
       (tune
         ? 'strategy 另写一条给下一位优化者的分析方法，用于尝试不同归因或候选生成方式，不能复述本次方案。'
         : '') +
@@ -232,6 +241,7 @@ function request(o, cwd, metrics, limited, scope, strategy, tune) {
           prior && scopeKey(prior.scope) === scopeKey(scope)
             ? {
                 baseline: prior.metrics,
+                field: prior.field,
                 plan: prior.from === 0 ? defaults : p.versions.find((v) => v.id === prior.from)?.plan,
               }
             : undefined,
@@ -240,7 +250,16 @@ function request(o, cwd, metrics, limited, scope, strategy, tune) {
   }
 }
 function evaluate(p, answer, limited, metrics, scope, strategy) {
-  const { reason, tokens, threadId, turnId, instruction = '', strategy: next, ...selected } = answer
+  const {
+    reason,
+    tokens,
+    threadId,
+    turnId,
+    instruction = '',
+    strategy: next,
+    localInstruction,
+    ...selected
+  } = answer
   if (typeof reason !== 'string' || !reason.trim() || reason.length > 200)
     throw Error('缺少有效的优化依据。')
   const base = activePlan(p)
@@ -354,7 +373,7 @@ export function optimizer(db, cwd, invoke, log) {
     const guides = activeGuides(p)
     const current = guides.find((g) => scopeKey(g) === scopeKey(scope))
     const strategy = current?.strategy || ''
-    const tune = p.run?.manual
+    const proposedTune = p.run?.manual
       ? p.run.tune
       : !!replays.length && history(p, editor, scope).filter((h) => !h.accepted).length >= 2
     // Keep healthy windows local. A single blocked job, a known environment
@@ -380,7 +399,25 @@ export function optimizer(db, cwd, invoke, log) {
       return
     }
     const limited = !p.run?.manual && metrics.handoffs.recurring > 0 && !metrics.repeated.length
-    const spec = request(o, cwd, metrics, limited, scope, strategy, tune)
+    const policy = policyFor(p, scope, metrics, p.run?.manual, proposedTune)
+    if (policy.skip) {
+      db.update((d) => {
+        const q = d.orgs.find((t) => t.id === o.id).promptOffice
+        q.lastCount = o.count
+        recordAttempt(q, scope, policy, { calls: 0, metered: 0 })
+        q.last = {
+          at: Date.now(),
+          calls: 0,
+          metrics,
+          message: '相同问题的近期试验未取得可验证收益。本轮保留原版，下一次重新检查。',
+        }
+      })
+      return
+    }
+    const tune = policy.tune
+    const split =
+      !p.run?.manual && !tune && !limited && !policy.compact && !!scope.project && !!replays.length
+    const spec = request(o, cwd, metrics, limited, scope, strategy, tune, split)
     const id = uid(),
       controller = new AbortController()
     const matches = (s) => {
@@ -413,6 +450,7 @@ export function optimizer(db, cwd, invoke, log) {
       async function call(input) {
         controller.signal.throwIfAborted()
         if (!matches(db.read())) throw Error('权限变化。')
+        if (calls >= policy.limit) throw Error('已用完本轮试验额度。')
         calls++
         const response = await invoke(input, controller.signal, () => {})
         if (Number.isSafeInteger(response.tokens) && response.tokens > 0) {
@@ -442,6 +480,40 @@ export function optimizer(db, cwd, invoke, log) {
         try {
           candidate = evaluate(p, answer, limited, metrics, scope, strategy)
           const proposals = [candidate]
+          if (split && answer.localInstruction && answer.localInstruction !== candidate.instruction) {
+            candidate.variant = 'general'
+            const local = evaluate(
+              p,
+              { ...answer, instruction: answer.localInstruction },
+              limited,
+              metrics,
+              scope,
+              strategy,
+            )
+            local.variant = 'project'
+            proposals.push(local)
+            const combined = [candidate.instruction, local.instruction]
+              .filter(Boolean)
+              .join('。')
+              .replaceAll('。。', '。')
+            if (
+              candidate.changed &&
+              local.changed &&
+              candidate.instruction &&
+              combined.length <= 120 &&
+              combined !== local.instruction
+            ) {
+              const variant = evaluate(
+                p,
+                { ...answer, instruction: combined },
+                limited,
+                metrics,
+                scope,
+                strategy,
+              )
+              proposals.push({ ...variant, variant: 'combined' })
+            }
+          }
           if (tune && answer.strategy && answer.strategy !== strategy && replays.length) {
             const learned = adviceText(answer.strategy)
             const alternate = await call(request(o, cwd, metrics, limited, scope, learned, false))
@@ -466,11 +538,38 @@ export function optimizer(db, cwd, invoke, log) {
               })),
               call,
               replays,
+              policy.limit - calls,
             )
-            for (const [i, c] of changed.entries()) attempts.push({ candidate: c, checks: scores[i] })
+            for (const [i, c] of changed.entries()) {
+              c.attribution = attribution(activePlan(p), c, scores[i], current)
+              attempts.push({ candidate: c, checks: scores[i] })
+            }
             // Only an independently superior downstream proposal may replace
             // the strategy that generated it. A tie keeps the incumbent.
-            const chosen = attempts.find((x) => x.checks.pass) || attempts[0]
+            const passing = attempts.filter(
+              (x) =>
+                x.checks.pass &&
+                !p.versions.some(
+                  (v) =>
+                    v.reverted &&
+                    scopeKey(v.scope) === scopeKey(scope) &&
+                    v.instruction === x.candidate.instruction &&
+                    JSON.stringify(renderSections(v.plan)) ===
+                      JSON.stringify(renderSections(x.candidate.plan)),
+                ),
+            )
+            // Keep the incumbent generation strategy on a tie. For competing
+            // scoped methods prefer replicated savings, then a single edit.
+            if (split)
+              passing.sort(
+                (a, b) =>
+                  Number(b.checks.gain) - Number(a.checks.gain) ||
+                  (a.checks.gain ? a.checks.candidateUsage.tokens - b.checks.candidateUsage.tokens : 0) ||
+                  Number(a.candidate.variant === 'combined') - Number(b.candidate.variant === 'combined') ||
+                  a.candidate.after - b.candidate.after,
+              )
+            const chosen = passing[0] || attempts[0]
+            if (!passing.length && chosen.checks.pass) error = '同一方案已有实际交付回归，保留当前版本。'
             candidate = chosen.candidate
             checks = chosen.checks
             if (!checks.pass) error = verdict(checks)
@@ -482,7 +581,23 @@ export function optimizer(db, cwd, invoke, log) {
         error = '模型调用未完成，请检查登录和模型设置后重试。'
       }
       const activeOrg = db.read().orgs.find((t) => t.id === o.id)
-      if (activeOrg?.promptOffice?.run?.id !== id) return
+      if (activeOrg?.promptOffice?.run?.id !== id) {
+        // Revocation invalidates the decision, not the bill.
+        if (calls && activeOrg?.promptOffice)
+          db.update((s) => {
+            const office = s.orgs.find((x) => x.id === o.id)?.promptOffice
+            if (office)
+              recordAttempt(office, scope, policy, {
+                from: p.active,
+                calls,
+                metered,
+                tokens,
+                manual: p.run?.manual,
+                canceled: true,
+              })
+          })
+        return
+      }
       if (!matches(db.read()) || controller.signal.aborted) error = '维护人或服务已变化，已丢弃本次结果。'
       db.update((s) => {
         const org = s.orgs.find((t) => t.id === o.id),
@@ -507,12 +622,17 @@ export function optimizer(db, cwd, invoke, log) {
         if (!controller.signal.aborted && matches(s))
           for (const t of attempts)
             trackTrial(q, editor, t.candidate, t.checks, !error && candidate === t.candidate)
+        const searchCost = recordAttempt(q, scope, policy, {
+          ...info,
+          adopted: !error && candidate?.changed,
+        })
         let message
         if (error) message = '提示词未更新。' + error
         else if (!candidate.changed) message = '校验完成，保留当前提示词。'
         else {
           q.active = (q.versions.at(-1)?.id || 0) + 1
-          q.versions.push({ ...info, id: q.active, ...candidate })
+          delete q.pinnedVersion
+          q.versions.push({ ...info, searchCost, id: q.active, ...candidate })
           message = '已校验并启用提示词 v' + q.active + '。'
         }
         q.last = { ...info, message: message + note, reason: candidate?.reason, failed: !!error }

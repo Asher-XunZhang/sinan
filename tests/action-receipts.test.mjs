@@ -1509,14 +1509,20 @@ for (const [operation, start] of [
         assert.ok(!row(prior).ended)
         await api.stop()
         verifyDisk(effects, receipt)
+        // child.kill() forcibly terminates the service on Windows. Its SIGTERM
+        // handler only cancels the job on platforms that deliver the signal.
+        const interrupted = process.platform === 'win32'
+        const status = interrupted ? 'interrupted' : 'canceled'
         let terminal
         for (let pass = 0; pass < 2; pass++) {
           const server = await service(cleanup, home, path)
           const loaded = await server.state()
-          const ended = loaded.jobs.find((j) => j.id === job)
-          assert.equal(ended.status, 'canceled')
-          assert.ok(ended.ended && row(loaded).ended)
-          assert.deepEqual([row(loaded).status, await durable(server)], ['canceled', 'canceled'])
+          const restored = loaded.jobs.find((j) => j.id === job)
+          assert.equal(restored.status, status)
+          if (interrupted) assert.ok(!restored.ended && restored.recoverable)
+          else assert.ok(restored.ended)
+          assert.ok(row(loaded).ended)
+          assert.deepEqual([row(loaded).status, await durable(server)], [status, status])
           assert.equal(row(loaded).pausedByUser, row(prior).pausedByUser)
           assert.deepEqual(receipts(loaded), committed ? [receipt] : [])
           assert.ok(!loaded.requests.some((r) => r.job === job))
@@ -1535,7 +1541,7 @@ for (const [operation, start] of [
           const after = await server.state()
           assert.deepEqual(
             [after.seq, after.actionReceipts, row(after), await durable(server), deliveries()],
-            [loaded.seq, loaded.actionReceipts, terminal, 'canceled', expectedAnswers],
+            [loaded.seq, loaded.actionReceipts, terminal, status, expectedAnswers],
           )
           await server.stop()
           verifyDisk(effects, receipt)

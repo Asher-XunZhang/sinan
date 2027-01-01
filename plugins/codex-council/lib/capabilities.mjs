@@ -39,6 +39,7 @@ function edition(o, r) {
         id,
         version,
         ...(proof && { proof }),
+        ...(m.exampleKey && { exampleKey: m.exampleKey }),
         phase,
         project,
         when,

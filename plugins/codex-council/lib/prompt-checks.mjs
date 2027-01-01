@@ -54,7 +54,7 @@ function exam(replays) {
   }
 }
 
-export async function comparePrompts(spec, base, candidates, call, replays) {
+export async function comparePrompts(spec, base, candidates, call, replays, budget = Infinity) {
   const { rows, outputSchema, tasks } = exam(replays)
   const variants = [base, ...candidates]
   const scores = variants.map(() => ({ misses: [], calls: 0, tokens: 0, metered: 0, readings: [] }))
@@ -87,6 +87,7 @@ export async function comparePrompts(spec, base, candidates, call, replays) {
   const cheaper = (x, y) =>
     x.calls === x.metered && y.calls === y.metered && x.readings.every((n, i) => n <= y.readings[i] * 0.95)
   if (
+    variants.length * 2 <= budget &&
     !scores[0].misses.length &&
     scores.slice(1).some((s, i) => !s.misses.length && !candidates[i].exact && cheaper(s, scores[0]))
   )

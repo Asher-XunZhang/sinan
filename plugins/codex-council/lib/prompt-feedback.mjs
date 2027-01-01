@@ -80,6 +80,9 @@ export function trackTrial(office, editor, candidate, checks, adopted) {
   const trial = {
     at: Date.now(),
     suite,
+    ...(adopted && { version: (office.versions.at(-1)?.id || 0) + 1 }),
+    attribution: candidate.attribution,
+    variant: candidate.variant,
     agent: agentOf(editor),
     model: editor.model,
     effort: editor.effort,
@@ -127,6 +130,9 @@ export function history(office, editor, scope) {
         accepted,
         instruction,
         strategy,
+        attribution,
+        field,
+        variant,
         replays,
         candidateUsage,
         baseUsage,
@@ -134,6 +140,9 @@ export function history(office, editor, scope) {
         instruction,
         strategy,
         replays,
+        attribution,
+        field,
+        variant,
         measured:
           candidateUsage?.metered === candidateUsage?.calls && baseUsage?.metered === baseUsage?.calls
             ? [baseUsage?.tokens, candidateUsage?.tokens]

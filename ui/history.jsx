@@ -1,3 +1,4 @@
+import { popupPadding } from './window-insets'
 import { repairLabel } from './common'
 import React, { useMemo, useEffect, useRef, useState } from 'react'
 import { Popover } from '@base-ui/react/popover'
@@ -457,7 +458,7 @@ export function HistoryPicker({ rows, selected, select, observe, act, org, done,
         <ChevronDown />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner className="picker-layer" sideOffset={5} align="start" collisionPadding={10}>
+        <Popover.Positioner className="picker-layer" sideOffset={5} align="start" collisionPadding={popupPadding()}>
           <Popover.Popup className="picker-popup wide" aria-label="切换会话">
             <div ref={list} className="picker-list history-menu" onKeyDown={navigate}>
               {rows.map((row) => {

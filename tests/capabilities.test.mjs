@@ -118,7 +118,7 @@ test('claims, late replicas and SQLite recovery keep role v3 and local v2, new c
       type: 'project',
       directory: path,
       owner: r.id,
-      goal: '检查',
+      goal: '提交账单并检查新经验',
       name: '甲方',
       interval: 0,
     })
